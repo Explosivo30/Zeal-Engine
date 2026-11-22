@@ -1,0 +1,4 @@
+KhronosGroup/ToneMapping
+Commit: 180b1a7bddec33f73fe41712a2963cc3ad8e5547
+License: Apache-2.0
+Color.glsl adapts the highlight shoulder, without the black offset.

@@ -1,0 +1,12 @@
+Dear ImGui: v1.92.9b-docking (tag 9acdfbf46810c0c74ab281ce04122c4149ae8bd1)
+Source: https://github.com/ocornut/imgui
+ImGuizmo: commit 18cef5e031d8c6973d80284c67f60549fafd78c1
+Source: https://github.com/CedricGuillemet/ImGuizmo
+nlohmann/json: v3.12.0
+Source: https://github.com/nlohmann/json
+Licenses are included in each dependency directory.
+GLFW Debug: 3.3.9, built from the included official source with the Debug DLL runtime.
+
+Jolt Physics: v5.5.0, MIT. Static library built from included official source.
+Source: https://github.com/jrouwe/JoltPhysics/releases/tag/v5.5.0
+Rebuild: scripts/RebuildJolt.ps1 (Release or Debug, MSVC DLL runtime, SSE2 baseline).

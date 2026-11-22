@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{4cb11eb4-d01a-4081-97c9-f1d20263f6cc}</ProjectGuid>
+    <RootNamespace>MyFirstOpenGL</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)x64\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)x64\$(Configuration)\obj\</IntDir>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;_CONSOLE;JPH_CROSS_PLATFORM_DETERMINISTIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)Dependencies\JoltPhysics;$(SolutionDir)Dependencies\GLEW\include;$(SolutionDir)Dependencies\GLM\include;$(SolutionDir)Dependencies\GLFW\include;$(SolutionDir)Dependencies\STB\include;$(SolutionDir)Dependencies\ImGui;$(SolutionDir)Dependencies\ImGui\backends;$(SolutionDir)Dependencies\ImGuizmo;$(SolutionDir)Dependencies\JSON;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(SolutionDir)Dependencies\JoltPhysics\lib\$(Configuration);$(SolutionDir)Dependencies\GLEW\lib;$(SolutionDir)Dependencies\GLFW\lib-vc2022;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>Jolt.lib;glfw3.lib;opengl32.lib;User32.lib;Gdi32.lib;Shell32.lib;glew32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SolutionDir)Dependencies\GLFW\lib-vc2022-debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Characters.cpp" />
+    <ClCompile Include="Component.cpp" />
+    <ClCompile Include="LiveScripts.cpp">
+      <PreprocessorDefinitions>ZEAL_MSBUILD_EXE=LR"zeal($(MSBuildBinPath)\MSBuild.exe)zeal";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="Project.cpp" />
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="Source.cpp" />
+    <ClCompile Include="Model.cpp" />
+    <ClCompile Include="Stb.cpp" />
+    <ClCompile Include="AA4Import.cpp" />
+    <ClCompile Include="LightManager.cpp" />
+    <ClCompile Include="Shop.cpp" />
+    <ClCompile Include="BuyMenu.cpp" />
+    <ClCompile Include="ShopTests.cpp" />
+    <ClCompile Include="BuyInputTests.cpp" />
+    <ClCompile Include="Scene.cpp" />
+    <ClCompile Include="Assets.cpp" />
+    <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="Physics.cpp" />
+    <ClCompile Include="PhysicsTests.cpp" />
+    <ClCompile Include="Editor.cpp" />
+    <ClCompile Include="Validation.cpp" />
+    <ClCompile Include="..\Dependencies\ImGui\imgui.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui_draw.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui_tables.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui_widgets.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\backends\imgui_impl_glfw.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\backends\imgui_impl_opengl3.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGuizmo\ImGuizmo.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="AA4Import.h" />
+    <ClInclude Include="Component.h" />
+    <ClInclude Include="LiveScripts.h" />
+    <ClInclude Include="LightManager.h" />
+    <ClInclude Include="Physics.h" />
+    <ClInclude Include="Model.h" />
+    <ClInclude Include="Project.h" />
+    <ClInclude Include="Scene.h" />
+    <ClInclude Include="Assets.h" />
+    <ClInclude Include="Shop.h" />
+    <ClInclude Include="BuyMenu.h" />
+    <ClInclude Include="Renderer.h" />
+    <ClInclude Include="Editor.h" />
+    <ClInclude Include="Validation.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\Color.glsl" />
+    <None Include="Shaders\AA4.vert" />
+    <None Include="Shaders\AA4.frag" />
+    <None Include="Shaders\Session09.vert" />
+    <None Include="Shaders\Session09.geom" />
+    <None Include="Shaders\Session09.frag" />
+    <None Include="Shaders\Scene.vert" />
+    <None Include="Shaders\Scene.frag" />
+    <None Include="Shaders\Grid.vert" />
+    <None Include="Shaders\Grid.frag" />
+    <None Include="MyFirstVertexShader.glsl" />
+    <None Include="MyFirstGeometryShader.glsl" />
+    <None Include="MyFirstFragmentShader.glsl" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EngineRuntimeZeal\EngineRuntimeZeal.vcxproj">
+      <Project>{4f4d5e67-e305-47f5-b7ab-7676647004a7}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="BuildJoltDependency" BeforeTargets="ClCompile" Condition="!Exists('$(SolutionDir)Dependencies\JoltPhysics\lib\$(Configuration)\Jolt.lib')">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\RebuildJolt.ps1&quot; -Configuration $(Configuration)" />
+  </Target>
+  <Target Name="CopyEditorResources" AfterTargets="Build">
+    <ItemGroup>
+      <EditorShaders Include="$(ProjectDir)Shaders\**\*" />
+      <SceneSeeds Include="$(ProjectDir)Assets\Scenes\**\*" />
+      <PrefabSeeds Include="$(ProjectDir)Assets\Prefabs\**\*" />
+      <EditorAssets Include="$(ProjectDir)Assets\**\*" Exclude="$(ProjectDir)Assets\Scenes\**\*;$(ProjectDir)Assets\Prefabs\**\*" />
+    </ItemGroup>
+    <!-- Resolve reserved file metadata after the wildcard items have been created. -->
+    <ItemGroup>
+      <SceneSeeds>
+        <Destination>$(OutDir)Assets\Scenes\%(SceneSeeds.RecursiveDir)%(SceneSeeds.Filename)%(SceneSeeds.Extension)</Destination>
+      </SceneSeeds>
+      <PrefabSeeds>
+        <Destination>$(OutDir)Assets\Prefabs\%(PrefabSeeds.RecursiveDir)%(PrefabSeeds.Filename)%(PrefabSeeds.Extension)</Destination>
+      </PrefabSeeds>
+    </ItemGroup>
+    <MakeDir Directories="$(OutDir)Shaders;$(OutDir)Assets\Scenes;$(OutDir)Assets\Prefabs" />
+    <Copy SourceFiles="%(SceneSeeds.Identity)" DestinationFiles="%(SceneSeeds.Destination)" Condition="!Exists('%(SceneSeeds.Destination)')" />
+    <Copy SourceFiles="%(PrefabSeeds.Identity)" DestinationFiles="%(PrefabSeeds.Destination)" Condition="!Exists('%(PrefabSeeds.Destination)')" />
+    <Copy SourceFiles="$(SolutionDir)Dependencies\cgltf\LICENSE" DestinationFiles="$(OutDir)cgltf-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(SolutionDir)Dependencies\JoltPhysics\LICENSE" DestinationFiles="$(OutDir)JoltPhysics-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)glew32.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(EditorShaders)" DestinationFiles="@(EditorShaders->'$(OutDir)Shaders\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(EditorAssets)" DestinationFiles="@(EditorAssets->'$(OutDir)Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

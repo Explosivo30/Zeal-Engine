@@ -1,0 +1,1 @@
+v5.5.0 - MIT - https://github.com/jrouwe/JoltPhysics/releases/tag/v5.5.0

@@ -1,0 +1,305 @@
+#include "Assets.h"
+#include <stb_image.h>
+#include <json.hpp>
+#include <windows.h>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <fstream>
+#include <future>
+#include <deque>
+#include <chrono>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+std::string Lower(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+int Index(const std::string& value, size_t count) {
+    size_t used = 0;
+    const int raw = std::stoi(value,&used);
+    if (used != value.size() || raw == 0) throw std::runtime_error("Invalid OBJ index.");
+    const auto resolved = raw > 0 ? static_cast<long long>(raw)-1 : static_cast<long long>(count)+raw;
+    if (resolved < 0 || resolved >= static_cast<long long>(count)) throw std::runtime_error("OBJ index out of range.");
+    return static_cast<int>(resolved);
+}
+std::vector<Vertex> Cube() {
+    const std::array<glm::vec3,8> p = {{{-.5f,-.5f,-.5f},{.5f,-.5f,-.5f},{.5f,.5f,-.5f},{-.5f,.5f,-.5f},
+                                      {-.5f,-.5f,.5f},{.5f,-.5f,.5f},{.5f,.5f,.5f},{-.5f,.5f,.5f}}};
+    const int faces[6][4] = {{4,5,6,7},{1,0,3,2},{0,4,7,3},{5,1,2,6},{3,7,6,2},{0,1,5,4}};
+    const glm::vec3 normals[6] = {{0,0,1},{0,0,-1},{-1,0,0},{1,0,0},{0,1,0},{0,-1,0}};
+    const glm::vec2 uv[4] = {{0,0},{1,0},{1,1},{0,1}};
+    const int order[6] = {0,1,2,0,2,3};
+    std::vector<Vertex> vertices;
+    for (int f=0;f<6;++f) for(int k : order) vertices.push_back({p[faces[f][k]],uv[k],normals[f]});
+    return vertices;
+}
+bool Finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+GLuint UploadTexture(int w, int h, const unsigned char* pixels,bool sRGB) {
+    GLuint id=0; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D,0,sRGB?GL_SRGB8_ALPHA8:GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    glGenerateMipmap(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,0); return id;
+}
+}
+std::vector<Vertex> ReadOBJ(const std::filesystem::path& path,NormalsMode mode,const std::atomic_bool* cancel) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("Could not open model: "+path.string());
+    std::vector<glm::vec3> positions,normals;
+    std::vector<glm::vec2> uvs;
+    std::vector<Vertex> vertices;
+    std::vector<int> sourcePositions;
+    std::string line; size_t lineNumber=0;
+    while (std::getline(in,line)) {
+        ++lineNumber; std::istringstream stream(line); std::string tag; stream>>tag;
+        if(cancel&&lineNumber%1024==0&&cancel->load())throw std::runtime_error("Loading cancelled.");
+        try {
+            if (tag=="v" || tag=="vn") {
+                glm::vec3 v;
+                if (!(stream>>v.x>>v.y>>v.z) || !Finite(v)) throw std::runtime_error("Invalid vector.");
+                if (tag=="v") positions.push_back(v); else normals.push_back(v);
+            } else if (tag=="vt") {
+                glm::vec2 uv;
+                if (!(stream>>uv.x>>uv.y) || !std::isfinite(uv.x) || !std::isfinite(uv.y))
+                    throw std::runtime_error("Invalid UV coordinates.");
+                uvs.push_back(uv);
+            } else if (tag=="f") {
+                std::vector<Vertex> face; std::vector<int> facePositions; std::string token;
+                while (stream>>token) {
+                    if (token[0]=='#') break;
+                    const auto slash=token.find('/');
+                    const auto second=slash==std::string::npos ? slash : token.find('/',slash+1);
+                    Vertex v{};
+                    const int sourcePosition=Index(token.substr(0,slash),positions.size());
+                    v.position=positions.at(sourcePosition);
+                    facePositions.push_back(sourcePosition);
+                    if (slash!=std::string::npos) {
+                        const std::string uv=token.substr(slash+1,second==std::string::npos ? second : second-slash-1);
+                        if (!uv.empty()) v.uv=uvs.at(Index(uv,uvs.size()));
+                        if (second!=std::string::npos && second+1<token.size())
+                            v.normal=normals.at(Index(token.substr(second+1),normals.size()));
+                    }
+                    face.push_back(v);
+                }
+                if (face.size()<3) throw std::runtime_error("Face has fewer than three vertices.");
+                // Fan triangulation supports triangles and convex polygons.
+                for (size_t i=1;i+1<face.size();++i) {
+                    Vertex triangle[3]={face[0],face[i],face[i+1]};
+                    const int positionIndices[3]={facePositions[0],facePositions[i],facePositions[i+1]};
+                    auto normal=glm::cross(triangle[1].position-triangle[0].position,triangle[2].position-triangle[0].position);
+                    const float length=glm::length(normal);
+                    if (length<1e-8f) continue;
+                    normal/=length;
+                    for (int corner=0;corner<3;++corner) {
+                        auto& v=triangle[corner];
+                        v.normal=glm::length(v.normal)<1e-8f ? normal : glm::normalize(v.normal);
+                        vertices.push_back(v);
+                        if(mode==NormalsMode::Smooth)sourcePositions.push_back(positionIndices[corner]);
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            throw std::runtime_error(path.filename().string()+" line "+std::to_string(lineNumber)+": "+e.what());
+        }
+    }
+    if (vertices.empty()) throw std::runtime_error("The model contains no triangles.");
+    if(mode==NormalsMode::Smooth) {
+        // Area-weighted normals share the original position index, including across UV seams.
+        // Separate OBJ positions remain separate: do not weld intentionally disconnected geometry.
+        std::vector<glm::vec3> sums(positions.size(),glm::vec3(0));
+        for(size_t i=0;i<vertices.size();i+=3) {
+            const auto areaNormal=glm::cross(vertices[i+1].position-vertices[i].position,
+                                             vertices[i+2].position-vertices[i].position);
+            for(size_t k=0;k<3;++k)sums[sourcePositions[i+k]]+=areaNormal;
+        }
+        for(size_t i=0;i<vertices.size();++i) {
+            const auto sum=sums[sourcePositions[i]];
+            if(glm::length(sum)>1e-8f)vertices[i].normal=glm::normalize(sum);
+        }
+    }
+    return vertices;
+}
+struct AssetManager::Loader {
+    struct Job { std::string key;std::filesystem::path path;bool texture=false,sRGB=true;NormalsMode normals=NormalsMode::Preserve; };
+    struct Prepared {
+        std::vector<Vertex> vertices;
+        std::unique_ptr<unsigned char,decltype(&stbi_image_free)> pixels{nullptr,stbi_image_free};
+        int width=0,height=0;
+    };
+    std::deque<Job> jobs;
+    Job current;
+    std::atomic_bool cancel{false};
+    std::future<Prepared> pending;
+    size_t total=0,completed=0;
+    ~Loader(){cancel=true;if(pending.valid())pending.wait();}
+};
+
+void AssetManager::Preload(const std::vector<std::string>& meshKeys,const std::vector<std::string>& textureKeys,bool sRGB) {
+    CancelLoading();loader=std::make_unique<Loader>();
+    std::unordered_set<std::string> seen;
+    for(const auto& key:meshKeys) {
+        if(key.empty()||meshes.count(key)||failedMeshes.count(key)||!seen.insert(key).second)continue;
+        try {loader->jobs.push_back({key,Path(key),false,sRGB,GetNormalsMode(key)});}
+        catch(const std::exception& e){failedMeshes.insert(key);messages.push_back(e.what());}
+    }
+    seen.clear();
+    for(const auto& key:textureKeys) {
+        const auto cacheKey=std::string(sRGB?"srgb:":"raw:")+key;
+        if(key.empty()||textures.count(cacheKey)||failedTextures.count(cacheKey)||!seen.insert(key).second)continue;
+        try {loader->jobs.push_back({key,Path(key),true,sRGB});}
+        catch(const std::exception& e){failedTextures.insert(cacheKey);messages.push_back(e.what());}
+    }
+    loader->total=loader->jobs.size();
+}
+bool AssetManager::IsLoading() const {return loader&&(!loader->jobs.empty()||loader->pending.valid());}
+float AssetManager::LoadingProgress() const {return loader&&loader->total?float(loader->completed)/float(loader->total):1.f;}
+std::string AssetManager::LoadingAsset() const {
+    if(!IsLoading())return {};
+    return loader->pending.valid()?loader->current.key:loader->jobs.front().key;
+}
+void AssetManager::CancelLoading(){loader.reset();}
+void AssetManager::PumpLoading() {
+    if(!IsLoading())return;
+    auto& load=*loader;
+    if(load.pending.valid()) {
+        if(load.pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        const auto& job=load.current;
+        const auto cacheKey=std::string(job.sRGB?"srgb:":"raw:")+job.key;
+        try {
+            auto result=load.pending.get();
+            if(job.texture)textures.emplace(cacheKey,UploadTexture(result.width,result.height,result.pixels.get(),job.sRGB));
+            else meshes.emplace(job.key,std::make_unique<Model>(result.vertices));
+        }catch(const std::exception& e) {
+            if(job.texture)failedTextures.insert(cacheKey);else failedMeshes.insert(job.key);
+            messages.push_back(e.what());
+        }
+        ++load.completed;
+    }
+    if(!load.jobs.empty()) {
+        load.current=std::move(load.jobs.front());load.jobs.pop_front();
+        // Worker captures values and its cancellation token, never mutable GPU caches.
+        load.pending=std::async(std::launch::async,[job=load.current,cancel=&load.cancel] {
+            Loader::Prepared result;
+            if(job.texture) {
+                int channels=0;
+                result.pixels.reset(stbi_load(job.path.string().c_str(),&result.width,&result.height,&channels,STBI_rgb_alpha));
+                if(!result.pixels)throw std::runtime_error("Could not load texture: "+job.key);
+            }else result.vertices=ReadOBJ(job.path,job.normals,cancel);
+            return result;
+        });
+    }
+}
+AssetManager::AssetManager(std::filesystem::path base) : root(std::move(base)) {
+    meshes.emplace("builtin:cube",std::make_unique<Model>(Cube()));
+    const unsigned char white[]={255,255,255,255};
+    textures.emplace("",UploadTexture(1,1,white,false));
+    Scan();
+}
+AssetManager::~AssetManager() {
+    CancelLoading();
+    for (const auto& pair : textures) glDeleteTextures(1,&pair.second);
+}
+std::filesystem::path AssetManager::Path(const std::string& key) const {
+    const std::filesystem::path relative(key);
+    if (relative.is_absolute() || relative.has_root_name()) throw std::runtime_error("The path must be relative to the project folder.");
+    for (const auto& part : relative) if (part=="..") throw std::runtime_error("Path is outside the project folder.");
+    return root/relative;
+}
+const Model& AssetManager::GetModel(const std::string& key) {
+    auto found=meshes.find(key);
+    if (found!=meshes.end()) return *found->second;
+    if (!failedMeshes.count(key)) {
+        try {
+            auto model=std::make_unique<Model>(ReadOBJ(Path(key),GetNormalsMode(key)));
+            auto& reference=*model; meshes.emplace(key,std::move(model)); return reference;
+        } catch (const std::exception& e) { failedMeshes.insert(key); messages.push_back(e.what()); }
+    }
+    return *meshes.at("builtin:cube"); // Missing external assets never prevent editing.
+}
+GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
+    if(key.empty())return textures.at("");
+    const auto cacheKey=std::string(sRGB?"srgb:":"raw:")+key;
+    auto found=textures.find(cacheKey);
+    if (found!=textures.end()) return found->second;
+    if (!failedTextures.count(cacheKey)) {
+        try {
+            int w=0,h=0,channels=0;
+            const auto path=Path(key).string();
+            unsigned char* pixels=stbi_load(path.c_str(),&w,&h,&channels,STBI_rgb_alpha);
+            if (!pixels) throw std::runtime_error("Could not load texture: "+key);
+            const GLuint id=UploadTexture(w,h,pixels,sRGB); stbi_image_free(pixels);
+            textures.emplace(cacheKey,id); return id;
+        } catch (const std::exception& e) { failedTextures.insert(cacheKey); messages.push_back(e.what()); }
+    }
+    return textures.at("");
+}
+NormalsMode AssetManager::GetNormalsMode(const std::string& mesh) {
+    if(mesh=="builtin:cube")return NormalsMode::Preserve;
+    const auto found=normalsModes.find(mesh);
+    if(found!=normalsModes.end())return found->second;
+    auto mode=NormalsMode::Preserve;
+    auto path=Path(mesh);path+=".import";
+    if(std::filesystem::exists(path)) {
+        std::ifstream in(path);
+        const auto data=nlohmann::json::parse(in);
+        if(data.value("version",0)!=1)throw std::runtime_error("Unsupported import version.");
+        const auto setting=data.value("normals",std::string("preserve"));
+        if(setting=="smooth")mode=NormalsMode::Smooth;
+        else if(setting!="preserve")throw std::runtime_error("Unknown normals mode.");
+    }
+    normalsModes.emplace(mesh,mode);return mode;
+}
+void AssetManager::SetNormalsMode(const std::string& mesh,NormalsMode mode) {
+    const auto modelPath=Path(mesh);
+    if(Lower(modelPath.extension().string())!=".obj"||!std::filesystem::is_regular_file(modelPath))
+        throw std::runtime_error("Select an existing OBJ model.");
+    auto path=modelPath;path+=".import";auto temporary=path;temporary+=".tmp";
+    const nlohmann::json data={{"version",1},{"normals",mode==NormalsMode::Smooth?"smooth":"preserve"}};
+    {
+        std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
+        if(!out||!(out<<data.dump(2)<<'\n')||!out.flush())
+            throw std::runtime_error("Could not save model import settings.");
+    }
+    if(!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error("Could not finish importing the model.");
+    meshes.erase(mesh);failedMeshes.erase(mesh);normalsModes[mesh]=mode;
+}
+void AssetManager::Scan() {
+    entries={{"builtin:cube","Cube",AssetKind::Mesh}};
+    const auto scripts=root/"Scripts";
+    if(std::filesystem::is_directory(scripts)) {
+        for(const auto& entry:std::filesystem::directory_iterator(scripts)) {
+            if(!entry.is_regular_file()||Lower(entry.path().extension().string())!=".cpp")continue;
+            std::string name=entry.path().stem().string();
+            if(name.rfind("Script_",0)==0)name.erase(0,7);
+            entries.push_back({(std::filesystem::path("Scripts")/entry.path().filename()).generic_string(),name,AssetKind::Script});
+        }
+    }
+    const auto folder=root/"Assets";
+    if (!std::filesystem::exists(folder)) return;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string ext=Lower(entry.path().extension().string());
+        AssetKind kind;
+        if(ext==".obj") kind=AssetKind::Mesh;
+        else if(ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".tga"||ext==".bmp") kind=AssetKind::Texture;
+        else if(ext==".prefab") kind=AssetKind::Prefab;
+        else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
+        else continue;
+        entries.push_back({std::filesystem::relative(entry.path(),root).generic_string(),entry.path().stem().string(),kind});
+    }
+    std::sort(entries.begin()+1,entries.end(),[](const auto& a,const auto& b){ return a.key<b.key; });
+    failedMeshes.clear(); failedTextures.clear();
+}
+std::string AssetManager::MatchingTexture(const std::string& mesh) const {
+    const auto stem=Lower(std::filesystem::path(mesh).stem().string());
+    for (const auto& e : entries)
+        if (e.kind==AssetKind::Texture && Lower(std::filesystem::path(e.key).stem().string())==stem) return e.key;
+    return "";
+}

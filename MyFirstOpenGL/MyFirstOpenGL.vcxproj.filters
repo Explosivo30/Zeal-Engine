@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Core">
+      <UniqueIdentifier>{84ddda24-f9cd-4476-bbc7-25568ebbeacd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Editor">
+      <UniqueIdentifier>{0d1309fa-caa1-4a33-ac6f-0c9e1083e4bd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Dependencies">
+      <UniqueIdentifier>{0df18c3d-0b49-41f0-b471-d10a1c694620}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Shaders">
+      <UniqueIdentifier>{bc5d1610-0e6f-45ac-93ad-2d937a3c919a}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Shop.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="BuyMenu.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+    <ClCompile Include="BuyInputTests.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+    <ClCompile Include="ShopTests.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+    <ClCompile Include="Source.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Model.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Stb.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Scene.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Assets.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Renderer.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Editor.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+    <ClCompile Include="Validation.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui_draw.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui_tables.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\imgui_widgets.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\backends\imgui_impl_glfw.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGui\backends\imgui_impl_opengl3.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Dependencies\ImGuizmo\ImGuizmo.cpp">
+      <Filter>Dependencies</Filter>
+    </ClCompile>
+    <ClCompile Include="Characters.cpp" />
+    <ClCompile Include="Component.cpp" />
+    <ClCompile Include="LiveScripts.cpp" />
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="Project.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Shop.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="BuyMenu.h">
+      <Filter>Editor</Filter>
+    </ClInclude>
+    <ClInclude Include="Model.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="Assets.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="Editor.h">
+      <Filter>Editor</Filter>
+    </ClInclude>
+    <ClInclude Include="Validation.h">
+      <Filter>Editor</Filter>
+    </ClInclude>
+    <ClInclude Include="Component.h" />
+    <ClInclude Include="LiveScripts.h" />
+    <ClInclude Include="Project.h">
+      <Filter>Editor</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\Scene.vert">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\Scene.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\Grid.vert">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\Grid.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="MyFirstVertexShader.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="MyFirstGeometryShader.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="MyFirstFragmentShader.glsl">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\Color.glsl" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\Session09.vert">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\Session09.geom">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\Session09.frag">
+      <Filter>Shaders</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="AA4Import.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClInclude Include="AA4Import.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClCompile Include="LightManager.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClInclude Include="LightManager.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <None Include="Shaders\AA4.vert">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\AA4.frag">
+      <Filter>Shaders</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Physics.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="PhysicsTests.cpp">
+      <Filter>Editor</Filter>
+    </ClCompile>
+    <ClInclude Include="Physics.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

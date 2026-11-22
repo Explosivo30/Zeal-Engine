@@ -424,3 +424,13 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Zeal build outputs and local editor layout
+/x64/
+/EngineRuntimeZeal/x64/
+/MyFirstOpenGL/x64/
+/MyFirstOpenGL/editor-layout.ini
+
+# Wavefront models stored as project assets
+!/MyFirstOpenGL/Assets/**/*.[oO][bB][jJ]
+!/Projects/**/Assets/**/*.[oO][bB][jJ]

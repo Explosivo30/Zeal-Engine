@@ -1,0 +1,231 @@
+#include "Renderer.h"
+#include <gtc/matrix_transform.hpp>
+#include <gtc/type_ptr.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+std::string ShaderSource(const std::filesystem::path& path,int depth=0) {
+    if(depth>8)throw std::runtime_error("Shader includes are circular or nested too deeply.");
+    std::ifstream in(path);
+    if(!in)throw std::runtime_error("Shader not found: "+path.string());
+    std::ostringstream source;std::string line;int lineNumber=0;
+    while(std::getline(in,line)) {
+        ++lineNumber;const auto first=line.find_first_not_of(" \t");
+        if(first!=std::string::npos&&line.compare(first,8,"#include")==0) {
+            const auto quote=line.find('"',first+8),end=quote==std::string::npos?quote:line.find('"',quote+1);
+            if(quote==std::string::npos||end==std::string::npos)
+                throw std::runtime_error("Invalid shader include: "+path.string());
+            const std::filesystem::path include(line.substr(quote+1,end-quote-1));
+            if(include.empty()||include.has_parent_path()||include.is_absolute()||include.has_root_name())
+                throw std::runtime_error("The include must be in the shader folder.");
+            source<<"#line 1\n"<<ShaderSource(path.parent_path()/include,depth+1)
+                  <<"\n#line "<<lineNumber+1<<"\n";
+        }else source<<line<<'\n';
+    }
+    return source.str();
+}
+GLuint Compile(GLenum type,const std::filesystem::path& path) {
+    const std::string text=ShaderSource(path);const char* ptr=text.c_str();
+    const GLuint shader=glCreateShader(type); glShaderSource(shader,1,&ptr,nullptr); glCompileShader(shader);
+    GLint ok=0; glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
+    if(!ok) {
+        GLint length=0; glGetShaderiv(shader,GL_INFO_LOG_LENGTH,&length);
+        std::string log(std::max(length,1),'\0'); glGetShaderInfoLog(shader,length,nullptr,log.data());
+        glDeleteShader(shader); throw std::runtime_error(path.filename().string()+": "+log);
+    }
+    return shader;
+}
+GLuint Program(const std::filesystem::path& v,const std::filesystem::path& f,const std::filesystem::path& g={}) {
+    GLuint vs=0,fs=0,gs=0,p=0;
+    try {
+        vs=Compile(GL_VERTEX_SHADER,v); fs=Compile(GL_FRAGMENT_SHADER,f);
+        if(!g.empty())gs=Compile(GL_GEOMETRY_SHADER,g);
+        p=glCreateProgram();glAttachShader(p,vs);glAttachShader(p,fs);
+        if(gs)glAttachShader(p,gs);glLinkProgram(p);
+        GLint ok=0; glGetProgramiv(p,GL_LINK_STATUS,&ok);
+        if(!ok) {
+            GLint length=0; glGetProgramiv(p,GL_INFO_LOG_LENGTH,&length);
+            std::string log(std::max(length,1),'\0'); glGetProgramInfoLog(p,length,nullptr,log.data());
+            throw std::runtime_error("Shader link failed: "+log);
+        }
+        glDetachShader(p,vs);glDetachShader(p,fs);glDeleteShader(vs);glDeleteShader(fs);
+        if(gs){glDetachShader(p,gs);glDeleteShader(gs);}return p;
+    } catch (...) { if(vs)glDeleteShader(vs); if(fs)glDeleteShader(fs); if(gs)glDeleteShader(gs); if(p)glDeleteProgram(p); throw; }
+}
+struct GridVertex { glm::vec3 position,color; };
+}
+glm::vec3 EditorCamera::Forward() const {
+    const float y=glm::radians(yaw),p=glm::radians(pitch);
+    return glm::normalize(glm::vec3(std::cos(y)*std::cos(p),std::sin(p),std::sin(y)*std::cos(p)));
+}
+glm::mat4 EditorCamera::View() const { return glm::lookAt(position,position+Forward(),glm::vec3(0,1,0)); }
+glm::mat4 EditorCamera::Projection(float aspect) const { return glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane); }
+void EditorCamera::LookAt(const glm::vec3& target) {
+    const auto delta=target-position;
+    if (glm::length(delta)<.001f) return;
+    const auto dir=glm::normalize(delta);
+    yaw=glm::degrees(std::atan2(dir.z,dir.x)); pitch=glm::degrees(std::asin(std::clamp(dir.y,-1.f,1.f)));
+}
+Renderer::Renderer(const std::filesystem::path& root) {
+    auto pipeline=[](GLuint program) {
+        Pipeline result;result.program=program;
+        result.model=glGetUniformLocation(program,"model");result.view=glGetUniformLocation(program,"view");
+        result.projection=glGetUniformLocation(program,"projection");result.tint=glGetUniformLocation(program,"tint");
+        result.emission=glGetUniformLocation(program,"emission");
+        result.id=glGetUniformLocation(program,"objectId");result.unlit=glGetUniformLocation(program,"unlit");
+        result.rotation=glGetUniformLocation(program,"rotationMatrix");result.light=glGetUniformLocation(program,"sourceLight");
+        result.alphaCutoff=glGetUniformLocation(program,"alphaCutoff");
+        glUseProgram(program);glUniform1i(glGetUniformLocation(program,"albedo"),0);glUseProgram(0);
+        return result;
+    };
+    modern=pipeline(Program(root/"Shaders/Scene.vert",root/"Shaders/Scene.frag"));
+    try {
+        session09=pipeline(Program(root/"Shaders/Session09.vert",root/"Shaders/Session09.frag",root/"Shaders/Session09.geom"));
+        aa4=pipeline(Program(root/"Shaders/AA4.vert",root/"Shaders/AA4.frag"));
+        lightManager.Initialize(aa4.program);
+        gridProgram=Program(root/"Shaders/Grid.vert",root/"Shaders/Grid.frag");
+    }catch(...) {
+        glDeleteProgram(modern.program);if(session09.program)glDeleteProgram(session09.program);if(aa4.program)glDeleteProgram(aa4.program);throw;
+    }
+    std::vector<GridVertex> vertices;
+    for(int i=-50;i<=50;++i) {
+        const float p=static_cast<float>(i);
+        const glm::vec3 c=i%5==0 ? glm::vec3(.23f,.28f,.34f) : glm::vec3(.14f,.18f,.23f);
+        const glm::vec3 x=i==0 ? glm::vec3(.65f,.23f,.25f) : c;
+        const glm::vec3 z=i==0 ? glm::vec3(.24f,.42f,.72f) : c;
+        vertices.push_back({{-50,.002f,p},x}); vertices.push_back({{50,.002f,p},x});
+        vertices.push_back({{p,.002f,-50},z}); vertices.push_back({{p,.002f,50},z});
+    }
+    gridCount=static_cast<int>(vertices.size());
+    glGenVertexArrays(1,&gridVao); glGenBuffers(1,&gridVbo); glBindVertexArray(gridVao); glBindBuffer(GL_ARRAY_BUFFER,gridVbo);
+    glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(GridVertex),vertices.data(),GL_STATIC_DRAW);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(GridVertex),nullptr);
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(GridVertex),reinterpret_cast<void*>(sizeof(glm::vec3)));
+    glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glBindVertexArray(0);
+    glGenFramebuffers(1,&fbo); glGenTextures(1,&color); glGenTextures(1,&ids); glGenRenderbuffers(1,&depth);
+}
+Renderer::~Renderer() {
+    glDeleteRenderbuffers(1,&depth); glDeleteTextures(1,&color); glDeleteTextures(1,&ids); glDeleteFramebuffers(1,&fbo);
+    glDeleteBuffers(1,&gridVbo); glDeleteVertexArrays(1,&gridVao); glDeleteProgram(gridProgram);glDeleteProgram(modern.program);glDeleteProgram(session09.program);glDeleteProgram(aa4.program);
+}
+void Renderer::Resize(int w,int h) {
+    GLint limit=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
+    w=std::clamp(w,1,std::min(limit,4096)); h=std::clamp(h,1,std::min(limit,4096));
+    if(w==width&&h==height) return;
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+    glBindTexture(GL_TEXTURE_2D,color); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
+    glBindTexture(GL_TEXTURE_2D,ids); glTexImage2D(GL_TEXTURE_2D,0,GL_R32UI,w,h,0,GL_RED_INTEGER,GL_UNSIGNED_INT,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,ids,0);
+    glBindRenderbuffer(GL_RENDERBUFFER,depth); glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,w,h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);
+    const GLenum buffers[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1}; glDrawBuffers(2,buffers);
+    const bool complete=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER,0); glBindTexture(GL_TEXTURE_2D,0);
+    if(!complete) throw std::runtime_error("Could not create the 3D viewport.");
+    width=w; height=h;
+}
+void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid) {
+    if(!width||!height) return;
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo); glViewport(0,0,width,height);
+    glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
+    if(scene.lighting.mode==LightingMode::Session09){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
+    else glDisable(GL_CULL_FACE);
+    glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    const float background[]={scene.lighting.background.x,scene.lighting.background.y,scene.lighting.background.z,1.f},one=1.f; const GLuint zero[4]={0,0,0,0};
+    glClearBufferfv(GL_COLOR,0,background); glClearBufferuiv(GL_COLOR,1,zero); glClearBufferfv(GL_DEPTH,0,&one);
+    const auto view=camera.View(); const auto projection=camera.Projection(static_cast<float>(width)/height);
+    if(grid) {
+        glUseProgram(gridProgram); const auto vp=projection*view;
+        glUniformMatrix4fv(glGetUniformLocation(gridProgram,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
+        glBindVertexArray(gridVao); glDrawArrays(GL_LINES,0,gridCount); glBindVertexArray(0);
+    }
+    const auto& pipeline=scene.lighting.mode==LightingMode::AA4?aa4:scene.lighting.mode==LightingMode::Session09?session09:modern;
+    glUseProgram(pipeline.program);
+    if(scene.lighting.mode==LightingMode::AA4)lightManager.Apply(scene,camera.position,camera.Forward());
+    glUniform3fv(pipeline.light,1,glm::value_ptr(scene.lighting.position));
+    glUniformMatrix4fv(pipeline.view,1,GL_FALSE,glm::value_ptr(view));
+    glUniformMatrix4fv(pipeline.projection,1,GL_FALSE,glm::value_ptr(projection)); glActiveTexture(GL_TEXTURE0);
+    for(const auto& object : scene.objects) {
+        if(object.character&&object.meshVisible&&scene.IsVisible(object.id)){
+            glUseProgram(aa4.program);lightManager.Apply(scene,camera.position,camera.Forward());
+            glUniformMatrix4fv(aa4.view,1,GL_FALSE,glm::value_ptr(view));glUniformMatrix4fv(aa4.projection,1,GL_FALSE,glm::value_ptr(projection));
+            const auto world=scene.WorldMatrix(object.id);glUniformMatrix4fv(aa4.model,1,GL_FALSE,glm::value_ptr(world));
+            glUniform4fv(aa4.tint,1,glm::value_ptr(object.color));glUniform1ui(aa4.id,object.id);glUniform1i(aa4.unlit,0);glUniform1f(aa4.emission,0);glUniform1f(aa4.alphaCutoff,.1f);glDisable(GL_CULL_FACE);
+            characters.Draw(object,assets,aa4.program);glUseProgram(pipeline.program);continue;
+        }
+        if(object.mesh.empty()||!object.meshVisible||!scene.IsVisible(object.id))continue;
+        if(scene.lighting.mode==LightingMode::Session09||!object.doubleSided){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
+        else glDisable(GL_CULL_FACE);
+        const auto model=scene.WorldMatrix(object.id);
+        const Model& mesh=assets.GetModel(object.mesh);
+        auto rotation=object.transform;rotation.position=glm::vec3(0);rotation.scale=glm::vec3(1);
+        const auto rotationMatrix=rotation.Matrix();
+        glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
+        glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
+        glUniform1f(pipeline.emission,object.emission);
+        glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
+        glUniform4fv(pipeline.tint,1,glm::value_ptr(object.color)); glUniform1ui(pipeline.id,object.id);
+        glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.texture,scene.lighting.mode!=LightingMode::Session09)); mesh.Render();
+        if(object.id==selected&&scene.view.highlightSelection) {
+            glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
+            glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); mesh.Render();
+            glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D,0); glUseProgram(0); glBindFramebuffer(GL_FRAMEBUFFER,0);
+}
+uint32_t Renderer::Pick(int x,int y) const {
+    if(x<0||y<0||x>=width||y>=height) return 0;
+    uint32_t id=0;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo); glReadBuffer(GL_COLOR_ATTACHMENT1);
+    glReadPixels(x,y,1,1,GL_RED_INTEGER,GL_UNSIGNED_INT,&id); glBindFramebuffer(GL_READ_FRAMEBUFFER,0); return id;
+}
+std::optional<glm::vec3> Renderer::SurfacePoint(int x,int y,const EditorCamera& camera) const {
+    if(x<0||y<0||x>=width||y>=height)return {};
+    float depthValue=1;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo);
+    glReadPixels(x,y,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depthValue);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+    if(depthValue>=1)return {};
+    const glm::vec4 clip((x+.5f)/width*2.f-1.f,(y+.5f)/height*2.f-1.f,depthValue*2.f-1.f,1);
+    auto world=glm::inverse(camera.Projection(static_cast<float>(width)/height)*camera.View())*clip;
+    if(std::abs(world.w)<.000001f)return {};
+    return glm::vec3(world)/world.w;
+}
+void Renderer::Capture(const std::filesystem::path& path,int w,int h) const {
+    // Uncompressed TGA screenshot, top-left origin. Used by the executable smoke test.
+    std::vector<unsigned char> rgb(static_cast<size_t>(w)*h*3);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,0); glReadBuffer(GL_BACK); glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,w,h,GL_BGR,GL_UNSIGNED_BYTE,rgb.data()); glPixelStorei(GL_PACK_ALIGNMENT,4);
+    std::ofstream out(path,std::ios::binary);
+    const unsigned char header[18]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
+        static_cast<unsigned char>((w>>8)&255),static_cast<unsigned char>(h&255),
+        static_cast<unsigned char>((h>>8)&255),24,32};
+    out.write(reinterpret_cast<const char*>(header),18);
+    for(int y=h-1;y>=0;--y) out.write(reinterpret_cast<const char*>(rgb.data()+static_cast<size_t>(y)*w*3),w*3);
+    if(!out) throw std::runtime_error("Could not save the screenshot.");
+}
+
+void Renderer::CaptureViewport(const std::filesystem::path& path) const {
+    const int w=width,h=height;
+    // Uncompressed TGA screenshot, top-left origin. Used by the executable smoke test.
+    std::vector<unsigned char> rgb(static_cast<size_t>(w)*h*3);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,w,h,GL_BGR,GL_UNSIGNED_BYTE,rgb.data()); glPixelStorei(GL_PACK_ALIGNMENT,4);
+    std::ofstream out(path,std::ios::binary);
+    const unsigned char header[18]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
+        static_cast<unsigned char>((w>>8)&255),static_cast<unsigned char>(h&255),
+        static_cast<unsigned char>((h>>8)&255),24,32};
+    out.write(reinterpret_cast<const char*>(header),18);
+    for(int y=h-1;y>=0;--y) out.write(reinterpret_cast<const char*>(rgb.data()+static_cast<size_t>(y)*w*3),w*3);
+    if(!out) throw std::runtime_error("Could not save the screenshot.");
+}
