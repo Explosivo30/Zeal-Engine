@@ -2,6 +2,7 @@
 #include <commdlg.h>
 #include <utility>
 #include "Editor.h"
+#include "ViewportInput.h"
 #include "Project.h"
 #include "RebelUI.h"
 #include <GLFW/glfw3.h>
@@ -22,6 +23,7 @@
 #include <shlobj.h>
 
 #pragma comment(lib, "Comdlg32.lib")
+#pragma comment(lib, "Advapi32.lib")
 
 namespace {
     class InspectorFields final : public FieldVisual {
@@ -375,9 +377,29 @@ Editor::Editor(AssetManager& a, Renderer& r,
     const auto name=scenePath.stem().string();strncpy_s(sceneName,name.c_str(),_TRUNCATE);
     Log("Editor ready. Drag a model from Assets into the Scene view.");
 }
+namespace {
+constexpr wchar_t editorKey[] = L"Software\\ZealEngine\\Preferences";
+
+std::wstring ExternalEditor()
+{
+    wchar_t path[32768];
+    DWORD bytes = sizeof(path);
+    if (RegGetValueW(HKEY_CURRENT_USER, editorKey, L"CodeEditor", RRF_RT_REG_SZ, nullptr, path, &bytes) == ERROR_SUCCESS) return path;
+    return {};
+}
+}
+
 void Editor::OpenScript(const std::string& key) {
     const auto file=assets.Path(key);
     if(!std::filesystem::is_regular_file(file)) { Log("Script not found: "+key);return; }
+    const std::wstring editor = ExternalEditor();
+    if (!editor.empty()) {
+        const std::wstring argument = L"\"" + file.wstring() + L"\"";
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", editor.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
+            Log("Could not launch the selected editor. Choose another under Edit > External Code Editor.");
+        }
+        return;
+    }
     const auto result=reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,nullptr,SW_SHOWNORMAL));
     if(result==SE_ERR_NOASSOC) {
         OPENASINFO options{file.c_str(),nullptr,OAIF_EXEC};
@@ -590,6 +612,7 @@ void Editor::EnterPlay() {
     playScene=scene;editCamera=camera;playing=true;paused=false;
     playScripts.clear();
     scriptsStarted=false;
+    scriptInput.Reset();
     for(const GameObject& object : playScene.objects) {
         for(const std::string& name : object.scripts) {
             const auto& types=liveScripts.Types();
@@ -653,6 +676,7 @@ void Editor::FinishPlayer() {
     }catch(const std::exception& e){buyMenu.reset();buySession.reset();Log(e.what());}
 }
 void Editor::StopPlay() {
+    scriptInput.Reset();
     playRequested=false;
     CancelPlayerBuild();
     playScripts.clear();
@@ -665,11 +689,14 @@ void Editor::StopPlay() {
 }
 void Editor::TickPlay(float dt) {
     if(!playing||paused||pendingPlayer.valid())return;
-    if(!scriptsStarted) {
-        for(const auto& script : playScripts)script->Start();
-        scriptsStarted=true;
+    {
+        const ScopedScriptInput input(scriptInput);
+        if (!scriptsStarted) {
+            for (const std::unique_ptr<Component>& script : playScripts) script->Start();
+            scriptsStarted = true;
+        }
+        for (const std::unique_ptr<Component>& script : playScripts) script->Update(dt);
     }
-    for(const auto& script : playScripts)script->Update(dt);
     playScene.UpdateDayNight(dt);
     for(auto& actor:playScene.objects)if(actor.character&&actor.id!=avatarId&&actor.id!=partnerId)AnimateCharacter(*actor.character,actor.character->clip,dt);
     if(playerController){playerController->Update(dt,playerInput);playerInput.jumpPressed=false;camera.position=playerController->Eye();}
@@ -750,6 +777,7 @@ void Editor::ReplaceScene(const std::filesystem::path& path,bool empty) {
 }
 void Editor::RequestClose() {
     pendingProject.reset();
+    pendingProjectFolder.clear();
     projectChangeApproved = false;
     ReleasePlayerInput();
     StopPlay();
@@ -759,6 +787,16 @@ void Editor::RequestClose() {
 void Editor::RequestProjectChange(const std::filesystem::path& file)
 {
     pendingProject = Project::Open(file);
+    pendingProjectFolder.clear();
+    pendingClose = false;
+    projectChangeApproved = !dirty;
+    confirmSceneChange = dirty;
+}
+
+void Editor::RequestNewProject(const std::filesystem::path& folder)
+{
+    pendingProjectFolder = folder;
+    pendingProject.reset();
     pendingClose = false;
     projectChangeApproved = !dirty;
     confirmSceneChange = dirty;
@@ -769,6 +807,17 @@ std::optional<Project> Editor::TakeApprovedProject()
     if (!projectChangeApproved) return std::nullopt;
 
     projectChangeApproved = false;
+    if (!pendingProjectFolder.empty()) {
+        // Create files only after the user confirms the scene change.
+        const std::filesystem::path folder = std::exchange(pendingProjectFolder, {});
+        try {
+            return Project::Create(folder);
+        } catch (const std::exception& error) {
+            Log(error.what());
+            return std::nullopt;
+        }
+    }
+
     return std::exchange(pendingProject, std::nullopt);
 }
 
@@ -776,6 +825,7 @@ bool Editor::ResolveSceneChange(SceneChangeChoice choice)
 {
     if (choice == SceneChangeChoice::Cancel) {
         pendingProject.reset();
+        pendingProjectFolder.clear();
         pendingClose = false;
         return true;
     }
@@ -785,7 +835,7 @@ bool Editor::ResolveSceneChange(SceneChangeChoice choice)
         if (dirty) return false;
     }
 
-    if (pendingProject) {
+    if (pendingProject || !pendingProjectFolder.empty()) {
         projectChangeApproved = true;
     } else if (pendingClose) {
         closeApproved = true;
@@ -859,6 +909,27 @@ void Editor::Shell() {
         draw->AddText(DisplayFont(), 19, {p.x + 8, p.y + 2}, IM_COL32(255, 255, 255, 255), "ZEAL ENGINE");
         ImGui::Dummy({134, 24});
         if(ImGui::BeginMenu("File")) {
+            if (ImGui::MenuItem("New Project..."))
+            {
+                wchar_t selectedPath[32768] = {};
+                OPENFILENAMEW dialog = {};
+                dialog.lStructSize = sizeof(dialog);
+                dialog.hwndOwner = GetActiveWindow();
+                dialog.lpstrTitle = L"New Zeal Project - choose a parent folder and project name";
+                dialog.lpstrFilter = L"Zeal Projects (*.zeal)\0*.zeal\0";
+                dialog.lpstrDefExt = L"zeal";
+                dialog.lpstrFile = selectedPath;
+                dialog.nMaxFile = ARRAYSIZE(selectedPath);
+                dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+                if (GetSaveFileNameW(&dialog)) {
+                    const std::filesystem::path selection(selectedPath);
+                    const std::filesystem::path name = selection.extension() == L".zeal" ? selection.stem() : selection.filename();
+                    RequestNewProject(selection.parent_path() / name);
+                } else if (const DWORD error = CommDlgExtendedError()) {
+                    Log("Could not open the new project dialog: " + std::to_string(error));
+                }
+            }
             if (ImGui::MenuItem("Open Project..."))
             {
                 wchar_t selectedPath[32768] = {};
@@ -903,6 +974,29 @@ void Editor::Shell() {
             ImGui::EndMenu();
         }
         if(ImGui::BeginMenu("Edit")) {
+            if (ImGui::BeginMenu("External Code Editor")) {
+                const std::wstring editor = ExternalEditor();
+                if (!editor.empty()) ImGui::TextDisabled("%s", std::filesystem::path(editor).filename().u8string().c_str());
+                if (ImGui::MenuItem("Windows Default", nullptr, editor.empty()) && !editor.empty()) {
+                    if (RegDeleteKeyValueW(HKEY_CURRENT_USER, editorKey, L"CodeEditor") != ERROR_SUCCESS) Log("Could not reset the code editor preference.");
+                }
+                if (ImGui::MenuItem("Choose Application...")) {
+                    wchar_t path[32768] = {};
+                    OPENFILENAMEW dialog = {};
+                    dialog.lStructSize = sizeof(dialog);
+                    dialog.hwndOwner = GetActiveWindow();
+                    dialog.lpstrFilter = L"Applications (*.exe)\0*.exe\0";
+                    dialog.lpstrTitle = L"Choose a code editor";
+                    dialog.lpstrFile = path;
+                    dialog.nMaxFile = ARRAYSIZE(path);
+                    dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
+                    if (GetOpenFileNameW(&dialog)) {
+                        const DWORD size = static_cast<DWORD>((wcslen(path) + 1) * sizeof(wchar_t));
+                        if (RegSetKeyValueW(HKEY_CURRENT_USER, editorKey, L"CodeEditor", REG_SZ, path, size) != ERROR_SUCCESS) Log("Could not save the code editor preference.");
+                    }
+                }
+                ImGui::EndMenu();
+            }
             if(ImGui::MenuItem("Undo","Ctrl+Z",false,!undo.empty()))Undo();
             if(ImGui::MenuItem("Redo","Ctrl+Y",false,!redo.empty()))Redo();
             if(ImGui::MenuItem("Duplicate","Ctrl+D",false,selected!=0))DuplicateSelection();
@@ -1437,7 +1531,11 @@ void Editor::Viewport(float dt) {
     else ImGui::TextDisabled("Right mouse + WASD: navigate  |  Q/E: up/down  |  F: frame selection");
     ImGui::EndChild();
     sceneOrigin=ImGui::GetCursorScreenPos();sceneSize=ImGui::GetContentRegionAvail();
-    if(sceneSize.x<1||sceneSize.y<1){ImGui::End();return;}
+    if (sceneSize.x < 1 || sceneSize.y < 1) {
+        scriptInput.Reset();
+        ImGui::End();
+        return;
+    }
     const bool windowHovered=ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     auto& io=ImGui::GetIO();
     if(playing&&playerController) {
@@ -1499,6 +1597,18 @@ void Editor::Viewport(float dt) {
             camera.position+=camera.Forward()*io.MouseWheel*std::max(1.f,camera.speed*.3f);
         if(playing&&windowHovered&&!io.WantTextInput&&ImGui::IsKeyPressed(ImGuiKey_F))ToggleFlashlight();
     }
+    const bool viewportFocused = playerCaptured || ImGui::IsWindowFocused();
+    const bool gameReceivesInput = playing && !paused && !pendingPlayer.valid() &&
+        viewportFocused && !io.AppFocusLost && !io.WantTextInput && !navigating && !IsBuyMenuOpen() &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    if (gameReceivesInput) {
+        const ImVec2 sceneEnd(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
+        const bool mouseInScene = windowHovered && ImGui::IsMouseHoveringRect(sceneOrigin, sceneEnd);
+        scriptInput.Advance(ReadViewportInput(playerCaptured || mouseInScene));
+    } else {
+        scriptInput.Reset();
+    }
+
     TickPlay(dt);
     const auto& visibleScene=RenderScene();
     const auto renderSize=IsBuyMenuOpen()?ImGui::GetMainViewport()->WorkSize:sceneSize;

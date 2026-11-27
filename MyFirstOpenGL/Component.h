@@ -1,5 +1,7 @@
 #pragma once
-#include "../EngineRuntimeZeal/Vector3.h"
+#include "Input.h"
+#include "../EngineRuntimeZeal/Polar.h"
+#include "../EngineRuntimeZeal/Quaternion.h"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -30,6 +32,12 @@ public:
     ZEAL_SCRIPT_HOST void SetLocalPosition(const Vector3& value);
     __declspec(property(get=GetPosition, put=SetPosition)) Vector3 position;
     __declspec(property(get=GetLocalPosition, put=SetLocalPosition)) Vector3 localPosition;
+    ZEAL_SCRIPT_HOST Vector3 GetLocalRotation() const;
+    ZEAL_SCRIPT_HOST void SetLocalRotation(const Vector3& value);
+    __declspec(property(get=GetLocalRotation, put=SetLocalRotation)) Vector3 localRotation;
+    ZEAL_SCRIPT_HOST Vector3 GetLocalScale() const;
+    ZEAL_SCRIPT_HOST void SetLocalScale(const Vector3& value);
+    __declspec(property(get=GetLocalScale, put=SetLocalScale)) Vector3 localScale;
     ZEAL_SCRIPT_HOST void Rotate(float xDegrees, float yDegrees, float zDegrees);
 private:
     Scene& scene;

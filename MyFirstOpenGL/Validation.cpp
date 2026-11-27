@@ -40,7 +40,7 @@ void RunScriptReloadTests(const std::filesystem::path& project,const std::filesy
     Require(modules.Types().count("Rotator")!=0,"cargar los scripts del proyecto");
     std::cout<<"PASS: dos revisiones en el mismo proceso, diagnostico, recuperacion y scripts del proyecto.\n";
 }
-void RunLivePlayTest(Editor& editor) {
+void RunLivePlayTest(Editor& editor, bool verifyStarter) {
     const bool testingEngineScene = editor.assets.Root() == editor.engineRoot;
     uint32_t cubeId = 0;
     if (testingEngineScene) {
@@ -48,6 +48,17 @@ void RunLivePlayTest(Editor& editor) {
         GameObject cube;
         cube.scripts = {"Rotator"};
         cubeId = editor.scene.Add(cube);
+    }
+
+    uint32_t starterCubeId = 0;
+    if (verifyStarter) {
+        for (const GameObject& object : editor.scene.objects) {
+            if (std::find(object.scripts.begin(), object.scripts.end(), "GiroStarter") != object.scripts.end()) {
+                starterCubeId = object.id;
+                break;
+            }
+        }
+        Require(starterCubeId != 0, "Starter has an attached rotation script");
     }
 
     std::size_t expectedScripts = 0;
@@ -60,6 +71,7 @@ void RunLivePlayTest(Editor& editor) {
     Require(editor.scriptBuild.valid()&&!editor.IsPlaying(),"Play espera al compilador");
     editor.scriptBuild.wait();
     editor.PollScriptBuild();
+    if (!editor.IsPlaying()) for (const std::string& message : editor.messages) std::cerr << message << std::endl;
     Require(editor.IsPlaying(),"Play arranca al cargar la DLL");
     Require(editor.playScripts.size() == expectedScripts, "Play instancia los scripts del proyecto activo");
     editor.TickPlay(.5f);
@@ -67,9 +79,85 @@ void RunLivePlayTest(Editor& editor) {
         const float rotation = editor.RenderScene().Find(cubeId)->transform.rotation.y;
         Require(std::abs(rotation - 45.f) < .001f, "Update desde la DLL recargada");
     }
+    if (verifyStarter) {
+        const float rotation = editor.RenderScene().Find(starterCubeId)->transform.rotation.y;
+        Require(std::abs(rotation - 45.f) < .001f, "Starter rotates at 90 degrees per second");
+    }
+
     editor.StopPlay();
+    if (verifyStarter) {
+        editor.scene.Find(starterCubeId)->scriptFloats["GiroStarter"]["degreesPerSecond"] = 30.f;
+    }
     editor.StartPlay();
     Require(editor.IsPlaying()&&!editor.scriptBuild.valid(),"Play reutiliza el modulo sin cambios");
+    if (verifyStarter) {
+        editor.TickPlay(.5f);
+        const float rotation = editor.RenderScene().Find(starterCubeId)->transform.rotation.y;
+        Require(std::abs(rotation - 15.f) < .001f, "Starter uses the overridden rotation speed");
+        uint32_t moverId = 0;
+        for (const GameObject& object : editor.scene.objects) {
+            if (std::find(object.scripts.begin(), object.scripts.end(), "MoveWithInput") != object.scripts.end()) {
+                moverId = object.id;
+                break;
+            }
+        }
+        Require(moverId != 0, "Starter has an input component");
+        const glm::vec3 origin = editor.scene.Find(moverId)->transform.position;
+        const auto requirePosition = [&](float x, float z, const char* message) {
+            const glm::vec3 position = editor.RenderScene().Find(moverId)->transform.position - origin;
+            Require(std::abs(position.x - x) < .001f && std::abs(position.z - z) < .001f, message);
+        };
+
+        InputSample sample;
+        editor.scriptInput.Advance(sample);
+
+        sample.keys[static_cast<int>(Key::W)] = true;
+        editor.scriptInput.Advance(sample);
+        editor.TickPlay(.25f);
+        requirePosition(0.f, -1.f, "W moves the cube");
+
+        sample.keys[static_cast<int>(Key::Space)] = true;
+        editor.scriptInput.Advance(sample);
+        editor.TickPlay(.25f);
+        requirePosition(0.f, 0.f, "Space toggles the action once");
+
+        sample.mouse[static_cast<int>(MouseButton::Left)] = true;
+        editor.scriptInput.Advance(sample);
+        editor.TickPlay(.25f);
+        requirePosition(0.f, 1.f, "clicking while Space is held does not repeat the action");
+
+        sample = {};
+        editor.scriptInput.Advance(sample);
+        {
+            const ScopedScriptInput input(editor.scriptInput);
+            Require(Input::GetActionUp({Key::Space, MouseButton::Left, GamepadButton::South}),
+                    "the action releases when its last binding is released");
+        }
+
+        sample.mouse[static_cast<int>(MouseButton::Left)] = true;
+        sample.keys[static_cast<int>(Key::W)] = true;
+        editor.scriptInput.Advance(sample);
+        editor.TickPlay(.25f);
+        requirePosition(0.f, 0.f, "a new click reverses the direction");
+
+        sample = {};
+        sample.hasGamepad = true;
+        sample.leftStick = {.5f, 0.f};
+        editor.scriptInput.Advance(sample);
+        editor.TickPlay(.25f);
+        requirePosition(.5f, 0.f, "the left stick preserves analog strength");
+
+        sample.gamepad[static_cast<int>(GamepadButton::South)] = true;
+        editor.scriptInput.Advance(sample);
+        editor.TickPlay(.25f);
+        requirePosition(0.f, 0.f, "the controller button triggers the same action");
+
+        editor.scriptInput.Reset();
+        editor.TickPlay(.25f);
+        requirePosition(0.f, 0.f, "reset clears all held inputs");
+        Require(editor.scene.Find(moverId)->transform.position == origin, "input changes only the Play scene");
+        std::cout << "PASS: Starter rotation, Inspector value and script input.\n";
+    }
     editor.StopPlay();
     std::cout<<"PASS: Play asincrono, Update, Stop y Play sin recompilacion.\n";
 }
@@ -269,7 +357,33 @@ void RunProjectChangeTests(Editor& current, const std::filesystem::path& folder)
     editor.ResolveSceneChange(Editor::SceneChangeChoice::Save);
     Require(editor.TakeApprovedProject().value().Root() == second && Scene::Load(sceneFile).objects.size() == 1,
             "guardar escribe en el proyecto de origen antes de cambiar");
-    std::cout << "PASS: cambio de proyecto, cancelar, descartar y guardar.\n";
+    const std::filesystem::path third = folder / "ProjectSwitch" / "New Project";
+    editor.Remember();
+    editor.RequestNewProject(third);
+    Require(!editor.TakeApprovedProject() && !std::filesystem::exists(third),
+            "creating a project waits for confirmation");
+    editor.ResolveSceneChange(Editor::SceneChangeChoice::Cancel);
+    Require(!editor.TakeApprovedProject() && !std::filesystem::exists(third),
+            "cancelling creates no files");
+
+    editor.RequestNewProject(third);
+    editor.ResolveSceneChange(Editor::SceneChangeChoice::Save);
+    const std::optional<Project> created = editor.TakeApprovedProject();
+    Require(created && created->Root() == third && created->Name() == "New Project", "project descriptor was created");
+    Require(std::filesystem::is_directory(third / "Scripts"), "project has a scripts folder");
+
+    const std::filesystem::path newScene = third / "Assets/Scenes/Principal.zealscene";
+    AssetManager newAssets(third);
+    Editor newEditor(newAssets, current.renderer, current.engineRoot, newScene);
+    Require(newEditor.scene.objects.empty(), "new project starts with a blank scene");
+    newEditor.AddMesh("builtin:cube", {0.f, 0.f, 0.f});
+    newEditor.SaveScene();
+    const Project reopened = Project::Open(third / "New Project.zeal");
+    Require(reopened.Root() == third && Scene::Load(newScene).objects.size() == 1, "project reopens with the saved cube");
+    newEditor.RequestNewProject(third);
+    Require(!newEditor.TakeApprovedProject() && Scene::Load(newScene).objects.size() == 1,
+            "creating an existing project preserves its files");
+    std::cout << "PASS: project switch, create, cancel, save, reopen and name collision.\n";
 }
 
 void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const std::filesystem::path& folder) {

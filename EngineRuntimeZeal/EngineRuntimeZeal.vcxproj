@@ -130,6 +130,9 @@
     <ClInclude Include="EngineAPI.h" />
     <ClInclude Include="EngineExport.h" />
     <ClInclude Include="Transform.h" />
+    <ClInclude Include="Polar.h" />
+    <ClInclude Include="Quaternion.h" />
+    <ClInclude Include="Vector2.h" />
     <ClInclude Include="Vector3.h" />
   </ItemGroup>
   <ItemGroup>

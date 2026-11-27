@@ -106,12 +106,18 @@ int main(int argc,char** argv) {
     const int runtimeVersion = GetRuntimeApiVersion();
     std::cout << "Engine RuntimeZeal API v" << runtimeVersion << '\n';
     bool smoke=false,loadingTest=false,characterTest=false,characterPlayTest=false,uiPreview=false;
-    bool componentPreview=false,scriptReloadTest=false;
+    bool componentPreview=false,scriptReloadTest=false,projectPlayTest=false;
+    bool projectWorkflowTest = false;
     int previewWidth=1440,previewHeight=900;std::string requestedScene;
     std::filesystem::path requestedProject;
 
     for(int i=1;i<argc;++i) { // argv[0] executable rute
         const std::string argument=argv[i]; //  argv[1]  is the first argument Zeal engine receives.
+        if (argument == "--project-workflow-test") {
+            projectWorkflowTest = true;
+            uiPreview = true;
+        }
+        if (argument == "--project-play-test") { projectPlayTest = true; uiPreview = true; }
         if(argument=="--script-reload-test"){scriptReloadTest=true;smoke=true;} //Enables the script reload test and automated testing mode.
 
         if(argument=="--character-play-test"){characterPlayTest=true;loadingTest=true;}// Enables the character test during Play and loading test mode.
@@ -233,7 +239,13 @@ int main(int argc,char** argv) {
 
         Editor& initialEditor = session->editor;
         initialEditor.AttachWindow(runtime.window);
-        if(scriptReloadTest){RunLivePlayTest(initialEditor);return 0;}
+        if (projectWorkflowTest) {
+            const std::filesystem::path output = validation / std::to_string(GetTickCount64());
+            RunProjectChangeTests(initialEditor, output);
+            RunLivePlayTest(initialEditor, true);
+            return 0;
+        }
+        if(scriptReloadTest || projectPlayTest){RunLivePlayTest(initialEditor);return 0;}
         if(characterPlayTest){RunCharacterPlayTests(initialEditor,initialRenderer,initialAssets,ExecutableFolder()/"CharacterValidation");std::cout<<"PASS: T/CT spawn, movement, clips, camera and Play/Stop in requested scene\n";return 0;}
         if(!smoke&&!uiPreview)initialEditor.EnableInteractiveLoading();
         std::unique_ptr<LoadingValidation> loadingValidation;

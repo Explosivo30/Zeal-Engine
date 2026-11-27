@@ -1,6 +1,7 @@
 #pragma once
 #include "Renderer.h"
 #include "Component.h"
+#include "InputState.h"
 #include "LiveScripts.h"
 #include "Physics.h"
 #include "BuyMenu.h"
@@ -61,7 +62,7 @@ private:
     friend void RunProjectChangeTests(Editor&, const std::filesystem::path&);
     enum class SceneChangeChoice { Save, Discard, Cancel };
     bool ResolveSceneChange(SceneChangeChoice choice);
-    friend void RunLivePlayTest(Editor&);
+    friend void RunLivePlayTest(Editor&, bool);
     friend void RunCharacterPlayTests(Editor&,Renderer&,AssetManager&,const std::filesystem::path&);
     struct Snapshot { Scene scene; uint32_t selected; };
     AssetManager& assets;
@@ -78,6 +79,7 @@ private:
     void PollScriptBuild();
     std::vector<std::unique_ptr<Component>> playScripts;
     bool scriptsStarted=false;
+    InputState scriptInput;
     char newScriptName[64]{};
     EditorCamera editCamera;
     bool playing=false,paused=false;
@@ -100,6 +102,8 @@ private:
     std::filesystem::path scenePath, pendingPath;
     bool confirmSceneChange=false, pendingNewScene=false, pendingClose=false, closeApproved=false;
     std::optional<Project> pendingProject;
+    std::filesystem::path pendingProjectFolder;
+    void RequestNewProject(const std::filesystem::path& folder);
     bool projectChangeApproved = false;
     char sceneName[128]="Principal";
     char prefabName[128]="MyPrefab";

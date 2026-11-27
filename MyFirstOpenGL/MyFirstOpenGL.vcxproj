@@ -73,6 +73,8 @@
   <ItemGroup>
     <ClCompile Include="Characters.cpp" />
     <ClCompile Include="Component.cpp" />
+    <ClCompile Include="Input.cpp" />
+    <ClCompile Include="ViewportInput.cpp" />
     <ClCompile Include="LiveScripts.cpp">
       <PreprocessorDefinitions>ZEAL_MSBUILD_EXE=LR"zeal($(MSBuildBinPath)\MSBuild.exe)zeal";%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
@@ -119,6 +121,9 @@
   <ItemGroup>
     <ClInclude Include="AA4Import.h" />
     <ClInclude Include="Component.h" />
+    <ClInclude Include="Input.h" />
+    <ClInclude Include="InputState.h" />
+    <ClInclude Include="ViewportInput.h" />
     <ClInclude Include="LiveScripts.h" />
     <ClInclude Include="LightManager.h" />
     <ClInclude Include="Physics.h" />

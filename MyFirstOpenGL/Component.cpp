@@ -34,6 +34,28 @@ void ScriptTransform::SetLocalPosition(const Vector3& value) {
     if (GameObject* object = scene.Find(owner)) ::SetLocalPosition(object->transform, value);
 }
 
+Vector3 ScriptTransform::GetLocalRotation() const {
+    if (const GameObject* object = scene.Find(owner)) return object->transform.rotation;
+    return {};
+}
+
+void ScriptTransform::SetLocalRotation(const Vector3& value) {
+    if (GameObject* object = scene.Find(owner)) ::SetLocalRotation(object->transform, value);
+}
+
+Vector3 ScriptTransform::GetLocalScale() const {
+    if (const GameObject* object = scene.Find(owner)) return object->transform.scale;
+    return {};
+}
+
+void ScriptTransform::SetLocalScale(const Vector3& value) {
+    if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) return;
+    if (GameObject* object = scene.Find(owner)) {
+        const glm::vec3 scale = glm::clamp(glm::vec3(value), glm::vec3(MinimumScale), glm::vec3(10000.f));
+        ::SetLocalScale(object->transform, scale);
+    }
+}
+
 void ScriptTransform::Rotate(float xDegrees, float yDegrees, float zDegrees) {
     if (GameObject* object = scene.Find(owner)) object->transform.Rotate(xDegrees, yDegrees, zDegrees);
 }

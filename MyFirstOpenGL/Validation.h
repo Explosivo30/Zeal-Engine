@@ -3,7 +3,8 @@
 #include <filesystem>
 void RunCoreTests(const std::filesystem::path& folder);
 void RunScriptReloadTests(const std::filesystem::path& project,const std::filesystem::path& folder);
-void RunLivePlayTest(Editor& editor);
+void RunLivePlayTest(Editor& editor, bool verifyStarter = false);
+void RunProjectChangeTests(Editor& editor, const std::filesystem::path& folder);
 void RunShopTests(const std::filesystem::path& root,const std::filesystem::path& output);
 void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const std::filesystem::path& folder);
 void RunAA4Tests(Editor& editor,Renderer& renderer,AssetManager& assets,const std::filesystem::path& folder);

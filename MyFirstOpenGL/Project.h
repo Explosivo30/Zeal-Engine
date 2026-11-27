@@ -7,6 +7,7 @@ class Project
 {
 public:
 	static Project Open(const std::filesystem::path& projectFile);
+    static Project Create(const std::filesystem::path& projectFolder);
 
 	const std::string& Name() const;
 
