@@ -1,0 +1,39 @@
+{
+  "format": "myengine-prefab",
+  "object": {
+    "alphaCutoff": 0.0,
+    "color": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "doubleSided": true,
+    "emission": 0.0,
+    "mesh": "Assets/AA4/Modelos/troll.obj",
+    "meshVisible": true,
+    "name": "troll 2",
+    "parent": 0,
+    "tag": "",
+    "texture": "Assets/AA4/Texturas/troll.png",
+    "transform": {
+      "position": [
+        0.0,
+        -0.800000011920929,
+        -4.0
+      ],
+      "rotation": [
+        12.852396011352539,
+        -51.268951416015625,
+        -10.0919828414917
+      ],
+      "scale": [
+        0.3472684323787689,
+        0.34726840257644653,
+        0.3472684323787689
+      ]
+    },
+    "visible": true
+  },
+  "version": 1
+}

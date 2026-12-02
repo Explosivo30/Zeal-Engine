@@ -1,0 +1,1110 @@
+{
+  "dayNight": {
+    "angle": 0.0,
+    "duration": 60.0,
+    "enabled": true,
+    "moon": 3,
+    "moonVisual": 4,
+    "radius": 40.0,
+    "sun": 1,
+    "sunVisual": 2
+  },
+  "editorView": {
+    "camera": {
+      "far": 200.0,
+      "fov": 50.0,
+      "near": 0.10000000149011612,
+      "pitch": -16.387863159179688,
+      "position": [
+        4.0,
+        3.5,
+        7.0
+      ],
+      "yaw": -107.10272979736328
+    },
+    "highlightSelection": false,
+    "showGrid": false,
+    "showHelpers": true
+  },
+  "format": "myengine-scene",
+  "lighting": {
+    "ambientColor": [
+      0.9300000071525574,
+      0.9700000286102295,
+      1.0
+    ],
+    "ambientIntensity": 0.18000000715255737,
+    "background": [
+      0.41999998688697815,
+      0.6200000047683716,
+      0.8299999833106995
+    ],
+    "mode": "aa4",
+    "position": [
+      0.0,
+      0.0,
+      1.0
+    ]
+  },
+  "objects": [
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 1,
+      "light": {
+        "color": [
+          1.0,
+          0.9800000190734863,
+          0.9399999976158142
+        ],
+        "enabled": true,
+        "followCamera": false,
+        "innerAngle": 10.0,
+        "intensity": 1.0,
+        "outerAngle": 15.0,
+        "range": 15.0,
+        "type": "directional"
+      },
+      "mesh": "",
+      "meshVisible": true,
+      "name": "Sol - luz direccional",
+      "parent": 0,
+      "tag": "sun",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          40.0,
+          0.0
+        ],
+        "rotation": [
+          -90.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          0.9999999403953552,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 2,
+      "mesh": "Assets/AA4/Modelos/Sun.obj",
+      "meshVisible": true,
+      "name": "Sol - modelo",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Sun.png",
+      "transform": {
+        "position": [
+          0.0,
+          40.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          9.999999747378752e-05,
+          9.999999747378752e-05,
+          9.999999747378752e-05
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 3,
+      "light": {
+        "color": [
+          0.7799999713897705,
+          0.8500000238418579,
+          1.0
+        ],
+        "enabled": false,
+        "followCamera": false,
+        "innerAngle": 10.0,
+        "intensity": 0.0,
+        "outerAngle": 15.0,
+        "range": 15.0,
+        "type": "directional"
+      },
+      "mesh": "",
+      "meshVisible": true,
+      "name": "Luna - luz direccional",
+      "parent": 0,
+      "tag": "moon",
+      "texture": "",
+      "transform": {
+        "position": [
+          -3.496911176625872e-06,
+          -40.0,
+          0.0
+        ],
+        "rotation": [
+          90.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          0.9999999403953552,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 4,
+      "mesh": "Assets/AA4/Modelos/Moon.obj",
+      "meshVisible": true,
+      "name": "Luna - modelo",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Moon.png",
+      "transform": {
+        "position": [
+          -3.496911176625872e-06,
+          -40.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.3499999940395355,
+        0.6000000238418579,
+        0.25,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 5,
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Suelo AA4",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          -1.2000000476837158,
+          -3.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          20.0,
+          0.10000000149011612,
+          20.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 6,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 1",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          -7.0,
+          -0.800000011920929,
+          -4.0
+        ],
+        "rotation": [
+          171.6393585205078,
+          -16.833160400390625,
+          -177.56301879882813
+        ],
+        "scale": [
+          0.0039006215520203114,
+          0.0039006215520203114,
+          0.0039006215520203114
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 7,
+      "mesh": "Assets/AA4/Modelos/troll.obj",
+      "meshVisible": true,
+      "name": "troll 2",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/troll.png",
+      "transform": {
+        "position": [
+          0.0,
+          -0.800000011920929,
+          -4.0
+        ],
+        "rotation": [
+          12.852396011352539,
+          -51.268951416015625,
+          -10.0919828414917
+        ],
+        "scale": [
+          0.3472684323787689,
+          0.34726840257644653,
+          0.3472684323787689
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 8,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 3",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          7.0,
+          -0.800000011920929,
+          -4.0
+        ],
+        "rotation": [
+          156.4568328857422,
+          -69.60926055908203,
+          -157.7845916748047
+        ],
+        "scale": [
+          0.0036090353969484568,
+          0.003609035164117813,
+          0.0036090356297791004
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 9,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 4",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          -4.0,
+          -0.800000011920929,
+          -6.0
+        ],
+        "rotation": [
+          12.5697021484375,
+          50.24527359008789,
+          9.7269868850708
+        ],
+        "scale": [
+          0.003216089215129614,
+          0.003216089680790901,
+          0.0032160894479602575
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 10,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 5",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          4.0,
+          -0.800000011920929,
+          -6.0
+        ],
+        "rotation": [
+          8.006053924560547,
+          2.221045970916748,
+          0.3123056888580322
+        ],
+        "scale": [
+          0.0032245058100670576,
+          0.0032245060428977013,
+          0.0032245060428977013
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 11,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 6",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          -8.0,
+          -0.800000011920929,
+          -7.0
+        ],
+        "rotation": [
+          9.71860408782959,
+          -34.468318939208984,
+          -5.536317825317383
+        ],
+        "scale": [
+          0.003252982161939144,
+          0.003252982394769788,
+          0.003252982394769788
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 12,
+      "mesh": "Assets/AA4/Modelos/rock.obj",
+      "meshVisible": true,
+      "name": "rock 7",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/rock.png",
+      "transform": {
+        "position": [
+          -3.0,
+          -0.800000011920929,
+          -8.0
+        ],
+        "rotation": [
+          37.4373779296875,
+          -76.76514434814453,
+          -36.69560241699219
+        ],
+        "scale": [
+          0.34494447708129883,
+          0.34494444727897644,
+          0.3449445068836212
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 13,
+      "mesh": "Assets/AA4/Modelos/troll.obj",
+      "meshVisible": true,
+      "name": "troll 8",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/troll.png",
+      "transform": {
+        "position": [
+          0.0,
+          -0.800000011920929,
+          -9.0
+        ],
+        "rotation": [
+          171.1092529296875,
+          -25.776098251342773,
+          -176.1084747314453
+        ],
+        "scale": [
+          0.26976850628852844,
+          0.26976850628852844,
+          0.26976850628852844
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 14,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 9",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          3.0,
+          -0.800000011920929,
+          -8.0
+        ],
+        "rotation": [
+          8.043139457702637,
+          -5.917412281036377,
+          -0.8346370458602905
+        ],
+        "scale": [
+          0.003361496375873685,
+          0.003361496375873685,
+          0.003361496375873685
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 15,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 10",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          8.0,
+          -0.800000011920929,
+          -7.0
+        ],
+        "rotation": [
+          169.75436401367188,
+          38.5146369934082,
+          173.5780487060547
+        ],
+        "scale": [
+          0.003163842484354973,
+          0.0031638420186936855,
+          0.003163842251524329
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 16,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 11",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          -8.0,
+          -0.800000011920929,
+          -10.0
+        ],
+        "rotation": [
+          8.012602806091309,
+          3.2034645080566406,
+          0.45069199800491333
+        ],
+        "scale": [
+          0.0038119477685540915,
+          0.003811948001384735,
+          0.0038119477685540915
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 17,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 12",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          -5.0,
+          -0.800000011920929,
+          -11.0
+        ],
+        "rotation": [
+          126.32261657714844,
+          80.0530014038086,
+          126.73770141601563
+        ],
+        "scale": [
+          0.003386571304872632,
+          0.003386571304872632,
+          0.003386571304872632
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 18,
+      "mesh": "Assets/AA4/Modelos/troll.obj",
+      "meshVisible": true,
+      "name": "troll 13",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/troll.png",
+      "transform": {
+        "position": [
+          0.0,
+          -0.800000011920929,
+          -12.0
+        ],
+        "rotation": [
+          8.301981925964355,
+          -15.449273109436035,
+          -2.2260115146636963
+        ],
+        "scale": [
+          0.31439143419265747,
+          0.31439143419265747,
+          0.31439143419265747
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 19,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 14",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          5.0,
+          -0.800000011920929,
+          -11.0
+        ],
+        "rotation": [
+          8.056745529174805,
+          6.78193473815918,
+          0.957659900188446
+        ],
+        "scale": [
+          0.0034361467696726322,
+          0.0034361467696726322,
+          0.0034361465368419886
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 20,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 15",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          8.0,
+          -0.800000011920929,
+          -10.0
+        ],
+        "rotation": [
+          31.85953712463379,
+          -74.71228790283203,
+          -30.941614151000977
+        ],
+        "scale": [
+          0.003039780305698514,
+          0.0030397800728678703,
+          0.0030397805385291576
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 21,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 16",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          -8.0,
+          -0.800000011920929,
+          -12.0
+        ],
+        "rotation": [
+          171.52963256835938,
+          19.119001388549805,
+          177.20750427246094
+        ],
+        "scale": [
+          0.00386628950946033,
+          0.00386628950946033,
+          0.0038662892766296864
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 22,
+      "mesh": "Assets/AA4/Modelos/troll.obj",
+      "meshVisible": true,
+      "name": "troll 17",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/troll.png",
+      "transform": {
+        "position": [
+          -4.0,
+          -0.800000011920929,
+          -12.0
+        ],
+        "rotation": [
+          8.962116241455078,
+          26.697948455810547,
+          4.052951335906982
+        ],
+        "scale": [
+          0.29413485527038574,
+          0.29413482546806335,
+          0.29413485527038574
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 23,
+      "mesh": "Assets/AA4/Modelos/troll.obj",
+      "meshVisible": true,
+      "name": "troll 18",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/troll.png",
+      "transform": {
+        "position": [
+          0.0,
+          -0.800000011920929,
+          -12.0
+        ],
+        "rotation": [
+          17.374649047851563,
+          62.221370697021484,
+          15.473979949951172
+        ],
+        "scale": [
+          0.31007426977157593,
+          0.31007423996925354,
+          0.31007426977157593
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 24,
+      "mesh": "Assets/AA4/Modelos/troll.obj",
+      "meshVisible": true,
+      "name": "troll 19",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/troll.png",
+      "transform": {
+        "position": [
+          4.0,
+          -0.800000011920929,
+          -12.0
+        ],
+        "rotation": [
+          126.56356048583984,
+          -80.02174377441406,
+          -126.98231506347656
+        ],
+        "scale": [
+          0.3365882635116577,
+          0.3365882635116577,
+          0.3365882337093353
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 25,
+      "mesh": "Assets/AA4/Modelos/TapuFini.obj",
+      "meshVisible": true,
+      "name": "TapuFini 20",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/TapuFini.png",
+      "transform": {
+        "position": [
+          8.0,
+          -0.800000011920929,
+          -12.0
+        ],
+        "rotation": [
+          8.959251403808594,
+          -26.661813735961914,
+          -4.04657506942749
+        ],
+        "scale": [
+          0.00340844364836812,
+          0.00340844364836812,
+          0.003408443881198764
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 26,
+      "mesh": "Assets/AA4/Modelos/Primarina.obj",
+      "meshVisible": true,
+      "name": "Primarina 21",
+      "parent": 0,
+      "tag": "",
+      "texture": "Assets/AA4/Texturas/Primarina.png",
+      "transform": {
+        "position": [
+          0.0,
+          -0.800000011920929,
+          6.0
+        ],
+        "rotation": [
+          8.647955894470215,
+          -22.24375343322754,
+          -3.295114278793335
+        ],
+        "scale": [
+          0.0038703065365552902,
+          0.0038703063037246466,
+          0.0038703065365552902
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "camera": {
+        "enabled": true,
+        "far": 100.0,
+        "fov": 60.0,
+        "main": true,
+        "moveSpeed": 3.0,
+        "near": 0.10000000149011612
+      },
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 27,
+      "mesh": "",
+      "meshVisible": true,
+      "name": "Main Camera AA4",
+      "parent": 0,
+      "tag": "MainCamera",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          0.5,
+          4.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 28,
+      "light": {
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "enabled": false,
+        "followCamera": true,
+        "innerAngle": 10.0,
+        "intensity": 1.0,
+        "outerAngle": 15.0,
+        "range": 15.0,
+        "type": "spot"
+      },
+      "mesh": "",
+      "meshVisible": true,
+      "name": "Linterna de camara",
+      "parent": 27,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    }
+  ],
+  "version": 1
+}

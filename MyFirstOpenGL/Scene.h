@@ -99,6 +99,7 @@ public:
     SceneLighting lighting;
     SceneView view;
     DayNightCycle dayNight;
+
     uint32_t Add(GameObject object);
     bool Remove(uint32_t id);
     GameObject* Find(uint32_t id);
@@ -106,6 +107,7 @@ public:
     glm::mat4 WorldMatrix(uint32_t id) const;
     bool IsVisible(uint32_t id) const;
     bool SetParent(uint32_t id,uint32_t parent);
+    std::optional<Transform> LocalTransformFromWorld(const GameObject& object, const glm::mat4& world) const;
     bool SetWorldMatrix(uint32_t id,const glm::mat4& matrix);
     void UpdateDayNight(float deltaTime);
     void ValidateHierarchy() const;
@@ -113,6 +115,7 @@ public:
     static Scene Load(const std::filesystem::path& path);
     static void SavePrefab(const GameObject& object,const std::filesystem::path& path);
     static GameObject LoadPrefab(const std::filesystem::path& path);
+
 private:
     uint32_t nextId=1;
 };

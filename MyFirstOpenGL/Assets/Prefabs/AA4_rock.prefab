@@ -1,0 +1,39 @@
+{
+  "format": "myengine-prefab",
+  "object": {
+    "alphaCutoff": 0.0,
+    "color": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "doubleSided": true,
+    "emission": 0.0,
+    "mesh": "Assets/AA4/Modelos/rock.obj",
+    "meshVisible": true,
+    "name": "rock 7",
+    "parent": 0,
+    "tag": "",
+    "texture": "Assets/AA4/Texturas/rock.png",
+    "transform": {
+      "position": [
+        -3.0,
+        -0.800000011920929,
+        -8.0
+      ],
+      "rotation": [
+        37.4373779296875,
+        -76.76514434814453,
+        -36.69560241699219
+      ],
+      "scale": [
+        0.34494447708129883,
+        0.34494444727897644,
+        0.3449445068836212
+      ]
+    },
+    "visible": true
+  },
+  "version": 1
+}

@@ -1,4 +1,4 @@
-#version 330 core
+#version 460 core
 // AA4 lights, linear color arithmetic and smooth shading.
 #include "Color.glsl"
 in vec2 TexCoord;

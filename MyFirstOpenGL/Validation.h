@@ -2,6 +2,7 @@
 #include "Editor.h"
 #include <filesystem>
 void RunCoreTests(const std::filesystem::path& folder);
+void RunOpenGL46Tests(const Renderer& renderer);
 void RunScriptReloadTests(const std::filesystem::path& project,const std::filesystem::path& folder);
 void RunLivePlayTest(Editor& editor, bool verifyStarter = false);
 void RunProjectChangeTests(Editor& editor, const std::filesystem::path& folder);

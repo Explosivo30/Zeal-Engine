@@ -83,6 +83,16 @@
     <ClCompile Include="Project.cpp">
       <Filter>Editor</Filter>
     </ClCompile>
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="CollabCommand.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="Scripts\*.cpp" />
+    <ClCompile Include="CollabFrame.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Shop.h">
@@ -116,6 +126,12 @@
     <ClInclude Include="LiveScripts.h" />
     <ClInclude Include="Project.h">
       <Filter>Editor</Filter>
+    </ClInclude>
+    <ClInclude Include="CollabCommand.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="CollabFrame.h">
+      <Filter>Core</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

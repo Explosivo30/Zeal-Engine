@@ -99,6 +99,40 @@ struct Runtime {
         if(glfw)glfwTerminate();
     }
 };
+
+void GLAPIENTRY OpenGLDebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity,
+                                    GLsizei, const GLchar* message, const void*) {
+    if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;
+    const char* severityLabel = severity == GL_DEBUG_SEVERITY_HIGH ? "HIGH"
+        : severity == GL_DEBUG_SEVERITY_MEDIUM ? "MEDIUM" : "LOW";
+    std::cerr << "[OpenGL " << severityLabel << " src=0x" << std::hex << source
+              << " type=0x" << type << " id=" << std::dec << id << "] " << message << '\n';
+}
+
+void VerifyOpenGL46Context() {
+    GLint major = 0, minor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    if (major < 4 || (major == 4 && minor < 6)) {
+        throw std::runtime_error("Zeal Engine requires OpenGL 4.6 Core, but the driver provided " +
+                                 std::to_string(major) + "." + std::to_string(minor) + ".");
+    }
+    const auto* rendererName = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    const auto* versionString = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    std::cout << "OpenGL " << major << "." << minor << " Core | "
+              << (rendererName ? rendererName : "Unknown GPU") << " ("
+              << (versionString ? versionString : "Unknown Version") << ")\n";
+
+    GLint contextFlags = 0;
+    glGetIntegerv(GL_CONTEXT_FLAGS, &contextFlags);
+    if ((contextFlags & GL_CONTEXT_FLAG_DEBUG_BIT) && glDebugMessageCallback) {
+        glEnable(GL_DEBUG_OUTPUT);
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glDebugMessageCallback(OpenGLDebugCallback, nullptr);
+        glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
+        glDebugMessageControl(GL_DONT_CARE, GL_DEBUG_TYPE_PERFORMANCE, GL_DONT_CARE, 0, nullptr, GL_FALSE);
+    }
+}
 }
 
 
@@ -108,6 +142,7 @@ int main(int argc,char** argv) {
     bool smoke=false,loadingTest=false,characterTest=false,characterPlayTest=false,uiPreview=false;
     bool componentPreview=false,scriptReloadTest=false,projectPlayTest=false;
     bool projectWorkflowTest = false;
+    bool glTest = false;
     int previewWidth=1440,previewHeight=900;std::string requestedScene;
     std::filesystem::path requestedProject;
 
@@ -117,6 +152,7 @@ int main(int argc,char** argv) {
             projectWorkflowTest = true;
             uiPreview = true;
         }
+        if (argument == "--gl-test") { glTest = true; uiPreview = true; }
         if (argument == "--project-play-test") { projectPlayTest = true; uiPreview = true; }
         if(argument=="--script-reload-test"){scriptReloadTest=true;smoke=true;} //Enables the script reload test and automated testing mode.
 
@@ -183,16 +219,21 @@ int main(int argc,char** argv) {
         glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
         if(!glfwInit())throw std::runtime_error("Could not initialize GLFW.");
         runtime.glfw=true;
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,6);
         glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT,GLFW_TRUE);
+#ifdef _DEBUG
+        glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT,GLFW_TRUE);
+#endif
         glfwWindowHint(GLFW_VISIBLE,smoke||loadingTest||uiPreview?GLFW_FALSE:GLFW_TRUE);
         const std::string title=requestedScene.empty()?"Zeal Engine - 3D Editor":"Zeal Engine - "+std::filesystem::path(requestedScene).stem().string();
         runtime.window=glfwCreateWindow(previewWidth,previewHeight,title.c_str(),nullptr,nullptr);
-        if(!runtime.window)throw std::runtime_error("Could not create an OpenGL 3.3 window.");
+        if(!runtime.window)throw std::runtime_error("Could not create an OpenGL 4.6 Core window. Verify that your GPU driver supports OpenGL 4.6.");
         glfwSetWindowSizeLimits(runtime.window,1024,700,GLFW_DONT_CARE,GLFW_DONT_CARE);
         glfwMakeContextCurrent(runtime.window);glewExperimental=GL_TRUE;
         if(glewInit()!=GLEW_OK)throw std::runtime_error("Could not initialize GLEW.");
         while(glGetError()!=GL_NO_ERROR){} // GLEW may leave GL_INVALID_ENUM with a core context.
+        VerifyOpenGL46Context();
         glfwSwapInterval(smoke||loadingTest||uiPreview?0:1);
         IMGUI_CHECKVERSION();ImGui::CreateContext();runtime.imgui=true;
         auto& io=ImGui::GetIO();io.ConfigFlags|=ImGuiConfigFlags_DockingEnable|ImGuiConfigFlags_NavEnableKeyboard;
@@ -202,7 +243,7 @@ int main(int argc,char** argv) {
         ApplyEditorTheme();
         if(!ImGui_ImplGlfw_InitForOpenGL(runtime.window,true))throw std::runtime_error("Could not initialize the GLFW interface.");
         runtime.platform=true;
-        if(!ImGui_ImplOpenGL3_Init("#version 330 core"))throw std::runtime_error("Could not initialize the OpenGL interface.");
+        if(!ImGui_ImplOpenGL3_Init("#version 460 core"))throw std::runtime_error("Could not initialize the OpenGL interface.");
         runtime.backend=true;
         // These resources are destroyed before Runtime tears down the current GL context.
         if (!activeProject.has_value()) {
@@ -239,8 +280,13 @@ int main(int argc,char** argv) {
 
         Editor& initialEditor = session->editor;
         initialEditor.AttachWindow(runtime.window);
+        if (glTest) {
+            RunOpenGL46Tests(initialRenderer);
+            return 0;
+        }
         if (projectWorkflowTest) {
             const std::filesystem::path output = validation / std::to_string(GetTickCount64());
+            RunOpenGL46Tests(initialRenderer);
             RunProjectChangeTests(initialEditor, output);
             RunLivePlayTest(initialEditor, true);
             return 0;

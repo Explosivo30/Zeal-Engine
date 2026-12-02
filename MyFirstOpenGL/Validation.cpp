@@ -12,6 +12,68 @@ namespace {
 void Require(bool value,const char* message) { if(!value)throw std::runtime_error(std::string("Prueba fallida: ")+message); }
 void Text(const std::filesystem::path& path,const std::string& content) {std::ofstream out(path);out<<content;}
 }
+
+void RunOpenGL46Tests(const Renderer& renderer) {
+    const GraphicsCapabilities& caps = renderer.Capabilities();
+    Require(caps.majorVersion > 4 || (caps.majorVersion == 4 && caps.minorVersion >= 6),
+            "contexto OpenGL 4.6 Core activo");
+    Require(caps.computeShaders && caps.directStateAccess,
+            "soporte de Compute Shaders y Direct State Access (DSA)");
+    Require(caps.maxShaderStorageBufferBindings >= 8 && caps.maxComputeWorkGroupInvocations >= 64,
+            "limites minimos de SSBO y compute disponibles");
+
+    const char* computeSrc = R"(#version 460 core
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer ZealProbeBuffer { uint values[]; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    values[idx] = values[idx] * 2u + 1u;
+}
+)";
+    GLuint cs = glCreateShader(GL_COMPUTE_SHADER);
+    GLuint program = 0;
+    GLuint ssbo = 0;
+    try {
+        glShaderSource(cs, 1, &computeSrc, nullptr);
+        glCompileShader(cs);
+        GLint compiled = 0;
+        glGetShaderiv(cs, GL_COMPILE_STATUS, &compiled);
+        Require(compiled == GL_TRUE, "compilacion de compute shader GLSL 460");
+
+        program = glCreateProgram();
+        glAttachShader(program, cs);
+        glLinkProgram(program);
+        GLint linked = 0;
+        glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        Require(linked == GL_TRUE, "enlazado de compute shader GLSL 460");
+
+        const GLuint input[4] = {1u, 2u, 3u, 4u};
+        glCreateBuffers(1, &ssbo);
+        glNamedBufferStorage(ssbo, sizeof(input), input, GL_DYNAMIC_STORAGE_BIT);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, ssbo);
+        glUseProgram(program);
+        glDispatchCompute(4, 1, 1);
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+
+        GLuint output[4] = {};
+        glGetNamedBufferSubData(ssbo, 0, sizeof(output), output);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
+        glUseProgram(0);
+        Require(output[0] == 3u && output[1] == 5u && output[2] == 7u && output[3] == 9u,
+                "ejecucion de compute shader 460 con SSBO y DSA");
+        Require(glGetError() == GL_NO_ERROR, "sin errores OpenGL tras prueba de compute/DSA");
+    } catch (...) {
+        if (ssbo) glDeleteBuffers(1, &ssbo);
+        if (program) glDeleteProgram(program);
+        if (cs) glDeleteShader(cs);
+        throw;
+    }
+    glDeleteBuffers(1, &ssbo);
+    glDeleteProgram(program);
+    glDeleteShader(cs);
+    std::cout << "PASS: OpenGL " << caps.majorVersion << "." << caps.minorVersion
+              << " Core, DSA, SSBO y Compute Shader GLSL 460 (" << caps.renderer << ").\n";
+}
 void RunScriptReloadTests(const std::filesystem::path& project,const std::filesystem::path& folder) {
     std::filesystem::create_directories(folder);
     LiveScripts modules;
@@ -447,6 +509,7 @@ void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const
     Require(sample()<1.f/255.f,"cara sin iluminar conserva el negro original");
     std::cout<<"PASS: iluminacion Sesion09 contrastada con su formula y luz desplazada.\n";
     renderer.Resize(640,320);renderer.Draw(original,assets,editor.camera,selected,true);
+    RunOpenGL46Tests(renderer);
     Require(glGetError()==GL_NO_ERROR,"OpenGL sin errores en las pruebas");
     editor.scene.Save(folder/"editor.zealscene");
     Require(Scene::Load(folder/"editor.zealscene").objects.size()==count,"escena del editor persistente");

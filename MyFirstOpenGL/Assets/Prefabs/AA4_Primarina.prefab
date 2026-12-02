@@ -1,0 +1,39 @@
+{
+  "format": "myengine-prefab",
+  "object": {
+    "alphaCutoff": 0.0,
+    "color": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "doubleSided": true,
+    "emission": 0.0,
+    "mesh": "Assets/AA4/Modelos/Primarina.obj",
+    "meshVisible": true,
+    "name": "Primarina 3",
+    "parent": 0,
+    "tag": "",
+    "texture": "Assets/AA4/Texturas/Primarina.png",
+    "transform": {
+      "position": [
+        7.0,
+        -0.800000011920929,
+        -4.0
+      ],
+      "rotation": [
+        156.4568328857422,
+        -69.60926055908203,
+        -157.7845916748047
+      ],
+      "scale": [
+        0.0036090353969484568,
+        0.003609035164117813,
+        0.0036090356297791004
+      ]
+    },
+    "visible": true
+  },
+  "version": 1
+}

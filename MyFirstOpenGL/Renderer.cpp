@@ -72,6 +72,18 @@ void EditorCamera::LookAt(const glm::vec3& target) {
     yaw=glm::degrees(std::atan2(dir.z,dir.x)); pitch=glm::degrees(std::asin(std::clamp(dir.y,-1.f,1.f)));
 }
 Renderer::Renderer(const std::filesystem::path& root) {
+    glGetIntegerv(GL_MAJOR_VERSION,&capabilities.majorVersion);
+    glGetIntegerv(GL_MINOR_VERSION,&capabilities.minorVersion);
+    if(const auto* s=reinterpret_cast<const char*>(glGetString(GL_VENDOR)))capabilities.vendor=s;
+    if(const auto* s=reinterpret_cast<const char*>(glGetString(GL_RENDERER)))capabilities.renderer=s;
+    if(const auto* s=reinterpret_cast<const char*>(glGetString(GL_VERSION)))capabilities.version=s;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE,&capabilities.maxTextureSize);
+    glGetIntegerv(GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,&capabilities.maxComputeWorkGroupInvocations);
+    glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS,&capabilities.maxShaderStorageBufferBindings);
+    glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY,&capabilities.maxAnisotropy);
+    capabilities.computeShaders=(capabilities.majorVersion>4||(capabilities.majorVersion==4&&capabilities.minorVersion>=3))&&glDispatchCompute!=nullptr;
+    capabilities.directStateAccess=(capabilities.majorVersion>4||(capabilities.majorVersion==4&&capabilities.minorVersion>=5))&&glCreateBuffers!=nullptr;
+
     auto pipeline=[](GLuint program) {
         Pipeline result;result.program=program;
         result.model=glGetUniformLocation(program,"model");result.view=glGetUniformLocation(program,"view");
@@ -110,6 +122,8 @@ Renderer::Renderer(const std::filesystem::path& root) {
     glGenFramebuffers(1,&fbo); glGenTextures(1,&color); glGenTextures(1,&ids); glGenRenderbuffers(1,&depth);
 }
 Renderer::~Renderer() {
+    if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
+    if(thumbFbo) glDeleteFramebuffers(1,&thumbFbo);
     glDeleteRenderbuffers(1,&depth); glDeleteTextures(1,&color); glDeleteTextures(1,&ids); glDeleteFramebuffers(1,&fbo);
     glDeleteBuffers(1,&gridVbo); glDeleteVertexArrays(1,&gridVao); glDeleteProgram(gridProgram);glDeleteProgram(modern.program);glDeleteProgram(session09.program);glDeleteProgram(aa4.program);
 }
@@ -228,4 +242,131 @@ void Renderer::CaptureViewport(const std::filesystem::path& path) const {
     out.write(reinterpret_cast<const char*>(header),18);
     for(int y=h-1;y>=0;--y) out.write(reinterpret_cast<const char*>(rgb.data()+static_cast<size_t>(y)*w*3),w*3);
     if(!out) throw std::runtime_error("Could not save the screenshot.");
+}
+
+GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::string& textureKey,
+                                     const glm::vec4& tint, AssetManager& assets, int size) {
+    size = std::clamp(size, 64, 256);
+    if (!thumbFbo) glGenFramebuffers(1, &thumbFbo);
+    if (!thumbDepth) glGenRenderbuffers(1, &thumbDepth);
+
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, thumbFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    if (thumbSize != size) {
+        glBindRenderbuffer(GL_RENDERBUFFER, thumbDepth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size, size);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, thumbDepth);
+        thumbSize = size;
+    }
+    const GLenum drawBuf = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &drawBuf);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteTextures(1, &tex);
+        return 0;
+    }
+
+    GLint prevViewport[4]{};
+    glGetIntegerv(GL_VIEWPORT, prevViewport);
+
+    glViewport(0, 0, size, size);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_CULL_FACE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+
+    // Transparent clear so the 3D object composites cleanly over the card's studio gradient.
+    const float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float clearDepth = 1.0f;
+    glClearBufferfv(GL_COLOR, 0, clearColor);
+    glClearBufferfv(GL_DEPTH, 0, &clearDepth);
+
+    const Model& mesh = assets.GetModel(meshKey);
+    const glm::vec3 bMin = mesh.Min();
+    const glm::vec3 bMax = mesh.Max();
+    const glm::vec3 center = (bMin + bMax) * 0.5f;
+    const glm::vec3 extents = bMax - bMin;
+    const float radius = std::max(0.15f, glm::length(extents) * 0.5f);
+
+    // Three-quarter studio camera aligned with Scene.frag's key light direction (-0.5, 1.0, 0.35).
+    const glm::vec3 camDir = glm::normalize(glm::vec3(-0.72f, 0.52f, 1.15f));
+    const float fov = 36.0f;
+    const float dist = (radius / std::sin(glm::radians(fov * 0.5f))) * 1.18f;
+    const glm::vec3 camPos = center + camDir * dist;
+
+    const glm::mat4 view = glm::lookAt(camPos, center, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 proj = glm::perspective(glm::radians(fov), 1.0f, std::max(0.01f, radius * 0.02f), dist + radius * 4.0f);
+    const glm::mat4 model(1.0f);
+
+    std::string resolvedTex = textureKey;
+    if (resolvedTex.empty() && meshKey != "builtin:cube") {
+        resolvedTex = assets.MatchingTexture(meshKey);
+    }
+
+    glUseProgram(modern.program);
+    glUniformMatrix4fv(modern.model, 1, GL_FALSE, glm::value_ptr(model));
+    glUniformMatrix4fv(modern.view, 1, GL_FALSE, glm::value_ptr(view));
+    glUniformMatrix4fv(modern.projection, 1, GL_FALSE, glm::value_ptr(proj));
+    glUniform4fv(modern.tint, 1, glm::value_ptr(tint));
+    glUniform1f(modern.emission, 0.0f);
+    glUniform1f(modern.alphaCutoff, 0.05f);
+    glUniform1ui(modern.id, 0);
+    glUniform1i(modern.unlit, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, assets.GetTexture(resolvedTex, true));
+    mesh.Render();
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glUseProgram(0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+    return tex;
+}
+
+GLuint Renderer::CaptureViewportThumbnail(int outW, int outH) {
+    if (!fbo || !color || width <= 0 || height <= 0) return 0;
+    outW = std::clamp(outW, 32, 320);
+    outH = std::clamp(outH, 32, 320);
+    if (!thumbFbo) glGenFramebuffers(1, &thumbFbo);
+
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, outW, outH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, thumbFbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+
+    if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        glBlitFramebuffer(0, 0, width, height, 0, 0, outW, outH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    } else {
+        glDeleteTextures(1, &tex);
+        tex = 0;
+    }
+
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
 }

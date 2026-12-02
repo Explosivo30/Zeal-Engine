@@ -219,15 +219,34 @@ bool Scene::IsVisible(uint32_t id) const {
     return false;
 }
 
+std::optional<Transform> Scene::LocalTransformFromWorld(const GameObject& object, const glm::mat4& world) const
+{
+    if (object.parent == 0)
+    {
+        return Transform::FromMatrix(world);
+    }
+    const glm::mat4 parentWorld = WorldMatrix(object.parent);
+    const glm::mat4 local = glm::inverse(parentWorld) * world;
+
+    return Transform::FromMatrix(local);
+}
+
 bool Scene::SetWorldMatrix(uint32_t id,const glm::mat4& world) {
-    auto* object=Find(id);if(!object)return false;
-    const auto local=object->parent?glm::inverse(WorldMatrix(object->parent))*world:world;
-    const auto transform=Transform::FromMatrix(local);if(!transform)return false;
+    GameObject* object=Find(id);
+
+    if(!object)return false;
+
+    const std::optional<Transform> transform = LocalTransformFromWorld(*object, world);
+
+    if (!transform) return false;
+
     SetLocalPosition(object->transform, transform->position);
     SetLocalRotation(object->transform, transform->rotation);
     SetLocalScale(object->transform, transform->scale);
     return true;
 }
+
+
 
 bool Scene::SetParent(uint32_t id,uint32_t parent) {
     auto* object=Find(id);if(!object||id==parent||parent&&!Find(parent))return false;

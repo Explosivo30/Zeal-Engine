@@ -12,6 +12,7 @@
 struct GLFWwindow;
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <imgui.h>
 #include <ImGuizmo.h>
@@ -65,6 +66,12 @@ private:
     friend void RunLivePlayTest(Editor&, bool);
     friend void RunCharacterPlayTests(Editor&,Renderer&,AssetManager&,const std::filesystem::path&);
     struct Snapshot { Scene scene; uint32_t selected; };
+    struct ThumbnailEntry {
+        GLuint texture = 0;
+        bool owned = false;
+        bool flipY = false;
+        float aspect = 1.0f;
+    };
     AssetManager& assets;
     Renderer& renderer;
     std::filesystem::path engineRoot;
@@ -109,9 +116,14 @@ private:
     char prefabName[128]="MyPrefab";
     char hierarchyFilter[128] = {};
     char filter[128]="";
+    char addComponentFilter[64]{};
+    char assetPickerFilter[64]{};
     bool dirty=false,snap=false,local=false,resetLayout=false,gizmoWasUsing=false,navigating=false,showColliders=true;
+    bool showPreferences=false,sceneThumbCaptured=false;
     float snapValue=1.f;
-    int assetTab=0;
+    int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Prefabs, 4: Scenes, 5: Scripts
+    std::string selectedAssetKey;
+    std::unordered_map<std::string, ThumbnailEntry> thumbnails;
     ImGuizmo::OPERATION operation=ImGuizmo::TRANSLATE;
     ImVec2 sceneOrigin{},sceneSize{};
     void Demo();
@@ -119,10 +131,15 @@ private:
     bool LoadingFrame();
     void FinishPlayer();
     void CancelPlayerBuild();
+    void ClearThumbnails();
+    const ThumbnailEntry* GetThumbnail(const AssetEntry& entry, int& budget);
+    void CaptureActiveSceneThumbnail();
+    void PreferencesWindow();
     void Shell();
     void Hierarchy();
     void Inspector();
     void SceneSettings();
+    void SceneSettingsPanel();
     void LightInspector(GameObject& object);
     void CameraInspector(GameObject& object);
     void ColliderInspector(GameObject& object);

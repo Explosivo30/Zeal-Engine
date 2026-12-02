@@ -1,4 +1,4 @@
-#version 330 core
+#version 460 core
 #include "Color.glsl"
 in vec2 uv;
 in vec3 normal;
