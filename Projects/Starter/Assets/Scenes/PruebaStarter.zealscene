@@ -35,9 +35,9 @@
     ],
     "ambientIntensity": 0.18000000715255737,
     "background": [
-      0.054999999701976776,
-      0.07500000298023224,
-      0.10499999672174454
+      0.11284541338682175,
+      0.4175282418727875,
+      0.8745519518852234
     ],
     "mode": "editor",
     "position": [
@@ -205,8 +205,10 @@
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Caja naranja",
-      "scripts": ["GiroStarter"],
       "parent": 0,
+      "scripts": [
+        "GiroStarter"
+      ],
       "tag": "",
       "texture": "",
       "transform": {
@@ -242,8 +244,10 @@
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Caja azul",
-      "scripts": ["MoveWithInput"],
       "parent": 0,
+      "scripts": [
+        "MoveWithInput"
+      ],
       "tag": "",
       "texture": "",
       "transform": {

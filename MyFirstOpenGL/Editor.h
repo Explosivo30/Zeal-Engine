@@ -6,6 +6,9 @@
 #include "Physics.h"
 #include "BuyMenu.h"
 #include "Project.h"
+#include "CollabClient.h"
+#include "CollabPeerBridge.h"
+#include "CollabServer.h"
 #include <optional>
 #include <memory>
 #include <future>
@@ -52,6 +55,15 @@ public:
     void RequestProjectChange(const std::filesystem::path& file);
     std::optional<Project> TakeApprovedProject();
     void Log(const std::string& text);
+    bool ConnectCollab(const std::string& host, std::uint16_t port);
+    void DisconnectCollab();
+    bool IsCollabConnected() const { return collab.IsConnected(); }
+    bool HostCollab(std::uint16_t port);
+    void StopCollabHost();
+    bool IsHostingCollab() const { return collabServer.IsRunning(); }
+    bool HostCollabByCode();
+    bool JoinCollabByCode(const std::string& code);
+    void StopCollabSession();
     bool CloseApproved() const { return closeApproved; }
     ImVec2 ViewportOrigin() const { return sceneOrigin; }
     ImVec2 ViewportSize() const { return sceneSize; }
@@ -124,9 +136,53 @@ private:
     int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Prefabs, 4: Scenes, 5: Scripts
     std::string selectedAssetKey;
     std::unordered_map<std::string, ThumbnailEntry> thumbnails;
+    CollabClient collab;
+    CollabServer collabServer;
+    CollabPeerBridge peerBridge;
+    CollabPeerSettings peerSettings;
+    char collabUserName[48] = "User";
+    //Buffer for IMGUI::InputText needs a fixed array
+    char collabHost[64] = "127.0.0.1";
+    char collabJoinCode[64]{};
+    char peerSignalHost[128] = "0.peerjs.com";
+    char peerSignalPath[64] = "/";
+    char peerStunUrl[128] = "stun:stun.l.google.com:19302";
+    char peerTurnUrl[256]{};
+    char peerTurnUser[128]{};
+    char peerTurnCred[128]{};
+    int collabMode = 0; // 0 = IP / VPN, 1 = Session Code (PeerJS)
+    bool showPeerAdvanced = false;
+    bool showCollabCameras = true;
+    bool showCollabPointers = true;
+    bool showCollabNames = true;
+    uint32_t lastSentLockId = 0;
+    double lastPresenceSentAt = 0.0;
+    glm::vec3 lastPresenceCamPos{0.0f};
+    glm::vec3 lastPresenceCamFwd{0.0f};
+    bool lastPresenceHasPtr = false;
+    glm::vec3 lastPresencePtrPos{0.0f};
+    std::string collabError;
+    //TCP port InputInt (9876 default, matching EZ Scene Collab)
+    int collabPort = 9876;
     ImGuizmo::OPERATION operation=ImGuizmo::TRANSLATE;
     ImVec2 sceneOrigin{},sceneSize{};
     void Demo();
+    void PollCollab();
+    bool IsInCollabSession() const { return collabServer.IsRunning() || collab.IsConnected(); }
+    uint32_t CollabLocalPeerId() const;
+    std::vector<CollabPeerInfo> CollabPeers() const;
+    const std::unordered_map<uint32_t, uint32_t>& CollabLocks() const;
+    const std::unordered_map<uint32_t, CollabPresence>& CollabPresences() const;
+    std::optional<CollabPeerInfo> CollabLockOwnerInfo(uint32_t objectId) const;
+    bool IsObjectLockedByOther(uint32_t objectId) const;
+    void SyncCollabSelectionLock();
+    void PublishCollabPresence(double nowSeconds, bool viewportHovered);
+    void DrawCollabOverlays(double nowSeconds);
+    void SendTransformToCollab(uint32_t objectId, const Transform& localTransform);
+    void SendObjectToCollab(uint32_t objectId);
+    void SendDeleteToCollab(uint32_t objectId);
+    void SendSceneSnapshotToCollab();
+    void CollabPopUp();
     void PrepareResources();
     bool LoadingFrame();
     void FinishPlayer();

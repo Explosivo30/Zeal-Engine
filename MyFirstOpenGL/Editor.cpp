@@ -364,7 +364,775 @@ void Editor::Log(const std::string& text) {
     messages.push_back(text);
     if(messages.size()>300) messages.erase(messages.begin());
 }
+namespace {
+void OpenUrlInBrowser(const std::string& url) {
+    if (url.empty()) return;
+    std::wstring wide(url.begin(), url.end());
+    ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+} // namespace
+
+bool Editor::ConnectCollab(const std::string& host, std::uint16_t port) {
+    StopCollabSession();
+    collabError.clear();
+    const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Guest");
+    return collab.Connect(host, port, displayName, true);
+}
+void Editor::DisconnectCollab() {
+    StopCollabSession();
+}
+bool Editor::HostCollab(std::uint16_t port) {
+    StopCollabSession();
+    collabError.clear();
+    const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Host");
+    const bool ok = collabServer.Start(port, false, displayName);
+    if (ok && selected != 0) {
+        collabServer.SetHostSelectionLock(selected);
+        lastSentLockId = selected;
+    }
+    return ok;
+}
+void Editor::StopCollabHost() {
+    StopCollabSession();
+}
+bool Editor::HostCollabByCode() {
+    StopCollabSession();
+    collabError.clear();
+
+    peerSettings.signalingHost = peerSignalHost;
+    peerSettings.signalingPath = peerSignalPath;
+    peerSettings.stunUrl = peerStunUrl;
+    peerSettings.turnUrl = peerTurnUrl;
+    peerSettings.turnUsername = peerTurnUser;
+    peerSettings.turnCredential = peerTurnCred;
+
+    const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Host");
+    if (!collabServer.Start(0, true, displayName)) {
+        collabError = "Could not start local loopback host server.";
+        Log(collabError);
+        return false;
+    }
+
+    const std::filesystem::path webDir = engineRoot / "CollabWeb";
+    if (!peerBridge.StartHost(collabServer.Port(), webDir, peerSettings, collabError)) {
+        collabServer.Stop();
+        Log("Collab Code Host failed: " + collabError);
+        return false;
+    }
+
+    if (selected != 0) {
+        collabServer.SetHostSelectionLock(selected);
+        lastSentLockId = selected;
+    }
+    Log("Collab Session Code created: " + peerBridge.Code());
+    OpenUrlInBrowser(peerBridge.Url());
+    return true;
+}
+bool Editor::JoinCollabByCode(const std::string& code) {
+    StopCollabSession();
+    collabError.clear();
+
+    peerSettings.signalingHost = peerSignalHost;
+    peerSettings.signalingPath = peerSignalPath;
+    peerSettings.stunUrl = peerStunUrl;
+    peerSettings.turnUrl = peerTurnUrl;
+    peerSettings.turnUsername = peerTurnUser;
+    peerSettings.turnCredential = peerTurnCred;
+
+    const std::filesystem::path webDir = engineRoot / "CollabWeb";
+    if (!peerBridge.StartGuest(code, webDir, peerSettings, collabError)) {
+        Log("Collab Code Join failed: " + collabError);
+        return false;
+    }
+
+    OpenUrlInBrowser(peerBridge.Url());
+    const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Guest");
+    return collab.Connect("127.0.0.1", peerBridge.ClientPort(), displayName, true);
+}
+void Editor::StopCollabSession() {
+    if (peerBridge.IsActive()) peerBridge.Stop();
+    if (collab.IsConnected() || collab.IsConnecting() || collab.IsReconnecting()) collab.Disconnect();
+    if (collabServer.IsRunning()) collabServer.Stop();
+    lastSentLockId = 0;
+}
+
+uint32_t Editor::CollabLocalPeerId() const {
+    if (collabServer.IsRunning()) return collabServer.LocalPeerId();
+    if (collab.IsConnected()) return collab.LocalPeerId();
+    return 0;
+}
+std::vector<CollabPeerInfo> Editor::CollabPeers() const {
+    if (collabServer.IsRunning()) return collabServer.Peers();
+    if (collab.IsConnected()) return collab.Peers();
+    return {};
+}
+const std::unordered_map<uint32_t, uint32_t>& Editor::CollabLocks() const {
+    static const std::unordered_map<uint32_t, uint32_t> empty;
+    if (collabServer.IsRunning()) return collabServer.Locks();
+    if (collab.IsConnected()) return collab.Locks();
+    return empty;
+}
+const std::unordered_map<uint32_t, CollabPresence>& Editor::CollabPresences() const {
+    static const std::unordered_map<uint32_t, CollabPresence> empty;
+    if (collabServer.IsRunning()) return collabServer.Presences();
+    if (collab.IsConnected()) return collab.Presences();
+    return empty;
+}
+std::optional<CollabPeerInfo> Editor::CollabLockOwnerInfo(uint32_t objectId) const {
+    if (objectId == 0 || !IsInCollabSession()) return std::nullopt;
+    const uint32_t ownerId = collabServer.IsRunning() ? collabServer.LockOwner(objectId) : collab.LockOwner(objectId);
+    if (ownerId == 0) return std::nullopt;
+    for (const CollabPeerInfo& p : CollabPeers()) {
+        if (p.id == ownerId) return p;
+    }
+    return CollabPeerInfo{ownerId, "Peer #" + std::to_string(ownerId), CollabPeerColorForId(ownerId), ownerId == 1};
+}
+bool Editor::IsObjectLockedByOther(uint32_t objectId) const {
+    if (objectId == 0 || !IsInCollabSession()) return false;
+    return collabServer.IsRunning() ? collabServer.IsLockedByOther(objectId) : collab.IsLockedByOther(objectId);
+}
+void Editor::SyncCollabSelectionLock() {
+    if (!IsInCollabSession() || CollabLocalPeerId() == 0) {
+        lastSentLockId = 0;
+        return;
+    }
+    const uint32_t desired = (playing || selected == 0 || IsObjectLockedByOther(selected)) ? 0u : selected;
+    if (desired == lastSentLockId) return;
+    lastSentLockId = desired;
+    if (collabServer.IsRunning()) {
+        collabServer.SetHostSelectionLock(desired);
+    } else if (collab.IsConnected()) {
+        collab.SendLockRequest(desired);
+    }
+}
+void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
+    if (playing || !IsInCollabSession()) return;
+    if (nowSeconds - lastPresenceSentAt < 0.05) return; // Cap at ~20 Hz
+
+    const glm::vec3 camPos = camera.position;
+    const glm::vec3 camFwd = camera.Forward();
+    bool hasPtr = false;
+    glm::vec3 ptrPos(0.0f);
+
+    if (viewportHovered && !navigating && !ImGuizmo::IsUsing() && sceneSize.x > 1.0f && sceneSize.y > 1.0f) {
+        const auto& io = ImGui::GetIO();
+        const int px = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
+        const int py = renderer.Height() - 1 - static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
+        if (const auto hit = renderer.SurfacePoint(px, py, camera)) {
+            hasPtr = true;
+            ptrPos = *hit;
+        } else {
+            const glm::vec3 groundPt = PlacementPoint(io.MousePos);
+            if (glm::length(groundPt - camPos) < 120.0f) {
+                hasPtr = true;
+                ptrPos = groundPt;
+            }
+        }
+    }
+
+    const bool camChanged = glm::length(camPos - lastPresenceCamPos) > 0.01f ||
+                            glm::length(camFwd - lastPresenceCamFwd) > 0.004f;
+    const bool ptrChanged = (hasPtr != lastPresenceHasPtr) ||
+                            (hasPtr && glm::length(ptrPos - lastPresencePtrPos) > 0.02f);
+    const bool heartbeat = (nowSeconds - lastPresenceSentAt) >= 1.5;
+
+    if (!camChanged && !ptrChanged && !heartbeat) return;
+
+    lastPresenceSentAt = nowSeconds;
+    lastPresenceCamPos = camPos;
+    lastPresenceCamFwd = camFwd;
+    lastPresenceHasPtr = hasPtr;
+    lastPresencePtrPos = ptrPos;
+
+    CollabPresence p{};
+    p.peerId = CollabLocalPeerId();
+    p.camPos = camPos;
+    p.camForward = camFwd;
+    p.hasPointer = hasPtr;
+    p.pointerPos = ptrPos;
+
+    if (collabServer.IsRunning()) {
+        collabServer.BroadcastHostPresence(p);
+    } else if (collab.IsConnected()) {
+        collab.SendPresence(p);
+    }
+}
+
+void Editor::DrawCollabOverlays(double nowSeconds) {
+    if (playing || !IsInCollabSession() || sceneSize.x < 1.0f || sceneSize.y < 1.0f) return;
+
+    const glm::mat4 vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(sceneOrigin, {sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y}, true);
+
+    auto project = [&](const glm::vec3& world, ImVec2& outScreen) -> bool {
+        const glm::vec4 clip = vp * glm::vec4(world, 1.0f);
+        if (clip.w <= 0.0001f) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        if (ndc.z < -1.0f || ndc.z > 1.0f) return false;
+        outScreen = {
+            sceneOrigin.x + (ndc.x + 1.0f) * 0.5f * sceneSize.x,
+            sceneOrigin.y + (1.0f - ndc.y) * 0.5f * sceneSize.y
+        };
+        return true;
+    };
+
+    auto drawLine3D = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness = 1.8f) {
+        glm::vec4 ca = vp * glm::vec4(a, 1.0f);
+        glm::vec4 cb = vp * glm::vec4(b, 1.0f);
+        const float da = ca.z + ca.w;
+        const float db = cb.z + cb.w;
+        if (da <= 0.0f && db <= 0.0f) return;
+        if (da <= 0.0f) ca = glm::mix(ca, cb, da / (da - db));
+        else if (db <= 0.0f) cb = glm::mix(cb, ca, db / (db - da));
+        if (ca.w <= 0.0001f || cb.w <= 0.0001f) return;
+        const glm::vec3 na = glm::vec3(ca) / ca.w;
+        const glm::vec3 nb = glm::vec3(cb) / cb.w;
+        draw->AddLine(
+            {sceneOrigin.x + (na.x + 1.0f) * 0.5f * sceneSize.x, sceneOrigin.y + (1.0f - na.y) * 0.5f * sceneSize.y},
+            {sceneOrigin.x + (nb.x + 1.0f) * 0.5f * sceneSize.x, sceneOrigin.y + (1.0f - nb.y) * 0.5f * sceneSize.y},
+            color, thickness);
+    };
+
+    auto drawTag = [&](const ImVec2& anchor, const std::string& text, const glm::vec3& rgb, float alpha) {
+        if (text.empty() || alpha <= 0.02f) return;
+        const ImVec2 tSz = ImGui::CalcTextSize(text.c_str());
+        const float padX = 7.0f, dotSpace = 12.0f;
+        const float w = tSz.x + padX * 2.0f + dotSpace;
+        const float h = tSz.y + 6.0f;
+        const ImVec2 pMin{anchor.x - w * 0.5f, anchor.y - h - 6.0f};
+        const ImVec2 pMax{pMin.x + w, pMin.y + h};
+        const ImU32 bgCol = IM_COL32(14, 17, 24, static_cast<int>(215.0f * alpha));
+        const ImU32 brCol = IM_COL32(static_cast<int>(rgb.x * 255.0f), static_cast<int>(rgb.y * 255.0f),
+                                     static_cast<int>(rgb.z * 255.0f), static_cast<int>(230.0f * alpha));
+        const ImU32 txCol = IM_COL32(242, 245, 250, static_cast<int>(255.0f * alpha));
+        draw->AddRectFilled(pMin, pMax, bgCol, 5.0f);
+        draw->AddRect(pMin, pMax, brCol, 5.0f, 0, 1.2f);
+        draw->AddCircleFilled({pMin.x + 9.0f, pMin.y + h * 0.5f}, 3.5f, brCol, 12);
+        draw->AddText({pMin.x + padX + dotSpace - 2.0f, pMin.y + 3.0f}, txCol, text.c_str());
+    };
+
+    const uint32_t localId = CollabLocalPeerId();
+    const std::vector<CollabPeerInfo> peers = CollabPeers();
+    auto findPeer = [&](uint32_t id) -> CollabPeerInfo {
+        for (const CollabPeerInfo& p : peers) if (p.id == id) return p;
+        return CollabPeerInfo{id, "Peer #" + std::to_string(id), CollabPeerColorForId(id), id == 1};
+    };
+
+    // 1. Remote Locked Objects: 3D wireframe bounding box + owner badge
+    for (const auto& [objId, ownerId] : CollabLocks()) {
+        if (ownerId == 0 || ownerId == localId) continue;
+        const GameObject* obj = scene.Find(objId);
+        if (!obj || !scene.IsVisible(objId)) continue;
+
+        glm::vec3 bMin(-0.5f), bMax(0.5f);
+        if (!obj->mesh.empty()) {
+            const Model& mesh = assets.GetModel(obj->mesh);
+            bMin = mesh.Min();
+            bMax = mesh.Max();
+        }
+        const glm::vec3 center = (bMin + bMax) * 0.5f;
+        const glm::vec3 half = (bMax - bMin) * 0.52f + glm::vec3(0.02f);
+        bMin = center - half;
+        bMax = center + half;
+
+        const glm::mat4 world = scene.WorldMatrix(objId);
+        glm::vec3 corners[8];
+        glm::vec3 topCenter(0.0f, -1e9f, 0.0f);
+        glm::vec3 sumPos(0.0f);
+        for (int i = 0; i < 8; ++i) {
+            const glm::vec3 localPt(
+                (i & 1) ? bMax.x : bMin.x,
+                (i & 2) ? bMax.y : bMin.y,
+                (i & 4) ? bMax.z : bMin.z);
+            corners[i] = glm::vec3(world * glm::vec4(localPt, 1.0f));
+            sumPos += corners[i];
+            if (corners[i].y > topCenter.y) topCenter.y = corners[i].y;
+        }
+        topCenter.x = sumPos.x / 8.0f;
+        topCenter.z = sumPos.z / 8.0f;
+
+        const CollabPeerInfo owner = findPeer(ownerId);
+        const ImU32 wireCol = IM_COL32(
+            static_cast<int>(owner.color.x * 255.0f),
+            static_cast<int>(owner.color.y * 255.0f),
+            static_cast<int>(owner.color.z * 255.0f), 235);
+        static constexpr int edges[12][2] = {
+            {0,1},{1,3},{3,2},{2,0},
+            {4,5},{5,7},{7,6},{6,4},
+            {0,4},{1,5},{2,6},{3,7}
+        };
+        for (const auto& e : edges) {
+            drawLine3D(corners[e[0]], corners[e[1]], wireCol, 2.2f);
+        }
+
+        ImVec2 labelScreen{};
+        if (project(topCenter + glm::vec3(0.0f, 0.2f, 0.0f), labelScreen)) {
+            drawTag(labelScreen, owner.name, owner.color, 1.0f);
+        }
+    }
+
+    // 2. Remote Peer Cameras & 3D Pointers
+    for (const auto& [peerId, presence] : CollabPresences()) {
+        if (peerId == 0 || peerId == localId) continue;
+        const double age = nowSeconds - presence.lastSeenTime;
+        if (age > 15.0) continue;
+        const float connAlpha = age < 10.0 ? 1.0f : static_cast<float>(std::clamp((15.0 - age) / 5.0, 0.0, 1.0));
+        if (connAlpha <= 0.01f) continue;
+
+        const CollabPeerInfo peer = findPeer(peerId);
+        const ImU32 camCol = IM_COL32(
+            static_cast<int>(peer.color.x * 255.0f),
+            static_cast<int>(peer.color.y * 255.0f),
+            static_cast<int>(peer.color.z * 255.0f),
+            static_cast<int>(235.0f * connAlpha));
+
+        if (showCollabCameras) {
+            const glm::vec3 fwd = glm::normalize(presence.camForward);
+            const glm::vec3 worldUp = std::abs(fwd.y) > 0.96f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::vec3 right = glm::normalize(glm::cross(fwd, worldUp));
+            const glm::vec3 up = glm::normalize(glm::cross(right, fwd));
+
+            const float distToMe = glm::length(presence.camPos - camera.position);
+            const float s = std::clamp(distToMe * 0.09f, 0.35f, 1.8f);
+            const glm::vec3 apex = presence.camPos;
+            const glm::vec3 farCenter = apex + fwd * (s * 1.15f);
+            const float hw = s * 0.58f;
+            const float hh = s * 0.36f;
+
+            const glm::vec3 fTL = farCenter - right * hw + up * hh;
+            const glm::vec3 fTR = farCenter + right * hw + up * hh;
+            const glm::vec3 fBR = farCenter + right * hw - up * hh;
+            const glm::vec3 fBL = farCenter - right * hw - up * hh;
+
+            // Frustum rays & viewport rectangle
+            drawLine3D(apex, fTL, camCol, 1.8f);
+            drawLine3D(apex, fTR, camCol, 1.8f);
+            drawLine3D(apex, fBR, camCol, 1.8f);
+            drawLine3D(apex, fBL, camCol, 1.8f);
+            drawLine3D(fTL, fTR, camCol, 2.0f);
+            drawLine3D(fTR, fBR, camCol, 2.0f);
+            drawLine3D(fBR, fBL, camCol, 2.0f);
+            drawLine3D(fBL, fTL, camCol, 2.0f);
+
+            // Small "up" indicator triangle on top edge of frustum
+            const glm::vec3 upTip = farCenter + up * (hh + s * 0.24f);
+            drawLine3D(fTL + right * (hw * 0.45f), upTip, camCol, 1.8f);
+            drawLine3D(fTR - right * (hw * 0.45f), upTip, camCol, 1.8f);
+
+            ImVec2 camScreen{};
+            if (project(apex, camScreen)) {
+                draw->AddCircleFilled(camScreen, 4.5f, camCol, 14);
+                if (showCollabNames) {
+                    drawTag({camScreen.x, camScreen.y - 6.0f}, peer.name, peer.color, connAlpha);
+                }
+            }
+        }
+
+        if (showCollabPointers && presence.hasPointer) {
+            const double ptrAge = nowSeconds - presence.lastPointerTime;
+            if (ptrAge < 4.0) {
+                const float ptrAlpha = connAlpha * (ptrAge < 2.5 ? 1.0f : static_cast<float>(std::clamp((4.0 - ptrAge) / 1.5, 0.0, 1.0)));
+                const ImU32 ptrCol = IM_COL32(
+                    static_cast<int>(peer.color.x * 255.0f),
+                    static_cast<int>(peer.color.y * 255.0f),
+                    static_cast<int>(peer.color.z * 255.0f),
+                    static_cast<int>(245.0f * ptrAlpha));
+                const glm::vec3 pinTop = presence.pointerPos + glm::vec3(0.0f, 0.45f, 0.0f);
+                drawLine3D(presence.pointerPos, pinTop, ptrCol, 2.0f);
+
+                ImVec2 ptScreen{};
+                if (project(presence.pointerPos, ptScreen)) {
+                    draw->AddCircleFilled(ptScreen, 4.5f, ptrCol, 16);
+                    draw->AddCircle(ptScreen, 8.5f, ptrCol, 16, 1.5f);
+                }
+                if (showCollabNames) {
+                    ImVec2 topScreen{};
+                    if (project(pinTop, topScreen)) {
+                        drawTag(topScreen, peer.name, peer.color, ptrAlpha);
+                    }
+                }
+            }
+        }
+    }
+
+    draw->PopClipRect();
+}
+
+void Editor::PollCollab() {
+    const double nowSeconds = glfwGetTime();
+
+    std::vector<std::string> serverLogs;
+    bool serverModified = false;
+    collabServer.Poll(scene, !playing, nowSeconds, serverModified, serverLogs);
+    for (const std::string& msg : serverLogs) {
+        Log(msg);
+    }
+    if (serverModified) {
+        dirty = true;
+        if (selected && !scene.Find(selected)) selected = 0;
+    }
+
+    std::vector<CollabMessage> incoming;
+    std::vector<std::string> logs;
+    collab.Poll(nowSeconds, incoming, logs);
+
+    for (const std::string& msg : logs) {
+        Log(msg);
+    }
+
+    if (!playing) {
+        for (const CollabMessage& msg : incoming) {
+            if (msg.kind == CollabMessageKind::SceneSnapshot) {
+                scene = msg.scene;
+                if (selected && !scene.Find(selected)) {
+                    selected = scene.objects.empty() ? 0 : scene.objects.front().id;
+                }
+                dirty = true;
+                Log("Collab: synced scene snapshot (" + std::to_string(scene.objects.size()) + " objects).");
+            } else if (ApplyCollabMessage(scene, msg)) {
+                dirty = true;
+                if (msg.kind == CollabMessageKind::DeleteObject && selected && !scene.Find(selected)) {
+                    selected = 0;
+                }
+            }
+        }
+    }
+
+    SyncCollabSelectionLock();
+}
+void Editor::SendTransformToCollab(uint32_t objectId, const Transform& localTransform) {
+    if (playing || !IsInCollabSession()) return;
+
+    SetTransformCommand cmd{};
+    cmd.objectId = objectId;
+    cmd.localTransform = localTransform;
+
+    if (collabServer.IsRunning()) {
+        collabServer.BroadcastTransform(cmd);
+    } else if (collab.IsConnected()) {
+        collab.SendTransform(cmd);
+    }
+}
+void Editor::SendObjectToCollab(uint32_t objectId) {
+    if (playing || !IsInCollabSession()) return;
+    const GameObject* obj = scene.Find(objectId);
+    if (!obj) return;
+    if (collabServer.IsRunning()) {
+        collabServer.BroadcastUpsertObject(*obj);
+    } else if (collab.IsConnected()) {
+        collab.SendUpsertObject(*obj);
+    }
+}
+void Editor::SendDeleteToCollab(uint32_t objectId) {
+    if (playing || !IsInCollabSession() || objectId == 0) return;
+    if (collabServer.IsRunning()) {
+        collabServer.BroadcastDeleteObject(objectId);
+    } else if (collab.IsConnected()) {
+        collab.SendDeleteObject(objectId);
+    }
+}
+void Editor::SendSceneSnapshotToCollab() {
+    if (playing || !IsInCollabSession()) return;
+    if (collabServer.IsRunning()) {
+        collabServer.BroadcastSceneSnapshot(scene);
+    } else if (collab.IsConnected()) {
+        collab.SendSceneSnapshot(scene);
+    }
+}
+void Editor::CollabPopUp()
+{
+    using namespace ZealUI;
+    const ThemePalette palette = BuildPalette();
+
+    if (!ImGui::BeginPopup("CollabPopup"))
+    {
+        return;
+    }
+
+    const bool hosting = collabServer.IsRunning();
+    const bool connected = collab.IsConnected();
+    const bool connecting = collab.IsConnecting();
+    const bool reconnecting = collab.IsReconnecting();
+    const bool usingCode = peerBridge.IsActive();
+    const bool inSession = hosting || connected || connecting || reconnecting || usingCode;
+    const float panelW = 290.0f;
+
+    // Header
+    ImGui::PushFont(BoldFont());
+    ImGui::TextUnformatted(TR("Scene Collab", "Colaboración de Escena"));
+    ImGui::PopFont();
+
+    // Live status line
+    const std::string helperStatus = usingCode ? peerBridge.Status() : std::string();
+    const bool readyGreen = usingCode
+        ? (peerBridge.IsReady() && (hosting || connected))
+        : (hosting || connected);
+    const bool warnState = (usingCode && !peerBridge.IsReady()) || connecting || reconnecting;
+    const ImVec4 statusColor = readyGreen ? palette.playGreen
+                             : warnState  ? palette.warnAmber
+                                          : palette.textMuted;
+
+    std::string statusText;
+    if (reconnecting) {
+        statusText = std::string(TR("Reconnecting (", "Reconectando ("))
+            + std::to_string(collab.ReconnectAttempt()) + "/"
+            + std::to_string(collab.MaxReconnectAttempts()) + ")...";
+    } else if (usingCode && hosting) {
+        if (peerBridge.IsReady()) {
+            statusText = std::string(TR("Session Code ready (", "Código listo ("))
+                + std::to_string(collabServer.ClientCount()) + " "
+                + TR(collabServer.ClientCount() == 1 ? "client)" : "clients)",
+                     collabServer.ClientCount() == 1 ? "cliente)" : "clientes)");
+        } else {
+            statusText = TR("Opening PeerJS browser helper...", "Abriendo pestaña PeerJS...");
+        }
+    } else if (usingCode && !hosting) {
+        if (helperStatus == "connected") {
+            statusText = TR("Connected via Session Code", "Conectado por Código de sesión");
+        } else {
+            statusText = TR("Connecting via PeerJS...", "Conectando por PeerJS...");
+        }
+    } else if (hosting) {
+        statusText = std::string(TR("Hosting on port ", "Anfitrión en puerto "))
+            + std::to_string(collabServer.Port())
+            + " (" + std::to_string(collabServer.ClientCount()) + " "
+            + TR(collabServer.ClientCount() == 1 ? "client)" : "clients)",
+                 collabServer.ClientCount() == 1 ? "cliente)" : "clientes)");
+    } else if (connected) {
+        statusText = std::string(TR("Connected: ", "Conectado: ")) + collab.EndpointLabel();
+    } else if (connecting) {
+        statusText = TR("Connecting...", "Conectando...");
+    } else {
+        statusText = TR("Offline — choose IP / VPN or Session Code", "Desconectado — elige IP / VPN o Código");
+    }
+    ImGui::TextColored(statusColor, "%s", statusText.c_str());
+
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    if (inSession) {
+        if (usingCode) {
+            if (hosting) {
+                const std::string codeStr = peerBridge.Code();
+                ImGui::TextDisabled("%s", TR("Session Code (share with teammates):", "Código de sesión (compártelo):"));
+                ImGui::PushFont(BoldFont());
+                ImGui::TextColored(palette.playGreen, "%s", codeStr.c_str());
+                ImGui::PopFont();
+                if (RebelUI::Button(TR("Copy Session Code", "Copiar código de sesión"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
+                    ImGui::SetClipboardText(codeStr.c_str());
+                    Log("Session code copied to clipboard.");
+                }
+                ImGui::Spacing();
+            }
+
+            ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + panelW);
+            ImGui::TextDisabled("%s", TR("Keep the browser helper tab open while collaborating.",
+                                         "Mantén abierta la pestaña auxiliar del navegador durante la sesión."));
+            const std::string helperErr = peerBridge.LastError();
+            if (!helperErr.empty()) {
+                ImGui::TextColored(palette.warnAmber, "%s", helperErr.c_str());
+            }
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+
+            if (RebelUI::Button(TR("Reopen Browser Helper", "Reabrir pestaña auxiliar"), {panelW, 26.0f}, RebelUI::Kind::Utility)) {
+                OpenUrlInBrowser(peerBridge.Url());
+            }
+            ImGui::Spacing();
+        } else if (hosting) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + panelW);
+            ImGui::TextDisabled("%s", TR("Share your IP (127.0.0.1 / LAN / Tailscale) and port.",
+                                         "Comparte tu IP (127.0.0.1 / LAN / Tailscale) y puerto."));
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+        }
+
+        // Participants List (Feature #1) + Go-to-camera jump
+        const std::vector<CollabPeerInfo> peers = CollabPeers();
+        const uint32_t localId = CollabLocalPeerId();
+        const auto& presences = CollabPresences();
+        if (!peers.empty()) {
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::PushFont(BoldFont());
+            ImGui::Text("%s (%zu)", TR("Participants", "Participantes"), peers.size());
+            ImGui::PopFont();
+            ImGui::Spacing();
+
+            for (const CollabPeerInfo& peer : peers) {
+                ImGui::PushID(static_cast<int>(peer.id));
+                const ImVec2 rowPos = ImGui::GetCursorScreenPos();
+                const ImU32 dotU32 = IM_COL32(
+                    static_cast<int>(peer.color.x * 255.0f),
+                    static_cast<int>(peer.color.y * 255.0f),
+                    static_cast<int>(peer.color.z * 255.0f), 255);
+                ImGui::GetWindowDrawList()->AddCircleFilled({rowPos.x + 6.0f, rowPos.y + 11.0f}, 4.5f, dotU32, 12);
+                ImGui::Dummy({14.0f, 22.0f});
+                ImGui::SameLine(0.0f, 4.0f);
+
+                std::string label = peer.name;
+                if (peer.isHost) label += " (Host)";
+                if (peer.id == localId) label += TR(" (You)", " (Tú)");
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(label.c_str());
+
+                if (peer.id != localId) {
+                    const auto presIt = presences.find(peer.id);
+                    if (presIt != presences.end()) {
+                        const char* goLabel = TR("Go to", "Ir");
+                        const float goW = ImGui::CalcTextSize(goLabel).x + 16.0f;
+                        ImGui::SameLine();
+                        const float jumpX = ImGui::GetCursorPosX() + std::max(4.0f, ImGui::GetContentRegionAvail().x - goW);
+                        ImGui::SetCursorPosX(jumpX);
+                        if (RebelUI::Button(goLabel, {goW, 22.0f}, RebelUI::Kind::Utility)) {
+                            camera.position = presIt->second.camPos;
+                            camera.LookAt(presIt->second.camPos + presIt->second.camForward * 5.0f);
+                        }
+                    }
+                }
+                ImGui::PopID();
+            }
+
+            // Presence view toggles (Feature #3)
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::Checkbox(TR("Cameras", "Cámaras"), &showCollabCameras);
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::Checkbox(TR("Pointers", "Punteros"), &showCollabPointers);
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::Checkbox(TR("Names", "Nombres"), &showCollabNames);
+            ImGui::Spacing();
+        }
+
+        if (hosting) {
+            if (RebelUI::Button(TR("Sync Scene to All", "Sincronizar escena"), {panelW, 28.0f}, RebelUI::Kind::Secondary)) {
+                SendSceneSnapshotToCollab();
+                Log("Collab Host pushed full scene snapshot to clients.");
+            }
+            ImGui::Spacing();
+        }
+
+        const char* stopLabel = hosting
+            ? TR("Stop Session", "Detener sesión")
+            : (connecting || reconnecting) ? TR("Cancel", "Cancelar") : TR("Disconnect", "Desconectar");
+        if (RebelUI::Button(stopLabel, {panelW, 28.0f}, RebelUI::Kind::Destructive)) {
+            StopCollabSession();
+        }
+    } else {
+        // Your Name input (Feature #1)
+        ImGui::SetNextItemWidth(175.0f);
+        ImGui::InputText(TR("Your Name", "Tu nombre"), collabUserName, sizeof(collabUserName));
+        ImGui::Spacing();
+
+        // Mode switcher: IP / VPN  |  Session Code (PeerJS)
+        const float halfW = (panelW - 6.0f) * 0.5f;
+        if (RebelUI::Button("IP / VPN", {halfW, 26.0f}, RebelUI::Kind::Toggle, collabMode == 0)) {
+            collabMode = 0;
+            collabError.clear();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (RebelUI::Button(TR("Session Code", "Código sesión"), {halfW, 26.0f}, RebelUI::Kind::Toggle, collabMode == 1)) {
+            collabMode = 1;
+            collabError.clear();
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (collabMode == 0) {
+            // IP / VPN Direct TCP Mode
+            ImGui::SetNextItemWidth(170.0f);
+            ImGui::InputInt(TR("Port", "Puerto"), &collabPort, 1, 100);
+            collabPort = std::clamp(collabPort, 1, 65535);
+
+            ImGui::Spacing();
+            ImGui::PushFont(BoldFont());
+            ImGui::TextUnformatted(TR("Host", "Anfitrión (Host)"));
+            ImGui::PopFont();
+            ImGui::TextDisabled("%s", TR("Others connect to your open scene.", "Los demás se conectan a tu escena abierta."));
+            if (RebelUI::Button(TR("Start Host", "Iniciar Host"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
+                HostCollab(static_cast<std::uint16_t>(collabPort));
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            ImGui::PushFont(BoldFont());
+            ImGui::TextUnformatted(TR("Client", "Cliente"));
+            ImGui::PopFont();
+            ImGui::SetNextItemWidth(170.0f);
+            ImGui::InputText(TR("Host Address", "IP del Host"), collabHost, sizeof(collabHost));
+            if (RebelUI::Button(TR("Join", "Entrar"), {panelW, 28.0f}, RebelUI::Kind::Secondary)) {
+                ConnectCollab(collabHost, static_cast<std::uint16_t>(collabPort));
+            }
+        } else {
+            // Session Code (PeerJS WebRTC Bridge) Mode
+            ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + panelW);
+            ImGui::TextDisabled("%s", TR("Connect across different networks without VPN or port forwarding. A local browser helper opens automatically.",
+                                         "Conecta desde redes distintas sin VPN ni abrir puertos. Se abrirá una pestaña auxiliar automáticamente."));
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+
+            ImGui::PushFont(BoldFont());
+            ImGui::TextUnformatted(TR("Host", "Anfitrión (Host)"));
+            ImGui::PopFont();
+            if (RebelUI::Button(TR("Create Session Code", "Crear código de sesión"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
+                HostCollabByCode();
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            ImGui::PushFont(BoldFont());
+            ImGui::TextUnformatted(TR("Join with Code", "Entrar con código"));
+            ImGui::PopFont();
+            ImGui::SetNextItemWidth(panelW);
+            ImGui::InputTextWithHint("##JoinCodeInput", "XXXX-XXXX-XXXX-XXXX", collabJoinCode, sizeof(collabJoinCode));
+            if (RebelUI::Button(TR("Join with Code", "Entrar con código"), {panelW, 28.0f}, RebelUI::Kind::Secondary)) {
+                JoinCollabByCode(collabJoinCode);
+            }
+
+            ImGui::Spacing();
+            if (ImGui::TreeNode(TR("Advanced (Signaling / TURN)", "Avanzado (Signaling / TURN)"))) {
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText(TR("Signaling", "Servidor"), peerSignalHost, sizeof(peerSignalHost));
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputInt(TR("Sig. Port", "Puerto"), &peerSettings.signalingPort);
+                peerSettings.signalingPort = std::clamp(peerSettings.signalingPort, 1, 65535);
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText(TR("Path", "Ruta"), peerSignalPath, sizeof(peerSignalPath));
+                ImGui::Checkbox("TLS", &peerSettings.secure);
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText("STUN", peerStunUrl, sizeof(peerStunUrl));
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText("TURN URL", peerTurnUrl, sizeof(peerTurnUrl));
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText(TR("TURN User", "Usuario"), peerTurnUser, sizeof(peerTurnUser));
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText(TR("TURN Pass", "Clave"), peerTurnCred, sizeof(peerTurnCred), ImGuiInputTextFlags_Password);
+                ImGui::Checkbox(TR("Relay only", "Solo relay"), &peerSettings.relayOnly);
+                ImGui::TreePop();
+            }
+        }
+
+        if (!collabError.empty()) {
+            ImGui::Spacing();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + panelW);
+            ImGui::TextColored(palette.warnAmber, "%s", collabError.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+
+    ImGui::EndPopup();
+}
+
 Editor::~Editor(){
+    StopCollabSession();
     ClearThumbnails();
     CancelPlayerBuild();
     if(scriptBuild.valid()) {
@@ -372,6 +1140,7 @@ Editor::~Editor(){
         catch(const std::exception&) {}
     }
 }
+
 void Editor::ClearThumbnails() {
     for (auto& [key, entry] : thumbnails) {
         if (entry.owned && entry.texture) {
@@ -642,11 +1411,13 @@ void Editor::Undo() {
     if(undo.empty())return;
     redo.push_back({scene,selected}); scene=std::move(undo.back().scene);selected=undo.back().selected;
     undo.pop_back();dirty=true;preloadNeeded=interactiveLoading;loadCancelled=false;
+    SendSceneSnapshotToCollab();
 }
 void Editor::Redo() {
     if(redo.empty())return;
     undo.push_back({scene,selected});scene=std::move(redo.back().scene);selected=redo.back().selected;
     redo.pop_back();dirty=true;preloadNeeded=interactiveLoading;loadCancelled=false;
+    SendSceneSnapshotToCollab();
 }
 uint32_t Editor::AddMesh(const std::string& key,const glm::vec3& point) {
     const Model& model=assets.GetModel(key);
@@ -660,7 +1431,9 @@ uint32_t Editor::AddMesh(const std::string& key,const glm::vec3& point) {
     o.transform.scale=glm::vec3(scale);
     const auto center=(model.Min()+model.Max())*.5f;
     o.transform.position=point-glm::vec3(center.x,model.Min().y,center.z)*scale;
-    return selected=scene.Add(std::move(o));
+    selected=scene.Add(std::move(o));
+    SendObjectToCollab(selected);
+    return selected;
 }
 uint32_t Editor::CreatePlayer() {
     if(scene.objects.size()>=10000){Log("Object limit reached.");return 0;}
@@ -669,10 +1442,17 @@ uint32_t Editor::CreatePlayer() {
     player.transform.position=camera.position+camera.Forward()*3.f;
     player.transform.rotation=DirectionToRotation(glm::vec3(camera.Forward().x,0,camera.Forward().z));
     for(auto& object:scene.objects)if(object.camera)object.camera->main=false;
-    return selected=scene.Add(std::move(player));
+    selected=scene.Add(std::move(player));
+    SendSceneSnapshotToCollab();
+    return selected;
 }
 void Editor::DuplicateSelection() {
     const auto* object=scene.Find(selected);if(!object)return;
+    if (IsObjectLockedByOther(selected)) {
+        const auto owner = CollabLockOwnerInfo(selected);
+        Log("Cannot duplicate: locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        return;
+    }
     std::vector<GameObject> copies{*object};std::unordered_set<uint32_t> collected{selected};
     for(size_t i=0;i<copies.size();++i)
         for(const auto& child:scene.objects)
@@ -687,10 +1467,18 @@ void Editor::DuplicateSelection() {
         const auto id=scene.Add(std::move(copy));ids[old]=id;if(!root)root=id;
     }
     selected=root;
+    SendSceneSnapshotToCollab();
 }
 void Editor::DeleteSelection() {
     if(!scene.Find(selected))return;
-    Remember();scene.Remove(selected);selected=0;
+    if (IsObjectLockedByOther(selected)) {
+        const auto owner = CollabLockOwnerInfo(selected);
+        Log("Cannot delete: locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        return;
+    }
+    const uint32_t removedId = selected;
+    Remember();scene.Remove(removedId);selected=0;
+    SendDeleteToCollab(removedId);
 }
 void Editor::RestoreSceneView() {
     if(!scene.view.hasCamera)return;
@@ -765,7 +1553,7 @@ void Editor::EnterPlay() {
             const auto type=types.find(name);
 
             if(type==types.end()) { Log("Script not compiled: "+name); continue; }
-             std::unique_ptr instance = type->second(ScriptTransform(playScene, object.id));
+             std::unique_ptr instance = type->second(ScriptGameObject(playScene, object.id));
 
             ApplyFields fields(object,name);
             instance->SerializeFields(fields);
@@ -892,7 +1680,10 @@ uint32_t Editor::CreateLight(LightType type) {
     Remember();GameObject object;object.mesh.clear();object.light=LightComponent{};object.light->type=type;
     object.name=type==LightType::Directional?"Directional Light":type==LightType::Point?"Point Light":"Spot Light";
     object.transform.position=camera.position+camera.Forward()*3.f;
-    object.transform.rotation=DirectionToRotation(camera.Forward());return selected=scene.Add(std::move(object));
+    object.transform.rotation=DirectionToRotation(camera.Forward());
+    selected=scene.Add(std::move(object));
+    SendObjectToCollab(selected);
+    return selected;
 }
 void Editor::SaveScene() {
     try {
@@ -919,6 +1710,7 @@ void Editor::ReplaceScene(const std::filesystem::path& path,bool empty) {
             if(!scene.objects.empty())selected=scene.objects.front().id;
             dirty=false;Log("Scene opened: "+path.filename().string());
         }
+        SendSceneSnapshotToCollab();
     }catch(const std::exception& e){Log(e.what());}
 }
 void Editor::RequestClose() {
@@ -1018,6 +1810,7 @@ void Editor::SavePrefab() {
         Scene::SavePrefab(*o,path);assets.Scan();Log("Prefab saved: "+path.filename().string());
     } catch(const std::exception& e){Log(e.what());}
 }
+
 void Editor::AddPrefab(const std::string& key,const glm::vec3& point) {
     try {
         auto object=Scene::LoadPrefab(assets.Path(key));
@@ -1037,6 +1830,7 @@ void Editor::AddPrefab(const std::string& key,const glm::vec3& point) {
         object.transform.position=point-glm::vec3(center.x,minimum.y,center.z);
         }
         Remember();selected=scene.Add(std::move(object));
+        SendObjectToCollab(selected);
     }catch(const std::exception& e){Log(e.what());}
 }
 void Editor::Shell() {
@@ -1180,7 +1974,7 @@ void Editor::Shell() {
             if(ImGui::MenuItem(TR("Create Point Light", "Crear luz puntual")))CreateLight(LightType::Point);
             if(ImGui::MenuItem(TR("Create Spot Light", "Crear foco (Spot)")))CreateLight(LightType::Spot);
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Create Empty Object", "Crear objeto vacío"))){Remember();GameObject o;o.name="Empty Object";o.mesh.clear();selected=scene.Add(o);}
+            if(ImGui::MenuItem(TR("Create Empty Object", "Crear objeto vacío"))){Remember();GameObject o;o.name="Empty Object";o.mesh.clear();selected=scene.Add(o);SendObjectToCollab(selected);}
             ImGui::EndMenu();
         }
         if(ImGui::BeginMenu(TR("Preferences", "Preferencias"))) {
@@ -1299,31 +2093,52 @@ void Editor::Shell() {
     }
     ImGui::EndDisabled();
 
-    // Right group: Flashlight, Characters, Preferences Gear
+    // Right group: Collab, Flashlight, Characters, Preferences Gear
+    const char* collabLabel = "Collab";
     const char* flashLabel = TR("Flashlight", "Linterna");
     const char* charLabel = TR("Characters", "Personajes");
+    // Calculamos el ancho exacto de cada botón para alinear todo el grupo a la derecha de la ventana.
+    const float collabW = ImGui::CalcTextSize(collabLabel).x + 34.0f;
     const float flashW = ImGui::CalcTextSize(flashLabel).x + 36.0f;
     const float charW = ImGui::CalcTextSize(charLabel).x + 36.0f;
-    const float rightTotalW = flashW + 6.0f + charW + 6.0f + 28.0f;
+    const float rightTotalW = collabW + 6.0f + flashW + 6.0f + charW + 6.0f + 28.0f;
     const float rightStartX = std::max(centerX + capsuleW + 16.0f, ImGui::GetWindowWidth() - rightTotalW - 12.0f);
-    ImGui::SetCursorPos({rightStartX, 7.0f});
-    ImGui::BeginDisabled(playing);
-    if (RebelUI::Button(flashLabel, {flashW, 28.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Flashlight)) ToggleFlashlight();
+    ImGui::SetCursorPos({ rightStartX, 7.0f });
+    // Guardamos la posición en pantalla antes de dibujar el botón para pintar encima el puntito de estado.
+    const bool collabActive = peerBridge.IsActive()
+        ? (peerBridge.IsReady() && (collabServer.IsRunning() || collab.IsConnected()))
+        : (collabServer.IsRunning() || collab.IsConnected());
+    const bool collabPending = (peerBridge.IsActive() && !peerBridge.IsReady()) || collab.IsConnecting() || collab.IsReconnecting();
+    const ImVec2 collabBtnPos = ImGui::GetCursorScreenPos();
+    if (RebelUI::Button(collabLabel, { collabW, 28.0f }, RebelUI::Kind::Secondary, collabActive)) {
+        ImGui::OpenPopup("CollabPopup");
+    }
+    // Puntito de estado a la izquierda del botón (verde = host/conectado, ámbar = conectando, gris = desconectado).
+    const ImVec4 dotCol = collabActive ? pal.playGreen
+        : collabPending ? pal.warnAmber
+        : pal.textMuted;
+    ImGui::GetWindowDrawList()->AddCircleFilled(
+        { collabBtnPos.x + 11.0f, collabBtnPos.y + 14.0f }, 4.0f, ImGui::GetColorU32(dotCol), 12);
+    // Dibuja el contenido del popup si está abierto.
+    CollabPopUp();
     ImGui::SameLine(0.0f, 6.0f);
-    if (RebelUI::Button(charLabel, {charW, 28.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Characters)) ImGui::OpenPopup("FPS Characters");
+    ImGui::BeginDisabled(playing);
+    if (RebelUI::Button(flashLabel, { flashW, 28.0f }, RebelUI::Kind::Secondary, false, RebelUI::Icon::Flashlight)) ToggleFlashlight();
+    ImGui::SameLine(0.0f, 6.0f);
+    if (RebelUI::Button(charLabel, { charW, 28.0f }, RebelUI::Kind::Secondary, false, RebelUI::Icon::Characters)) ImGui::OpenPopup("FPS Characters");
     if (ImGui::BeginPopup("FPS Characters")) {
-        ImGui::BeginDisabled(playing);ImGui::Combo(TR("Team", "Equipo"),&characterTeam,"T\0CT\0");ImGui::EndDisabled();
-        ImGui::Checkbox(TR("Third Person [V]", "Tercera persona [V]"),&thirdPerson);
-        ImGui::Checkbox(TR("Preview Character", "Previsualizar personaje"),&characterDemo);
-        ImGui::Combo(TR("Preview Animation", "Animación"),&previewClip,"Patrol\0Idle\0Walk\0Run\0Left\0Right\0Back\0Crouch\0Jump\0Death\0");
+        ImGui::BeginDisabled(playing); ImGui::Combo(TR("Team", "Equipo"), &characterTeam, "T\0CT\0"); ImGui::EndDisabled();
+        ImGui::Checkbox(TR("Third Person [V]", "Tercera persona [V]"), &thirdPerson);
+        ImGui::Checkbox(TR("Preview Character", "Previsualizar personaje"), &characterDemo);
+        ImGui::Combo(TR("Preview Animation", "Animación"), &previewClip, "Patrol\0Idle\0Walk\0Run\0Left\0Right\0Back\0Crouch\0Jump\0Death\0");
         ImGui::TextDisabled("%s", TR("Jump and crouch use their starting poses.", "Salto y agachado usan sus poses iniciales."));
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 6.0f);
     if (RebelUI::IconButton("##PrefsBtn", RebelUI::Icon::Settings,
-                            TR("Preferences (Colors & Language)", "Preferencias (Colores e Idioma)"),
-                            {28.0f, 28.0f}, RebelUI::Kind::Secondary, showPreferences)) {
+        TR("Preferences (Colors & Language)", "Preferencias (Colores e Idioma)"),
+        { 28.0f, 28.0f }, RebelUI::Kind::Secondary, showPreferences)) {
         showPreferences = !showPreferences;
     }
 
@@ -1430,7 +2245,7 @@ void Editor::Hierarchy() {
         if(ImGui::MenuItem(TR("Point Light", "Luz puntual")))CreateLight(LightType::Point);
         if(ImGui::MenuItem(TR("Spot Light", "Foco (Spot)")))CreateLight(LightType::Spot);
         ImGui::Separator();
-        if(ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))){Remember();GameObject o;o.name="Empty Object";o.mesh.clear();selected=scene.Add(o);}
+        if(ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))){Remember();GameObject o;o.name="Empty Object";o.mesh.clear();selected=scene.Add(o);SendObjectToCollab(selected);}
         ImGui::EndPopup();
     }
     ImGui::Spacing();
@@ -1459,6 +2274,14 @@ void Editor::Hierarchy() {
 
             const float eyeAreaW = 28.0f;
             const float indent = depth * 14.0f;
+            const auto lockOwner = (!playing && IsObjectLockedByOther(object.id))
+                ? CollabLockOwnerInfo(object.id)
+                : std::nullopt;
+            float lockBadgeW = 0.0f;
+            if (lockOwner) {
+                const ImVec2 ownerSz = ImGui::CalcTextSize(lockOwner->name.c_str());
+                lockBadgeW = std::min(92.0f, ownerSz.x + 20.0f) + 4.0f;
+            }
 
             // Main row interactive hitbox (excluding right-side eye icon)
             ImGui::SetCursorScreenPos(rowMin);
@@ -1475,12 +2298,17 @@ void Editor::Hierarchy() {
                 }
             }
             if (rowHovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("%s\n%s", object.name.c_str(),
-                                  TR("Double-click to frame. Drag to reparent.", "Doble clic para enfocar. Arrastra para emparentar."));
+                if (lockOwner) {
+                    ImGui::SetTooltip("%s\n%s %s", object.name.c_str(),
+                                      TR("Locked by", "Bloqueado por"), lockOwner->name.c_str());
+                } else {
+                    ImGui::SetTooltip("%s\n%s", object.name.c_str(),
+                                      TR("Double-click to frame. Drag to reparent.", "Doble clic para enfocar. Arrastra para emparentar."));
+                }
             }
 
-            // Drag & Drop for reparenting
-            if (ImGui::BeginDragDropSource()) {
+            // Drag & Drop for reparenting (disabled if locked by another peer)
+            if (!lockOwner && ImGui::BeginDragDropSource()) {
                 ImGui::SetDragDropPayload("ENGINE_OBJECT", &object.id, sizeof(object.id));
                 ImGui::TextUnformatted(object.name.c_str());
                 ImGui::EndDragDropSource();
@@ -1495,9 +2323,11 @@ void Editor::Hierarchy() {
             if (ImGui::BeginPopupContextItem("##ObjCtx")) {
                 selected = object.id;
                 if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección"))) FocusSelection();
+                ImGui::BeginDisabled(lockOwner.has_value());
                 if (ImGui::MenuItem(TR("Duplicate", "Duplicar"))) duplicate = object.id;
                 if (ImGui::MenuItem(TR("Delete Object and Children", "Eliminar objeto e hijos"))) remove = object.id;
                 if (object.parent && ImGui::MenuItem(TR("Move to Root", "Mover a la raíz"))) { reparent = object.id; newParent = 0; }
+                ImGui::EndDisabled();
                 ImGui::EndPopup();
             }
 
@@ -1533,25 +2363,52 @@ void Editor::Hierarchy() {
             const float iconX = rowMin.x + indent + 24.0f;
             RebelUI::DrawIcon(*drawList, objIcon, {iconX, cy}, 13.0f, ImGui::GetColorU32(iconTint));
 
-            // Object name (clipped cleanly before eye button)
+            // Object name (clipped cleanly before lock badge & eye button)
             ImVec4 textCol = isSelected ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f}
                            : object.visible ? pal.textPrimary : pal.textMuted;
             const ImVec2 nameSize = ImGui::CalcTextSize(object.name.c_str());
-            const ImVec4 textClip{iconX + 12.0f, rowMin.y, rowMax.x - eyeAreaW - 4.0f, rowMax.y};
+            const ImVec4 textClip{iconX + 12.0f, rowMin.y, rowMax.x - eyeAreaW - lockBadgeW - 4.0f, rowMax.y};
             drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
                               {iconX + 13.0f, cy - nameSize.y * 0.5f}, ImGui::GetColorU32(textCol),
                               object.name.c_str(), nullptr, 0.0f, &textClip);
 
+            // Collab remote lock badge pill (if locked by another peer)
+            if (lockOwner) {
+                const float badgeW = lockBadgeW - 4.0f;
+                const float badgeH = 18.0f;
+                const ImVec2 bMin{rowMax.x - eyeAreaW - badgeW - 2.0f, cy - badgeH * 0.5f};
+                const ImVec2 bMax{bMin.x + badgeW, bMin.y + badgeH};
+                const ImU32 peerCol = IM_COL32(
+                    static_cast<int>(lockOwner->color.x * 255.0f),
+                    static_cast<int>(lockOwner->color.y * 255.0f),
+                    static_cast<int>(lockOwner->color.z * 255.0f), 255);
+                const ImU32 pillBg = IM_COL32(
+                    static_cast<int>(lockOwner->color.x * 255.0f),
+                    static_cast<int>(lockOwner->color.y * 255.0f),
+                    static_cast<int>(lockOwner->color.z * 255.0f), 42);
+                drawList->AddRectFilled(bMin, bMax, pillBg, 4.0f);
+                drawList->AddRect(bMin, bMax, peerCol, 4.0f, 0, 1.0f);
+                drawList->AddCircleFilled({bMin.x + 7.5f, cy}, 3.0f, peerCol, 10);
+                const ImVec4 bClip{bMin.x + 13.0f, bMin.y, bMax.x - 4.0f, bMax.y};
+                const float fontSz = ImGui::GetFontSize() * 0.85f;
+                drawList->AddText(ImGui::GetFont(), fontSz,
+                                  {bMin.x + 13.5f, cy - fontSz * 0.5f}, IM_COL32(238, 242, 248, 240),
+                                  lockOwner->name.c_str(), nullptr, 0.0f, &bClip);
+            }
+
             // Right-aligned visibility Eye icon button
             ImGui::SetCursorScreenPos({rowMax.x - eyeAreaW + 2.0f, rowMin.y + 2.0f});
+            ImGui::BeginDisabled(lockOwner.has_value());
             ImGui::PushStyleColor(ImGuiCol_Text, object.visible ? pal.textSecondary : pal.textMuted);
             if (RebelUI::IconButton("##Vis", object.visible ? RebelUI::Icon::Eye : RebelUI::Icon::EyeOff,
                                     object.visible ? TR("Hide object", "Ocultar objeto") : TR("Show object", "Mostrar objeto"),
                                     {22.0f, 22.0f}, RebelUI::Kind::Utility)) {
                 Remember();
                 object.visible = !object.visible;
+                SendObjectToCollab(object.id);
             }
             ImGui::PopStyleColor();
+            ImGui::EndDisabled();
 
             ImGui::SetCursorScreenPos({rowMin.x, rowMax.y});
             ImGui::Dummy({0.0f, 1.0f});
@@ -1567,9 +2424,14 @@ void Editor::Hierarchy() {
     if(duplicate){selected=duplicate;DuplicateSelection();}
     if(remove){selected=remove;DeleteSelection();}
     if(reparent) {
-        Scene candidate=scene;
-        if(candidate.SetParent(reparent,newParent)){Remember();scene=std::move(candidate);}
-        else Log("Cannot keep the world transform under this parent.");
+        if (IsObjectLockedByOther(reparent)) {
+            const auto owner = CollabLockOwnerInfo(reparent);
+            Log("Collab: cannot reparent — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        } else {
+            Scene candidate=scene;
+            if(candidate.SetParent(reparent,newParent)){Remember();scene=std::move(candidate);SendSceneSnapshotToCollab();}
+            else Log("Cannot keep the world transform under this parent.");
+        }
     }
     ImGui::End();
 }
@@ -1588,6 +2450,42 @@ void Editor::Inspector() {
         ImGui::End();
         return;
     }
+
+    const uint32_t inspectedId = object->id;
+    const auto lockOwner = (!playing && IsObjectLockedByOther(inspectedId))
+        ? CollabLockOwnerInfo(inspectedId)
+        : std::nullopt;
+    const bool lockedByOther = lockOwner.has_value();
+    const bool trackCollabDiff = !playing && !lockedByOther && IsInCollabSession();
+    const std::string beforeObjectJson = trackCollabDiff ? Scene::EncodeObjectJson(*object) : std::string();
+    bool transformSent = false;
+
+    if (lockedByOther) {
+        const ImVec2 bMin = ImGui::GetCursorScreenPos();
+        const float bW = std::max(80.0f, ImGui::GetContentRegionAvail().x);
+        const float bH = 26.0f;
+        const ImVec2 bMax{bMin.x + bW, bMin.y + bH};
+        auto* dl = ImGui::GetWindowDrawList();
+        const ImU32 peerCol = IM_COL32(
+            static_cast<int>(lockOwner->color.x * 255.0f),
+            static_cast<int>(lockOwner->color.y * 255.0f),
+            static_cast<int>(lockOwner->color.z * 255.0f), 255);
+        const ImU32 bannerBg = IM_COL32(
+            static_cast<int>(lockOwner->color.x * 255.0f),
+            static_cast<int>(lockOwner->color.y * 255.0f),
+            static_cast<int>(lockOwner->color.z * 255.0f), 46);
+        dl->AddRectFilled(bMin, bMax, bannerBg, 5.0f);
+        dl->AddRect(bMin, bMax, peerCol, 5.0f, 0, 1.1f);
+        dl->AddCircleFilled({bMin.x + 12.0f, bMin.y + bH * 0.5f}, 4.0f, peerCol, 12);
+        const std::string msg = std::string(TR("Locked by ", "Bloqueado por "))
+            + lockOwner->name + TR(" — read only", " — solo lectura");
+        dl->AddText({bMin.x + 22.0f, bMin.y + (bH - ImGui::GetTextLineHeight()) * 0.5f},
+                    IM_COL32(244, 246, 250, 255), msg.c_str());
+        ImGui::Dummy({bW, bH});
+        ImGui::Spacing();
+    }
+
+    ImGui::BeginDisabled(lockedByOther);
 
     // Fixed Object Header: Visibility Checkbox + Name Input + Duplicate & Delete icon buttons
     {
@@ -1612,6 +2510,7 @@ void Editor::Inspector() {
         ImGui::SameLine(0.0f, 6.0f);
         if (RebelUI::IconButton("##DupObj", RebelUI::Icon::Duplicate, TR("Duplicate (Ctrl+D)", "Duplicar (Ctrl+D)"),
                                 {28.0f, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary)) {
+            ImGui::EndDisabled();
             DuplicateSelection();
             ImGui::End();
             return;
@@ -1619,6 +2518,7 @@ void Editor::Inspector() {
         ImGui::SameLine(0.0f, 4.0f);
         if (RebelUI::IconButton("##DelObj", RebelUI::Icon::Trash, TR("Delete (Del)", "Eliminar (Supr)"),
                                 {28.0f, ImGui::GetFrameHeight()}, RebelUI::Kind::Destructive)) {
+            ImGui::EndDisabled();
             DeleteSelection();
             ImGui::End();
             return;
@@ -1635,6 +2535,8 @@ void Editor::Inspector() {
         if (card.resetClicked) {
             Remember();
             object->transform = Transform{};
+            SendTransformToCollab(object->id, object->transform);
+            transformSent = true;
         }
         if (card.open) {
             if (ImGui::BeginTable("##TransformProps", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -1649,14 +2551,20 @@ void Editor::Inspector() {
                     command.localTransform.position = newPosition;
                     Remember();
                     ApplySetTransform(scene, command);
+                    SendTransformToCollab(object->id, object->transform);
+                    transformSent = true;
                 }
                 if (RebelUI::DrawVec3Row(TR("Rotation", "Rotación"), object->transform.rotation, 0.0f, 0.5f, 0.0f, 0.0f, "%.2f")) {
                     Remember();
                     SetLocalRotation(object->transform, object->transform.rotation);
+                    SendTransformToCollab(object->id, object->transform);
+                    transformSent = true;
                 }
                 if (RebelUI::DrawVec3Row(TR("Scale", "Escala"), object->transform.scale, 1.0f, 0.05f, MinimumScale, 10000.f, "%.3f")) {
                     Remember();
                     SetLocalScale(object->transform, glm::max(object->transform.scale, glm::vec3(MinimumScale)));
+                    SendTransformToCollab(object->id, object->transform);
+                    transformSent = true;
                 }
                 ImGui::EndTable();
             }
@@ -1926,7 +2834,7 @@ void Editor::Inspector() {
                 const auto type = types.find(scriptName);
                 if (type != types.end()) {
                     ImGui::Spacing();
-                    auto preview = type->second(ScriptTransform(scene, object->id));
+                    auto preview = type->second(ScriptGameObject(scene, object->id));
                     InspectorFields inspector(*this, *object, scriptName);
                     preview->SerializeFields(inspector);
                 }
@@ -2034,6 +2942,16 @@ void Editor::Inspector() {
         ImGui::SameLine();
         if (RebelUI::Button(TR("Cancel", "Cancelar"), {}, RebelUI::Kind::Secondary)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    }
+
+    ImGui::EndDisabled();
+
+    if (trackCollabDiff && !transformSent) {
+        if (const GameObject* updated = scene.Find(inspectedId)) {
+            if (Scene::EncodeObjectJson(*updated) != beforeObjectJson) {
+                SendObjectToCollab(inspectedId);
+            }
+        }
     }
     ImGui::End();
 }
@@ -2299,7 +3217,13 @@ void Editor::Assets() {
                 else if (e.kind == AssetKind::Mesh) { Remember(); AddMesh(e.key, {0, 0, 0}); }
                 else if (e.kind == AssetKind::Prefab) AddPrefab(e.key, {0, 0, 0});
                 else if (e.kind == AssetKind::Texture && scene.Find(selected)) {
-                    Remember(); scene.Find(selected)->texture = e.key;
+                    if (IsObjectLockedByOther(selected)) {
+                        const auto owner = CollabLockOwnerInfo(selected);
+                        Log("Collab: cannot assign texture — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+                    } else {
+                        Remember(); scene.Find(selected)->texture = e.key;
+                        SendObjectToCollab(selected);
+                    }
                 }
             };
 
@@ -2523,7 +3447,14 @@ void Editor::Viewport(float dt) {
         if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_MESH")){Remember();AddMesh(static_cast<const char*>(p->Data),PlacementPoint(io.MousePos));}
         if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_PREFAB"))AddPrefab(static_cast<const char*>(p->Data),PlacementPoint(io.MousePos));
         if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_TEXTURE")) {
-            if(auto* obj=scene.Find(selected)){Remember();obj->texture=static_cast<const char*>(p->Data);}
+            if(auto* obj=scene.Find(selected)) {
+                if (IsObjectLockedByOther(obj->id)) {
+                    const auto owner = CollabLockOwnerInfo(obj->id);
+                    Log("Collab: cannot assign texture — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+                } else {
+                    Remember();obj->texture=static_cast<const char*>(p->Data);SendObjectToCollab(obj->id);
+                }
+            }
         }
         if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_SCENE"))OpenScene(assets.Path(static_cast<const char*>(p->Data)));
         ImGui::EndDragDropTarget();
@@ -2611,7 +3542,7 @@ void Editor::Viewport(float dt) {
 
     const bool hovered = imageHovered && !hudHovered;
     auto* object=scene.Find(selected);
-    if(object&&!navigating&&!playing) {
+    if(object&&!navigating&&!playing&&!IsObjectLockedByOther(object->id)) {
         const auto view=camera.View(),projection=camera.Projection(sceneSize.x/sceneSize.y);
         auto matrix=scene.WorldMatrix(object->id);
         ImGuizmo::SetOrthographic(false);ImGuizmo::SetDrawlist();ImGuizmo::SetRect(sceneOrigin.x,sceneOrigin.y,sceneSize.x,sceneSize.y);
@@ -2632,6 +3563,7 @@ void Editor::Viewport(float dt) {
                 command.objectId = object->id;
                 command.localTransform = *localTransform;
                 ApplySetTransform(scene, command);
+                SendTransformToCollab(object->id, object->transform);
             }
             else
             {
@@ -2668,12 +3600,21 @@ void Editor::Viewport(float dt) {
     }
 
     if(!playing&&showColliders)DrawCollisionHelpers();
+    if(!playing)DrawCollabOverlays(glfwGetTime());
 
     if(!playing&&hovered&&ImGui::IsMouseClicked(0)&&!ImGuizmo::IsOver()&&!ImGuizmo::IsUsing()) {
         const int x=static_cast<int>((io.MousePos.x-sceneOrigin.x)/sceneSize.x*renderer.Width());
         const int y=renderer.Height()-1-static_cast<int>((io.MousePos.y-sceneOrigin.y)/sceneSize.y*renderer.Height());
-        selected=helperHit?helperHit:renderer.Pick(x,y);
+        const uint32_t picked = helperHit ? helperHit : renderer.Pick(x, y);
+        if (picked != 0 && IsObjectLockedByOther(picked)) {
+            const auto owner = CollabLockOwnerInfo(picked);
+            Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        } else {
+            selected = picked;
+        }
     }
+
+    PublishCollabPresence(glfwGetTime(), hovered);
 
     if(!playing&&hovered&&!io.WantTextInput&&ImGui::IsKeyPressed(ImGuiKey_F))FocusSelection();
     if(!playing) {
@@ -2703,6 +3644,7 @@ void Editor::Shortcuts() {
     }
 }
 void Editor::Frame(float dt) {
+    PollCollab();
     PollScriptBuild();
     PrepareResources();
     ImGuizmo::BeginFrame();Shell();
@@ -2739,6 +3681,9 @@ void Editor::SceneSettingsPanel() {
 void Editor::SceneSettings() {
     using namespace ZealUI;
     Scene& settings = playing ? playScene : scene;
+    const bool trackSceneDiff = !playing && IsInCollabSession();
+    const SceneLighting beforeLighting = settings.lighting;
+    const DayNightCycle beforeDayNight = settings.dayNight;
 
     // Lighting Card
     {
@@ -2883,6 +3828,21 @@ void Editor::SceneSettings() {
                 SaveScene();
             }
             RebelUI::EndComponentCard();
+        }
+    }
+
+    if (trackSceneDiff) {
+        const bool lightingChanged =
+            beforeLighting.mode != settings.lighting.mode ||
+            beforeLighting.position != settings.lighting.position ||
+            beforeLighting.background != settings.lighting.background ||
+            beforeLighting.ambientColor != settings.lighting.ambientColor ||
+            beforeLighting.ambientIntensity != settings.lighting.ambientIntensity ||
+            beforeDayNight.enabled != settings.dayNight.enabled ||
+            beforeDayNight.angle != settings.dayNight.angle ||
+            beforeDayNight.duration != settings.dayNight.duration;
+        if (lightingChanged) {
+            SendSceneSnapshotToCollab();
         }
     }
 }

@@ -3,6 +3,8 @@
 #include "CollabFrame.h"
 #include <charconv>
 #include <cstdint>
+#include <deque>
+#include <set>
 #include <string_view>
 #include "CollabCommand.h"
 #include <optional>
@@ -11,15 +13,14 @@
 
 int SendTransform(std::uint16_t port, const SetTransformCommand& command)
 {
-    //Network operations 
+    // Network operations
     asio::io_context io;
     asio::ip::tcp::socket connection(io);
 
-    //the IP and port.
+    // Server IP and port.
     const asio::ip::tcp::endpoint server(asio::ip::address_v4::loopback(), port);
 
     asio::error_code error;
-
     connection.connect(server, error);
 
     if (error)
@@ -36,23 +37,105 @@ int SendTransform(std::uint16_t port, const SetTransformCommand& command)
     if (error)
     {
         std::cerr << "Could not send: " << error.message() << '\n';
-
         return 1;
     }
 
-    std::cout << "Message Sent" << frame;
+    std::cout << "Message sent: " << frame;
+
+    // Wait for the server's accepted broadcast frame before closing.
+    constexpr std::size_t maxReplyBytes = 64 * 1024;
+    std::string replyBuffer;
+    asio::read_until(connection, asio::dynamic_buffer(replyBuffer, maxReplyBytes), '\n', error);
+
+    if (error)
+    {
+        std::cerr << "Could not read server reply: " << error.message() << '\n';
+        return 1;
+    }
+
+    const std::optional<std::string> replyMessage = TryReadCollabFrame(replyBuffer);
+    const std::optional<SetTransformCommand> accepted =
+        replyMessage ? TransformFromJson(*replyMessage) : std::nullopt;
+
+    if (!accepted)
+    {
+        std::cerr << "Invalid reply from server.\n";
+        return 1;
+    }
+
+    std::cout << "Server accepted X=" << accepted->localTransform.position.x << '\n';
+
+    // Graceful TCP shutdown so the server sees a clean EOF instead of a connection reset.
+    asio::error_code ignored;
+    connection.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);
+    connection.close(ignored);
     return 0;
 }
+
+class TransformReceiver;
+
+class CollabHub
+{
+public:
+    void Join(std::shared_ptr<TransformReceiver> session)
+    {
+        sessions.insert(std::move(session));
+        std::cout << "Client joined. Active clients: " << sessions.size() << std::endl;
+    }
+
+    void Leave(const std::shared_ptr<TransformReceiver>& session)
+    {
+        if (sessions.erase(session) > 0)
+        {
+            std::cout << "Client left. Active clients: " << sessions.size() << std::endl;
+        }
+    }
+
+    void Broadcast(const std::string& frame);
+
+private:
+    std::set<std::shared_ptr<TransformReceiver>> sessions;
+};
 
 class TransformReceiver : public std::enable_shared_from_this<TransformReceiver>
 {
 public:
-    TransformReceiver(asio::ip::tcp::socket connection, int& exitCode)
+    TransformReceiver(asio::ip::tcp::socket connection, CollabHub& hub,
+        Scene& testScene, std::uint32_t cubeId)
         : connection(std::move(connection)),
-        exitCode(exitCode),
-        cubeId(testScene.Add(GameObject{}))
+        hub(hub),
+        testScene(testScene),
+        cubeId(cubeId)
     {
     }
+
+    void Start()
+    {
+        hub.Join(shared_from_this());
+        ReadNext();
+    }
+
+    void Send(std::string frame)
+    {
+        if (!connection.is_open()) return;
+
+        const bool writeInProgress = !writeQueue.empty();
+        writeQueue.push_back(std::move(frame));
+
+        // Only start async_write if no other write is currently running on this socket.
+        if (!writeInProgress)
+        {
+            WriteNext();
+        }
+    }
+
+private:
+    asio::ip::tcp::socket connection;
+    CollabHub& hub;
+    Scene& testScene;
+    const std::uint32_t cubeId;
+    std::string buffer;
+    std::deque<std::string> writeQueue;
 
     void ReadNext()
     {
@@ -71,33 +154,66 @@ public:
             });
     }
 
-private:
-    asio::ip::tcp::socket connection;
-    int& exitCode;
-    Scene testScene;
-    const std::uint32_t cubeId;
-    std::string buffer;
+    void WriteNext()
+    {
+        const std::shared_ptr<TransformReceiver> self = shared_from_this();
+
+        // writeQueue.front() stays alive in memory until Asio finishes writing it.
+        asio::async_write(
+            connection,
+            asio::buffer(writeQueue.front()),
+            [self](const asio::error_code& writeError, std::size_t)
+            {
+                if (writeError)
+                {
+                    if (writeError != asio::error::operation_aborted)
+                    {
+                        std::cerr << "Could not send transform to client: "
+                                  << writeError.message() << '\n';
+                    }
+                    self->Disconnect();
+                    return;
+                }
+
+                self->writeQueue.pop_front();
+                if (!self->writeQueue.empty())
+                {
+                    self->WriteNext();
+                }
+            });
+    }
+
+    void Disconnect()
+    {
+        asio::error_code ignored;
+        connection.close(ignored);
+        writeQueue.clear();
+        hub.Leave(shared_from_this());
+    }
 
     void OnRead(const asio::error_code& error)
     {
         if (error == asio::error::eof && buffer.empty())
         {
-            std::cout << "Client disconnected.\n";
+            Disconnect();
             return;
         }
 
         if (error)
         {
-            std::cerr << "Could not read the message: "
-                << error.message() << '\n';
-            exitCode = 1;
+            if (error != asio::error::operation_aborted)
+            {
+                std::cerr << "Could not read the message: "
+                    << error.message() << '\n';
+            }
+            Disconnect();
             return;
         }
 
         const std::optional<std::string> message = TryReadCollabFrame(buffer);
         if (!message)
         {
-            exitCode = 1;
+            Disconnect();
             return;
         }
 
@@ -107,14 +223,14 @@ private:
         if (!command)
         {
             std::cerr << "Invalid transform message.\n";
-            exitCode = 1;
+            Disconnect();
             return;
         }
 
         if (!ApplySetTransform(testScene, *command))
         {
             std::cerr << "Object not found: " << command->objectId << '\n';
-            exitCode = 1;
+            Disconnect();
             return;
         }
 
@@ -122,9 +238,46 @@ private:
         std::cout << "Cube X after the command: "
             << cube->transform.position.x << std::endl;
 
+        const std::string acceptedFrame = MakeCollabFrame(TransformToJson(*command));
+        hub.Broadcast(acceptedFrame);
+
         ReadNext();
     }
 };
+
+void CollabHub::Broadcast(const std::string& frame)
+{
+    for (const std::shared_ptr<TransformReceiver>& session : sessions)
+    {
+        session->Send(frame);
+    }
+}
+
+void AcceptNext(asio::ip::tcp::acceptor& listener, CollabHub& hub, int& exitCode,
+    Scene& testScene, std::uint32_t cubeId)
+{
+    listener.async_accept(
+        [&listener, &hub, &exitCode, &testScene, cubeId](
+            const asio::error_code& error, asio::ip::tcp::socket connection)
+        {
+            if (error)
+            {
+                std::cerr << "Could not accept the client: "
+                    << error.message() << '\n';
+                exitCode = 1;
+                return;
+            }
+
+            const std::shared_ptr<TransformReceiver> receiver =
+                std::make_shared<TransformReceiver>(
+                    std::move(connection), hub, testScene, cubeId);
+
+            receiver->Start();
+            AcceptNext(listener, hub, exitCode, testScene, cubeId);
+        });
+}
+
+
 
 int main(int argc, char** argv)
 {
@@ -162,26 +315,14 @@ int main(int argc, char** argv)
         << std::endl;
 
     int exitCode = 0;
-    listener.async_accept(
-        [&exitCode](const asio::error_code& error,
-            asio::ip::tcp::socket connection)
-        {
-            if (error)
-            {
-                std::cerr << "Could not accept the client: "
-                    << error.message() << '\n';
-                exitCode = 1;
-                return;
-            }
+    CollabHub hub;
+   
+    Scene testScene;
+    const std::uint32_t cubeId = testScene.Add(GameObject{});
 
-            const std::shared_ptr<TransformReceiver> receiver =
-                std::make_shared<TransformReceiver>(
-                    std::move(connection), exitCode);
+    AcceptNext(listener, hub, exitCode, testScene, cubeId);
 
-            receiver->ReadNext();
-        });
-
-    std::cout << "Waiting for a client " << std::endl;
+    std::cout << "Waiting for clients..." << std::endl;
     io.run();
     return exitCode;
 }

@@ -39,14 +39,14 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;_CONSOLE;JPH_CROSS_PLATFORM_DETERMINISTIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(SolutionDir)Dependencies\JoltPhysics;$(SolutionDir)Dependencies\GLEW\include;$(SolutionDir)Dependencies\GLM\include;$(SolutionDir)Dependencies\GLFW\include;$(SolutionDir)Dependencies\STB\include;$(SolutionDir)Dependencies\ImGui;$(SolutionDir)Dependencies\ImGui\backends;$(SolutionDir)Dependencies\ImGuizmo;$(SolutionDir)Dependencies\JSON;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_WIN32_WINNT=0x0A00;NOMINMAX;WIN32_LEAN_AND_MEAN;_CONSOLE;JPH_CROSS_PLATFORM_DETERMINISTIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)Dependencies\Asio\include;$(SolutionDir)Dependencies\JoltPhysics;$(SolutionDir)Dependencies\GLEW\include;$(SolutionDir)Dependencies\GLM\include;$(SolutionDir)Dependencies\GLFW\include;$(SolutionDir)Dependencies\STB\include;$(SolutionDir)Dependencies\ImGui;$(SolutionDir)Dependencies\ImGui\backends;$(SolutionDir)Dependencies\ImGuizmo;$(SolutionDir)Dependencies\JSON;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)Dependencies\JoltPhysics\lib\$(Configuration);$(SolutionDir)Dependencies\GLEW\lib;$(SolutionDir)Dependencies\GLFW\lib-vc2022;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>Jolt.lib;glfw3.lib;opengl32.lib;User32.lib;Gdi32.lib;Shell32.lib;glew32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Ws2_32.lib;Jolt.lib;glfw3.lib;opengl32.lib;User32.lib;Gdi32.lib;Shell32.lib;glew32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -72,6 +72,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Characters.cpp" />
+    <ClCompile Include="CollabClient.cpp" />
+    <ClCompile Include="CollabPeerBridge.cpp" />
+    <ClCompile Include="CollabServer.cpp" />
     <ClCompile Include="CollabCommand.cpp" />
     <ClCompile Include="CollabFrame.cpp" />
     <ClCompile Include="Component.cpp" />
@@ -122,6 +125,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AA4Import.h" />
+    <ClInclude Include="CollabClient.h" />
+    <ClInclude Include="CollabPeerBridge.h" />
+    <ClInclude Include="CollabServer.h" />
     <ClInclude Include="CollabCommand.h" />
     <ClInclude Include="CollabFrame.h" />
     <ClInclude Include="Component.h" />
@@ -170,6 +176,7 @@
   <Target Name="CopyEditorResources" AfterTargets="Build">
     <ItemGroup>
       <EditorShaders Include="$(ProjectDir)Shaders\**\*" />
+      <CollabWebFiles Include="$(ProjectDir)CollabWeb\**\*" />
       <SceneSeeds Include="$(ProjectDir)Assets\Scenes\**\*" />
       <PrefabSeeds Include="$(ProjectDir)Assets\Prefabs\**\*" />
       <EditorAssets Include="$(ProjectDir)Assets\**\*" Exclude="$(ProjectDir)Assets\Scenes\**\*;$(ProjectDir)Assets\Prefabs\**\*" />
@@ -183,13 +190,14 @@
         <Destination>$(OutDir)Assets\Prefabs\%(PrefabSeeds.RecursiveDir)%(PrefabSeeds.Filename)%(PrefabSeeds.Extension)</Destination>
       </PrefabSeeds>
     </ItemGroup>
-    <MakeDir Directories="$(OutDir)Shaders;$(OutDir)Assets\Scenes;$(OutDir)Assets\Prefabs" />
+    <MakeDir Directories="$(OutDir)Shaders;$(OutDir)CollabWeb;$(OutDir)Assets\Scenes;$(OutDir)Assets\Prefabs" />
     <Copy SourceFiles="%(SceneSeeds.Identity)" DestinationFiles="%(SceneSeeds.Destination)" Condition="!Exists('%(SceneSeeds.Destination)')" />
     <Copy SourceFiles="%(PrefabSeeds.Identity)" DestinationFiles="%(PrefabSeeds.Destination)" Condition="!Exists('%(PrefabSeeds.Destination)')" />
     <Copy SourceFiles="$(SolutionDir)Dependencies\cgltf\LICENSE" DestinationFiles="$(OutDir)cgltf-LICENSE.txt" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(SolutionDir)Dependencies\JoltPhysics\LICENSE" DestinationFiles="$(OutDir)JoltPhysics-LICENSE.txt" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)glew32.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(EditorShaders)" DestinationFiles="@(EditorShaders->'$(OutDir)Shaders\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(CollabWebFiles)" DestinationFiles="@(CollabWebFiles->'$(OutDir)CollabWeb\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(EditorAssets)" DestinationFiles="@(EditorAssets->'$(OutDir)Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 </Project>

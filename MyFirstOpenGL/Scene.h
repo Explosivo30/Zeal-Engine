@@ -101,6 +101,7 @@ public:
     DayNightCycle dayNight;
 
     uint32_t Add(GameObject object);
+    bool Upsert(GameObject object);
     bool Remove(uint32_t id);
     GameObject* Find(uint32_t id);
     const GameObject* Find(uint32_t id) const;
@@ -113,6 +114,10 @@ public:
     void ValidateHierarchy() const;
     void Save(const std::filesystem::path& path) const;
     static Scene Load(const std::filesystem::path& path);
+    std::string ToJsonString() const;
+    static Scene FromJsonString(const std::string& text);
+    static std::string EncodeObjectJson(const GameObject& object);
+    static GameObject DecodeObjectJson(const std::string& text);
     static void SavePrefab(const GameObject& object,const std::filesystem::path& path);
     static GameObject LoadPrefab(const std::filesystem::path& path);
 

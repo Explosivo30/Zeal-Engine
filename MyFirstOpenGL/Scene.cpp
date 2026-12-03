@@ -195,6 +195,20 @@ uint32_t Scene::Add(GameObject object) {
     object.id=nextId++;if(object.name.empty())object.name="Object";
     objects.push_back(std::move(object));return objects.back().id;
 }
+bool Scene::Upsert(GameObject object) {
+    if (object.id == 0 || object.id == std::numeric_limits<uint32_t>::max()) return false;
+    if (object.parent && object.parent == object.id) return false;
+    if (object.parent && !Find(object.parent)) return false;
+    if (object.name.empty()) object.name = "Object";
+    if (GameObject* existing = Find(object.id)) {
+        *existing = std::move(object);
+        return true;
+    }
+    if (objects.size() >= 10000) return false;
+    nextId = std::max(nextId, object.id + 1);
+    objects.push_back(std::move(object));
+    return true;
+}
 GameObject* Scene::Find(uint32_t id){for(auto& o:objects)if(o.id==id)return &o;return nullptr;}
 const GameObject* Scene::Find(uint32_t id)const{for(const auto& o:objects)if(o.id==id)return &o;return nullptr;}
 glm::mat4 Scene::WorldMatrix(uint32_t id) const {
@@ -260,6 +274,7 @@ bool Scene::SetParent(uint32_t id,uint32_t parent) {
     const auto transform=Transform::FromMatrix(local);if(!transform)return false;
     object->parent=parent;object->transform=*transform;return true;
 }
+
 bool Scene::Remove(uint32_t id) {
     if(!Find(id))return false;
     std::unordered_set<uint32_t> removed{id};
@@ -274,6 +289,7 @@ bool Scene::Remove(uint32_t id) {
         if(removed.count(*reference))*reference=0;
     return true;
 }
+
 void Scene::ValidateHierarchy() const {
     std::unordered_set<uint32_t> ids;
     for(const auto& object:objects)
@@ -288,6 +304,7 @@ void Scene::ValidateHierarchy() const {
             throw std::runtime_error("Day/night cycle model not found.");
     }
 }
+
 void Scene::UpdateDayNight(float dt) {
     if(!dayNight.enabled)return;
     if(!std::isfinite(dt)||dt<0||!std::isfinite(dayNight.duration)||dayNight.duration<.1f)return;
@@ -326,63 +343,135 @@ void Scene::UpdateDayNight(float dt) {
     lighting.background=glm::mix(glm::vec3(.012f,.018f,.038f),glm::vec3(.42f,.62f,.83f),daylight);
     lighting.background=glm::mix(lighting.background,glm::vec3(.82f,.5f,.3f),twilight*.9f);
 }
-void Scene::Save(const std::filesystem::path& path) const {
-    ValidateHierarchy();
-    Json list=Json::array();for(const auto& o:objects)list.push_back(Encode(o));
-    const char* mode=lighting.mode==LightingMode::AA4?"aa4":lighting.mode==LightingMode::Session09?"session09":"editor";
-    Json data={{"format","myengine-scene"},{"version",1},{"objects",list},
-        {"lighting",{{"mode",mode},{"position",Vec(lighting.position)},{"background",Vec(lighting.background)},
-            {"ambientColor",Vec(lighting.ambientColor)},{"ambientIntensity",lighting.ambientIntensity}}},
-        {"editorView",{{"showGrid",view.showGrid},{"highlightSelection",view.highlightSelection},{"showHelpers",view.showHelpers}}},
-        {"dayNight",{{"enabled",dayNight.enabled},{"angle",dayNight.angle},{"duration",dayNight.duration},{"radius",dayNight.radius},
-            {"sun",dayNight.sun},{"moon",dayNight.moon},{"sunVisual",dayNight.sunVisual},{"moonVisual",dayNight.moonVisual}}}};
-    if(view.hasCamera)data["editorView"]["camera"]={{"position",Vec(view.position)},{"yaw",view.yaw},{"pitch",view.pitch},
-        {"fov",view.fov},{"near",view.nearPlane},{"far",view.farPlane}};
-    Write(path,data);
-}
-Scene Scene::Load(const std::filesystem::path& path) {
-    const auto data=Read(path,"myengine-scene");const auto& list=data.at("objects");
-    if(!list.is_array()||list.size()>10000)throw std::runtime_error("Invalid object list.");
-    Scene scene;
-    if(data.contains("lighting")) {
-        const auto& l=data.at("lighting");const auto mode=l.value("mode",std::string("editor"));
-        if(mode=="aa4")scene.lighting.mode=LightingMode::AA4;else if(mode=="session09")scene.lighting.mode=LightingMode::Session09;
-        else if(mode!="editor")throw std::runtime_error("Unknown lighting mode.");
-        if(l.contains("position"))scene.lighting.position=ReadVec(l.at("position"));
-        if(l.contains("background"))scene.lighting.background=ReadVec(l.at("background"));
-        if(l.contains("ambientColor"))scene.lighting.ambientColor=ReadVec(l.at("ambientColor"));
-        scene.lighting.ambientIntensity=Number(l,"ambientIntensity",scene.lighting.ambientIntensity,0.f,1000.f);
-        for(int i=0;i<3;++i)if(scene.lighting.background[i]<0||scene.lighting.background[i]>1||
-            scene.lighting.ambientColor[i]<0||scene.lighting.ambientColor[i]>1)throw std::runtime_error("Invalid scene color.");
+
+namespace {
+Json EncodeSceneData(const Scene& scene) {
+    scene.ValidateHierarchy();
+    Json list = Json::array();
+    for (const auto& o : scene.objects) list.push_back(Encode(o));
+    const char* mode = scene.lighting.mode == LightingMode::AA4 ? "aa4"
+                     : scene.lighting.mode == LightingMode::Session09 ? "session09" : "editor";
+    Json data = {
+        {"format", "myengine-scene"}, {"version", 1}, {"objects", list},
+        {"lighting", {
+            {"mode", mode}, {"position", Vec(scene.lighting.position)},
+            {"background", Vec(scene.lighting.background)},
+            {"ambientColor", Vec(scene.lighting.ambientColor)},
+            {"ambientIntensity", scene.lighting.ambientIntensity}
+        }},
+        {"editorView", {
+            {"showGrid", scene.view.showGrid},
+            {"highlightSelection", scene.view.highlightSelection},
+            {"showHelpers", scene.view.showHelpers}
+        }},
+        {"dayNight", {
+            {"enabled", scene.dayNight.enabled}, {"angle", scene.dayNight.angle},
+            {"duration", scene.dayNight.duration}, {"radius", scene.dayNight.radius},
+            {"sun", scene.dayNight.sun}, {"moon", scene.dayNight.moon},
+            {"sunVisual", scene.dayNight.sunVisual}, {"moonVisual", scene.dayNight.moonVisual}
+        }}
+    };
+    if (scene.view.hasCamera) {
+        data["editorView"]["camera"] = {
+            {"position", Vec(scene.view.position)}, {"yaw", scene.view.yaw},
+            {"pitch", scene.view.pitch}, {"fov", scene.view.fov},
+            {"near", scene.view.nearPlane}, {"far", scene.view.farPlane}
+        };
     }
-    if(data.contains("editorView")) {
-        const auto& v=data.at("editorView");
-        scene.view.showGrid=v.value("showGrid",true);scene.view.highlightSelection=v.value("highlightSelection",true);
-        scene.view.showHelpers=v.value("showHelpers",true);
-        if(v.contains("camera")) {
-            const auto& c=v.at("camera");scene.view.position=ReadVec(c.at("position"));
-            scene.view.yaw=Number(c,"yaw",-125.f,-100000.f,100000.f);scene.view.pitch=Number(c,"pitch",-22.f,-89.f,89.f);
-            scene.view.fov=Number(c,"fov",55.f,10.f,120.f);scene.view.nearPlane=Number(c,"near",.05f,.00001f,1000.f);
-            scene.view.farPlane=Number(c,"far",1000.f,scene.view.nearPlane+.00001f,100000.f);scene.view.hasCamera=true;
+    return data;
+}
+
+} // namespace
+
+void Scene::Save(const std::filesystem::path& path) const {
+    Write(path, EncodeSceneData(*this));
+}
+
+Scene Scene::Load(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("Could not open: " + path.string());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return FromJsonString(text);
+}
+
+std::string Scene::ToJsonString() const {
+    return EncodeSceneData(*this).dump();
+}
+
+Scene Scene::FromJsonString(const std::string& text) {
+    const Json data = Json::parse(text);
+    if (data.at("format") != "myengine-scene" || data.at("version") != 1)
+        throw std::runtime_error("Unsupported format.");
+    const auto& list = data.at("objects");
+    if (!list.is_array() || list.size() > 10000) throw std::runtime_error("Invalid object list.");
+    Scene scene;
+    if (data.contains("lighting")) {
+        const auto& l = data.at("lighting");
+        const auto mode = l.value("mode", std::string("editor"));
+        if (mode == "aa4") scene.lighting.mode = LightingMode::AA4;
+        else if (mode == "session09") scene.lighting.mode = LightingMode::Session09;
+        else if (mode != "editor") throw std::runtime_error("Unknown lighting mode.");
+        if (l.contains("position")) scene.lighting.position = ReadVec(l.at("position"));
+        if (l.contains("background")) scene.lighting.background = ReadVec(l.at("background"));
+        if (l.contains("ambientColor")) scene.lighting.ambientColor = ReadVec(l.at("ambientColor"));
+        scene.lighting.ambientIntensity = Number(l, "ambientIntensity", scene.lighting.ambientIntensity, 0.f, 1000.f);
+        for (int i = 0; i < 3; ++i)
+            if (scene.lighting.background[i] < 0 || scene.lighting.background[i] > 1 ||
+                scene.lighting.ambientColor[i] < 0 || scene.lighting.ambientColor[i] > 1)
+                throw std::runtime_error("Invalid scene color.");
+    }
+    if (data.contains("editorView")) {
+        const auto& v = data.at("editorView");
+        scene.view.showGrid = v.value("showGrid", true);
+        scene.view.highlightSelection = v.value("highlightSelection", true);
+        scene.view.showHelpers = v.value("showHelpers", true);
+        if (v.contains("camera")) {
+            const auto& c = v.at("camera");
+            scene.view.position = ReadVec(c.at("position"));
+            scene.view.yaw = Number(c, "yaw", -125.f, -100000.f, 100000.f);
+            scene.view.pitch = Number(c, "pitch", -22.f, -89.f, 89.f);
+            scene.view.fov = Number(c, "fov", 55.f, 10.f, 120.f);
+            scene.view.nearPlane = Number(c, "near", .05f, .00001f, 1000.f);
+            scene.view.farPlane = Number(c, "far", 1000.f, scene.view.nearPlane + .00001f, 100000.f);
+            scene.view.hasCamera = true;
         }
     }
-    if(data.contains("dayNight")) {
-        const auto& c=data.at("dayNight");scene.dayNight.enabled=c.value("enabled",false);
-        scene.dayNight.angle=Number(c,"angle",0.f,0.f,360.f);scene.dayNight.duration=Number(c,"duration",60.f,.1f,100000.f);
-        scene.dayNight.radius=Number(c,"radius",40.f,.01f,100000.f);scene.dayNight.sun=Id(c,"sun");scene.dayNight.moon=Id(c,"moon");
-        scene.dayNight.sunVisual=Id(c,"sunVisual");scene.dayNight.moonVisual=Id(c,"moonVisual");
+    if (data.contains("dayNight")) {
+        const auto& c = data.at("dayNight");
+        scene.dayNight.enabled = c.value("enabled", false);
+        scene.dayNight.angle = Number(c, "angle", 0.f, 0.f, 360.f);
+        scene.dayNight.duration = Number(c, "duration", 60.f, .1f, 100000.f);
+        scene.dayNight.radius = Number(c, "radius", 40.f, .01f, 100000.f);
+        scene.dayNight.sun = Id(c, "sun");
+        scene.dayNight.moon = Id(c, "moon");
+        scene.dayNight.sunVisual = Id(c, "sunVisual");
+        scene.dayNight.moonVisual = Id(c, "moonVisual");
     }
     std::unordered_set<uint32_t> ids;
-    for(const auto& item:list) {
-        auto object=Decode(item);
-        if(!object.id||!ids.insert(object.id).second)throw std::runtime_error("Duplicate or invalid ID.");
-        scene.nextId=std::max(scene.nextId,object.id+1);scene.objects.push_back(std::move(object));
+    for (const auto& item : list) {
+        auto object = Decode(item);
+        if (!object.id || !ids.insert(object.id).second) throw std::runtime_error("Duplicate or invalid ID.");
+        scene.nextId = std::max(scene.nextId, object.id + 1);
+        scene.objects.push_back(std::move(object));
     }
-    scene.ValidateHierarchy();scene.UpdateDayNight(0);return scene;
+    scene.ValidateHierarchy();
+    scene.UpdateDayNight(0);
+    return scene;
 }
+
+std::string Scene::EncodeObjectJson(const GameObject& object) {
+    return Encode(object).dump();
+}
+
+GameObject Scene::DecodeObjectJson(const std::string& text) {
+    return Decode(Json::parse(text));
+}
+
+
 void Scene::SavePrefab(const GameObject& object,const std::filesystem::path& path) {
     auto data=Encode(object);data.erase("id");data["parent"]=0;
     data.erase("scriptObjects");
     Write(path,{{"format","myengine-prefab"},{"version",1},{"object",data}});
 }
+
 GameObject Scene::LoadPrefab(const std::filesystem::path& path){auto object=Decode(Read(path,"myengine-prefab").at("object"));object.parent=0;return object;}

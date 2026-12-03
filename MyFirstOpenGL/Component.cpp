@@ -68,6 +68,54 @@ std::optional<ScriptTransform> ScriptTransform::FindTransform(GameObjectReferenc
     return ScriptTransform(scene, target.id);
 }
 
+ScriptGameObject ScriptTransform::GetGameObject() const {
+    return ScriptGameObject(scene, owner);
+}
+
+bool ScriptGameObject::IsValid() const {
+    return scene.Find(owner) != nullptr;
+}
+
+std::string ScriptGameObject::GetName() const {
+    if (const GameObject* object = scene.Find(owner)) return object->name;
+    return {};
+}
+
+void ScriptGameObject::SetName(const std::string& value) {
+    if (GameObject* object = scene.Find(owner)) object->name = value.substr(0, 127);
+}
+
+std::string ScriptGameObject::GetTag() const {
+    if (const GameObject* object = scene.Find(owner)) return object->tag;
+    return {};
+}
+
+void ScriptGameObject::SetTag(const std::string& value) {
+    if (GameObject* object = scene.Find(owner)) object->tag = value.substr(0, 127);
+}
+
+bool ScriptGameObject::CompareTag(const std::string& value) const {
+    const GameObject* object = scene.Find(owner);
+    return object != nullptr && object->tag == value;
+}
+
+bool ScriptGameObject::IsActiveSelf() const {
+    const GameObject* object = scene.Find(owner);
+    return object != nullptr && object->visible;
+}
+
+bool ScriptGameObject::IsActiveInHierarchy() const {
+    return scene.Find(owner) != nullptr && scene.IsVisible(owner);
+}
+
+void ScriptGameObject::SetActive(bool value) {
+    if (GameObject* object = scene.Find(owner)) object->visible = value;
+}
+
+ScriptTransform ScriptGameObject::GetTransform() const {
+    return ScriptTransform(scene, owner);
+}
+
 void CreateScriptSource(const std::filesystem::path& project,const std::string& name) {
     if(name.empty()||name.size()>63||name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")!=std::string::npos)
         throw std::runtime_error("Use letters, numbers or underscores in the script name.");

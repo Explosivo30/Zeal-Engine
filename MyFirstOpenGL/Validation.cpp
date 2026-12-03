@@ -79,7 +79,7 @@ void RunScriptReloadTests(const std::filesystem::path& project,const std::filesy
     LiveScripts modules;
     Scene scene;
     const auto id=scene.Add(GameObject{});
-    ScriptTransform owner(scene,id);
+    ScriptGameObject owner(scene,id);
     const auto source=folder/"Probe.cpp";
     for(int height : {2,0,5}) {
         if(height==0) {
@@ -96,7 +96,7 @@ void RunScriptReloadTests(const std::filesystem::path& project,const std::filesy
         modules.Load(LiveScripts::Build(project,folder));
         auto script=modules.Types().at("Probe")(owner);
         script->Start();script->Update(.1f);
-        Require(owner.localPosition.y==height,"ejecutar la revision recien compilada");
+        Require(owner.transform.localPosition.y==height,"ejecutar la revision recien compilada");
     }
     modules.Load(LiveScripts::Build(project,project/"Scripts"));
     Require(modules.Types().count("Rotator")!=0,"cargar los scripts del proyecto");
