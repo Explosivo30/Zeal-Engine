@@ -26,7 +26,7 @@
     "showGrid": true,
     "showHelpers": true
   },
-  "format": "myengine-scene",
+  "format": "zeal-scene",
   "lighting": {
     "ambientColor": [
       0.9300000071525574,

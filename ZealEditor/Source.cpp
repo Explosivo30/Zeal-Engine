@@ -52,8 +52,8 @@ std::filesystem::path ExecutableFolder() {
 }
 std::filesystem::path FindProject() {
     const auto exe=ExecutableFolder();
-    const auto project=exe.parent_path().parent_path()/"MyFirstOpenGL";
-    if(std::filesystem::exists(project/"MyFirstOpenGL.vcxproj")&&std::filesystem::exists(project/"Shaders/Scene.vert"))
+    const auto project=exe.parent_path().parent_path()/"ZealEditor";
+    if(std::filesystem::exists(project/"ZealEditor.vcxproj")&&std::filesystem::exists(project/"Shaders/Scene.vert"))
         return project; // Keep authoring data outside disposable build folders.
     for(const auto& candidate : {exe,std::filesystem::current_path()}) {
         if(std::filesystem::exists(candidate/"Shaders/Scene.vert"))return candidate;

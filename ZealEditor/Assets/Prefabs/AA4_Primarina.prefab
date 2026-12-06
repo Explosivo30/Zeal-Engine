@@ -1,5 +1,5 @@
 {
-  "format": "myengine-prefab",
+  "format": "zeal-prefab",
   "object": {
     "alphaCutoff": 0.0,
     "color": [
@@ -10,27 +10,27 @@
     ],
     "doubleSided": true,
     "emission": 0.0,
-    "mesh": "Assets/AA4/Modelos/rock.obj",
+    "mesh": "Assets/AA4/Modelos/Primarina.obj",
     "meshVisible": true,
-    "name": "rock 7",
+    "name": "Primarina 3",
     "parent": 0,
     "tag": "",
-    "texture": "Assets/AA4/Texturas/rock.png",
+    "texture": "Assets/AA4/Texturas/Primarina.png",
     "transform": {
       "position": [
-        -3.0,
+        7.0,
         -0.800000011920929,
-        -8.0
+        -4.0
       ],
       "rotation": [
-        37.4373779296875,
-        -76.76514434814453,
-        -36.69560241699219
+        156.4568328857422,
+        -69.60926055908203,
+        -157.7845916748047
       ],
       "scale": [
-        0.34494447708129883,
-        0.34494444727897644,
-        0.3449445068836212
+        0.0036090353969484568,
+        0.003609035164117813,
+        0.0036090356297791004
       ]
     },
     "visible": true

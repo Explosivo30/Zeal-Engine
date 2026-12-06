@@ -1,5 +1,5 @@
 {
-  "format": "myengine-prefab",
+  "format": "zeal-prefab",
   "object": {
     "alphaCutoff": 0.0,
     "color": [
@@ -10,27 +10,27 @@
     ],
     "doubleSided": true,
     "emission": 0.0,
-    "mesh": "Assets/AA4/Modelos/troll.obj",
+    "mesh": "Assets/AA4/Modelos/rock.obj",
     "meshVisible": true,
-    "name": "troll 2",
+    "name": "rock 7",
     "parent": 0,
     "tag": "",
-    "texture": "Assets/AA4/Texturas/troll.png",
+    "texture": "Assets/AA4/Texturas/rock.png",
     "transform": {
       "position": [
-        0.0,
+        -3.0,
         -0.800000011920929,
-        -4.0
+        -8.0
       ],
       "rotation": [
-        12.852396011352539,
-        -51.268951416015625,
-        -10.0919828414917
+        37.4373779296875,
+        -76.76514434814453,
+        -36.69560241699219
       ],
       "scale": [
-        0.3472684323787689,
-        0.34726840257644653,
-        0.3472684323787689
+        0.34494447708129883,
+        0.34494444727897644,
+        0.3449445068836212
       ]
     },
     "visible": true

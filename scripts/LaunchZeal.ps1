@@ -14,12 +14,12 @@ Write-Host "         ZEAL ENGINE LAUNCHER            " -ForegroundColor White
 Write-Host "=========================================" -ForegroundColor Red
 
 # 3. Localizar el ejecutable del Editor
-$exe = Join-Path $root "x64\$Configuration\MyFirstOpenGL.exe"
+$exe = Join-Path $root "x64\$Configuration\ZealEditor.exe"
 
 if (-not (Test-Path $exe)) {
     # Intentar buscar en Release o Debug alternativo
     $alt = if ($Configuration -eq "Release") { "Debug" } else { "Release" }
-    $altExe = Join-Path $root "x64\$alt\MyFirstOpenGL.exe"
+    $altExe = Join-Path $root "x64\$alt\ZealEditor.exe"
     if (Test-Path $altExe) {
         $exe = $altExe
         $Configuration = $alt
@@ -28,7 +28,7 @@ if (-not (Test-Path $exe)) {
 
 if (-not (Test-Path $exe)) {
     Write-Host "[ERROR] No se encontro el ejecutable en: $exe" -ForegroundColor Red
-    Write-Host "Compila la solucion MyFirstOpenGL.sln en Visual Studio primero." -ForegroundColor Yellow
+    Write-Host "Compila la solucion ZealEngine.sln en Visual Studio primero." -ForegroundColor Yellow
     exit 1
 }
 

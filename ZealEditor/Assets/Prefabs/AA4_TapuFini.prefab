@@ -1,5 +1,5 @@
 {
-  "format": "myengine-prefab",
+  "format": "zeal-prefab",
   "object": {
     "alphaCutoff": 0.0,
     "color": [
@@ -10,27 +10,27 @@
     ],
     "doubleSided": true,
     "emission": 0.0,
-    "mesh": "Assets/AA4/Modelos/Primarina.obj",
+    "mesh": "Assets/AA4/Modelos/TapuFini.obj",
     "meshVisible": true,
-    "name": "Primarina 3",
+    "name": "TapuFini 1",
     "parent": 0,
     "tag": "",
-    "texture": "Assets/AA4/Texturas/Primarina.png",
+    "texture": "Assets/AA4/Texturas/TapuFini.png",
     "transform": {
       "position": [
-        7.0,
+        -7.0,
         -0.800000011920929,
         -4.0
       ],
       "rotation": [
-        156.4568328857422,
-        -69.60926055908203,
-        -157.7845916748047
+        171.6393585205078,
+        -16.833160400390625,
+        -177.56301879882813
       ],
       "scale": [
-        0.0036090353969484568,
-        0.003609035164117813,
-        0.0036090356297791004
+        0.0039006215520203114,
+        0.0039006215520203114,
+        0.0039006215520203114
       ]
     },
     "visible": true

@@ -161,10 +161,12 @@ GameObject Decode(const Json& j) {
     }
     return o;
 }
-Json Read(const std::filesystem::path& path,const char* type) {
+Json Read(const std::filesystem::path& path,const char* type,const char* legacyType=nullptr) {
     std::ifstream in(path);if(!in)throw std::runtime_error("Could not open: "+path.string());
     const auto data=Json::parse(in);
-    if(data.at("format")!=type||data.at("version")!=1)throw std::runtime_error("Unsupported format.");
+    const auto format=data.value("format",std::string{});
+    const bool validType=(format==type)||(legacyType&&format==legacyType);
+    if(!validType||data.at("version")!=1)throw std::runtime_error("Unsupported format.");
     return data;
 }
 void Write(const std::filesystem::path& path,const Json& data) {
@@ -348,7 +350,7 @@ Json EncodeSceneData(const Scene& scene) {
     Json list = Json::array();
     for (const auto& o : scene.objects) list.push_back(Encode(o));
     Json data = {
-        {"format", "myengine-scene"}, {"version", 1}, {"objects", list},
+        {"format", "zeal-scene"}, {"version", 1}, {"objects", list},
         {"lighting", {
             {"mode", "editor"}, {"position", Vec(scene.lighting.position)},
             {"background", Vec(scene.lighting.background)},
@@ -396,7 +398,8 @@ std::string Scene::ToJsonString() const {
 
 Scene Scene::FromJsonString(const std::string& text) {
     const Json data = Json::parse(text);
-    if (data.at("format") != "myengine-scene" || data.at("version") != 1)
+    const auto format = data.value("format", std::string{});
+    if ((format != "zeal-scene" && format != "myengine-scene") || data.at("version") != 1)
         throw std::runtime_error("Unsupported format.");
     const auto& list = data.at("objects");
     if (!list.is_array() || list.size() > 10000) throw std::runtime_error("Invalid object list.");
@@ -463,7 +466,7 @@ GameObject Scene::DecodeObjectJson(const std::string& text) {
 void Scene::SavePrefab(const GameObject& object,const std::filesystem::path& path) {
     auto data=Encode(object);data.erase("id");data["parent"]=0;
     data.erase("scriptObjects");
-    Write(path,{{"format","myengine-prefab"},{"version",1},{"object",data}});
+    Write(path,{{"format","zeal-prefab"},{"version",1},{"object",data}});
 }
 
-GameObject Scene::LoadPrefab(const std::filesystem::path& path){auto object=Decode(Read(path,"myengine-prefab").at("object"));object.parent=0;return object;}
+GameObject Scene::LoadPrefab(const std::filesystem::path& path){auto object=Decode(Read(path,"zeal-prefab","myengine-prefab").at("object"));object.parent=0;return object;}
