@@ -1,5 +1,4 @@
 #include "Validation.h"
-#include "AA4Import.h"
 #include <GLFW/glfw3.h>
 #include <json.hpp>
 #include <cmath>
@@ -296,13 +295,12 @@ void RunCoreTests(const std::filesystem::path& folder) {
     Text(folder/"invalid.obj","v 0 0 0\nf 1 2 9\n");
     rejected=false;try{ReadOBJ(folder/"invalid.obj");}catch(...){rejected=true;}
     Require(rejected,"rechazo de indices OBJ fuera de rango");
-    scene.lighting.mode=LightingMode::Session09;scene.lighting.position={2,3,4};scene.lighting.background={0,0,0};
+    scene.lighting.position={2,3,4};scene.lighting.background={0,0,0};
     scene.view.hasCamera=true;scene.view.showGrid=false;scene.view.position={0,1,5};
     scene.view.yaw=-90;scene.view.pitch=0;scene.view.fov=45;scene.view.nearPlane=.1f;scene.view.farPlane=100;
     scene.Save(folder/"lighting.zealscene");
     const auto recovered=Scene::Load(folder/"lighting.zealscene");
-    Require(recovered.lighting.mode==LightingMode::Session09&&recovered.lighting.position.z==4,
-            "guardar la iluminacion original");
+    Require(recovered.lighting.position.z==4,"guardar la iluminacion original");
     Require(recovered.view.hasCamera&&!recovered.view.showGrid&&recovered.view.fov==45&&recovered.view.position.z==5,
             "guardar y recuperar la camara original");
     Require(!recovered.objects.front().player&&!recovered.objects.front().collider,"escenas antiguas compatibles sin fisica");
@@ -492,22 +490,6 @@ void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const
     Require(renderer.Pick(128,128)==0,"objeto oculto no seleccionable");
     test.Find(id)->visible=true;test.Find(id)->transform.position={4,0,0};renderer.Draw(test,assets,camera,0,false);
     Require(renderer.Pick(128,128)==0,"transformacion propia aplicada al renderizado");
-    test.Find(id)->transform.position={0,0,0};test.lighting.mode=LightingMode::Session09;
-    test.lighting.position={0,0,1};renderer.Draw(test,assets,camera,0,false);
-    std::vector<unsigned char> pixels(256*256*4);
-    auto sample=[&]() {
-        glBindTexture(GL_TEXTURE_2D,renderer.ColorTexture());
-        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());glBindTexture(GL_TEXTURE_2D,0);
-        return pixels[(128*256+128)*4]/255.f;
-    };
-    const float centroid=.5f*.33f;
-    const float dz=1.f-1.5f*.33f;
-    const float expected=dz/std::sqrt(dz*dz+2.f*centroid*centroid);
-    Require(std::abs(sample()-expected)<2.f/255.f,"luz puntual sin ambiente ni gamma coincide con el calculo Sesion09");
-    Require(renderer.Pick(128,128)==id,"seleccion GPU con geometry shader de Sesion09");
-    test.lighting.position={0,0,-1};renderer.Draw(test,assets,camera,0,false);
-    Require(sample()<1.f/255.f,"cara sin iluminar conserva el negro original");
-    std::cout<<"PASS: iluminacion Sesion09 contrastada con su formula y luz desplazada.\n";
     renderer.Resize(640,320);renderer.Draw(original,assets,editor.camera,selected,true);
     RunOpenGL46Tests(renderer);
     Require(glGetError()==GL_NO_ERROR,"OpenGL sin errores en las pruebas");
@@ -516,7 +498,7 @@ void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const
     std::cout<<"PASS: duplicado, borrado, deshacer/rehacer, picking y viewport OpenGL.\n";
 }
 
-InputValidation::InputValidation(Editor& e):editor(e),original(e.scene),camera(e.camera),selection(e.selected),count(e.scene.objects.size()){aa4=e.scene.lighting.mode==LightingMode::AA4&&e.scene.dayNight.enabled;}
+InputValidation::InputValidation(Editor& e):editor(e),original(e.scene),camera(e.camera),selection(e.selected),count(e.scene.objects.size()){}
 void InputValidation::BeforeFrame(int frame) {
     auto& io=ImGui::GetIO();
     auto shortcut=[&](ImGuiKey key,bool down){
@@ -540,19 +522,6 @@ void InputValidation::BeforeFrame(int frame) {
         io.AddMouseButtonEvent(1,true);io.AddKeyEvent(ImGuiKey_W,true);
     }
     if(frame==42){io.AddMouseButtonEvent(1,false);io.AddKeyEvent(ImGuiKey_W,false);}
-    if(aa4) {
-        if(frame==48){io.AddMousePosEvent(33,52);io.AddMouseButtonEvent(0,true);}
-        if(frame==49)io.AddMouseButtonEvent(0,false);
-        if(frame==54){io.AddMousePosEvent(destination.x,destination.y);io.AddKeyEvent(ImGuiKey_F,true);}
-        if(frame==55)io.AddKeyEvent(ImGuiKey_F,false);
-        if(frame==56)editor.TickPlay(30);
-        if(frame==60){io.AddMousePosEvent(33,52);io.AddMouseButtonEvent(0,true);}
-        if(frame==61)io.AddMouseButtonEvent(0,false);
-        if(frame==68){io.AddMousePosEvent(1216,359);io.AddMouseButtonEvent(0,true);}
-        if(frame==69)io.AddMouseButtonEvent(0,false);
-        if(frame==72){io.AddMousePosEvent(1293,359);io.AddMouseButtonEvent(0,true);}
-        if(frame==73)io.AddMouseButtonEvent(0,false);
-    }
 }
 void InputValidation::AfterFrame(int frame) {
     if(frame==13)Require(editor.scene.objects.size()==count+1,"Ctrl+D en la interfaz");
@@ -560,198 +529,11 @@ void InputValidation::AfterFrame(int frame) {
     if(frame==21)Require(editor.scene.objects.size()==count+1,"Ctrl+Y en la interfaz");
     if(frame==26)Require(editor.scene.objects.size()==count,"Supr en la interfaz");
     if(frame==35)Require(editor.scene.objects.size()==count+1,"arrastrar un modelo desde Recursos a Escena");
-    if(aa4&&frame==53)Require(editor.IsPlaying(),"boton Play de la interfaz");
-    if(aa4&&frame==57) {
-        bool enabled=false;for(const auto& object:editor.RenderScene().objects)
-            if(object.light&&object.light->followCamera&&object.light->enabled)enabled=true;
-        Require(enabled,"F activa la linterna durante Play");
-        Require(editor.RenderScene().dayNight.angle>179.f&&editor.RenderScene().dayNight.angle<190.f,"vista de juego nocturna con linterna");
-        Require(editor.scene.dayNight.angle==0,"Play deja intacta la hora del mapa");
-    }
-    if(aa4&&frame==65)Require(!editor.IsPlaying(),"boton Stop de la interfaz");
-    if(aa4&&frame==70)Require(editor.scene.dayNight.angle>79.f&&editor.scene.dayNight.angle<81.f,"preset Atardecer de la interfaz");
-    if(aa4&&frame==75)Require(editor.scene.dayNight.angle>179.f&&editor.scene.dayNight.angle<181.f,"preset Noche de la interfaz");
-    if(aa4&&frame==78) {
-        editor.scene=original;editor.camera=camera;editor.selected=selection;
-        std::cout<<"PASS: botones Play/Stop, tecla de linterna y preset Noche reales.\n";
-    }
     if(frame==44) {
         Require(glm::length(editor.camera.position-camera.position)>.05f,"navegacion con raton derecho y WASD");
         editor.scene=original;editor.camera=camera;editor.selected=selection;
         std::cout<<"PASS: atajos, arrastre real de recursos y navegacion de camara.\n";
     }
-}
-
-void RunAA4Tests(Editor& editor,Renderer& renderer,AssetManager& assets,const std::filesystem::path& folder) {
-    const auto original=editor.scene;const auto selected=editor.selected;const auto savedCamera=editor.camera;
-    auto imported=CreateAA4Scene();
-    Require(imported.objects.size()==28,"escena AA4 completa con 21 modelos, Sol/Luna, suelo, camara y linterna");
-    for(const char* name:{"troll","rock","Primarina","TapuFini","Sun","Moon"}) {
-        const auto key=std::string("Assets/AA4/Modelos/")+name+".obj";
-        Require(assets.GetModel(key).VertexCount()>36,"modelo AA4 importado sin sustitucion por cubo");
-        assets.GetTexture(std::string("Assets/AA4/Texturas/")+name+".png");
-    }
-    auto night=imported;night.UpdateDayNight(30);
-    Require(!night.Find(night.dayNight.sun)->light->enabled&&night.Find(night.dayNight.moon)->light->enabled,"Sol/Luna cambian al llegar la noche");
-    Require(night.lighting.ambientIntensity<imported.lighting.ambientIntensity&&night.lighting.ambientIntensity>0&&
-            imported.lighting.ambientIntensity<.25f,"ambiente moderado de dia y tenue de noche");
-    const auto noon=imported;
-    auto sunset=imported;sunset.dayNight.angle=80;sunset.UpdateDayNight(0);
-    Require(sunset.Find(sunset.dayNight.sun)->light->intensity<noon.Find(noon.dayNight.sun)->light->intensity&&
-            sunset.Find(sunset.dayNight.sun)->light->color.b<noon.Find(noon.dayNight.sun)->light->color.b,
-            "el Sol baja de intensidad y se vuelve calido al atardecer");
-    auto closeLighting=[](const Scene& a,const Scene& b) {
-        return glm::length(a.lighting.ambientColor-b.lighting.ambientColor)<.002f&&
-            glm::length(a.lighting.background-b.lighting.background)<.002f&&
-            std::abs(a.lighting.ambientIntensity-b.lighting.ambientIntensity)<.002f&&
-            std::abs(a.Find(a.dayNight.sun)->light->intensity-b.Find(b.dayNight.sun)->light->intensity)<.002f&&
-            std::abs(a.Find(a.dayNight.moon)->light->intensity-b.Find(b.dayNight.moon)->light->intensity)<.002f;
-    };
-    for(float angle:{glm::degrees(std::acos(.7f)),glm::degrees(std::acos(.2f)),
-                     glm::degrees(std::acos(-.2f)),90.f,270.f}) {
-        auto before=imported,after=imported;before.dayNight.angle=angle-.001f;after.dayNight.angle=angle+.001f;
-        before.UpdateDayNight(0);after.UpdateDayNight(0);
-        Require(closeLighting(before,after),"colores e intensidades sin saltos en horizontes y antiguos umbrales");
-    }
-    auto end=imported;end.dayNight.angle=359.999f;end.UpdateDayNight(0);
-    Require(closeLighting(imported,end),"transicion continua al reiniciar el ciclo");
-    Require(imported.dayNight.angle==0&&imported.Find(imported.dayNight.sun)->light->enabled,
-            "evaluar otras fases no cambia la escena original");
-    const auto moonWorld=night.WorldMatrix(night.dayNight.moon);
-    const auto visualWorld=night.WorldMatrix(night.dayNight.moonVisual);
-    Require(glm::length(glm::vec3(moonWorld[3]-visualWorld[3]))<.001f,"modelo lunar sigue a su luz");
-    imported.Save(folder/"aa4.zealscene");const auto loaded=Scene::Load(folder/"aa4.zealscene");
-    Require(loaded.objects.size()==28&&loaded.dayNight.enabled&&loaded.dayNight.radius==40,"persistencia del mapa y ciclo AA4");
-    Require(loaded.Find(loaded.dayNight.sunVisual)->transform.scale.x==.0001f,"escala diminuta del Sol preservada");
-    Scene hierarchy;GameObject parent;parent.name="Parent";parent.mesh.clear();parent.transform.position={5,2,1};
-    const auto parentId=hierarchy.Add(parent);
-    GameObject child;child.name="Child";child.transform.position={1,0,0};const auto childId=hierarchy.Add(child);
-    const auto before=hierarchy.WorldMatrix(childId);
-    Require(hierarchy.SetParent(childId,parentId),"crear jerarquia conservando la posicion");
-    Require(glm::length(glm::vec3(hierarchy.WorldMatrix(childId)[3]-before[3]))<.001f,"reparentado conserva posicion mundial");
-    Require(!hierarchy.SetParent(parentId,childId),"rechazo de ciclos de parentesco");
-    Require(hierarchy.Remove(parentId)&&hierarchy.objects.empty(),"eliminar padre elimina descendientes");
-    editor.scene=imported;uint32_t cameraId=0,floorId=0;
-    for(const auto& o:imported.objects){if(o.camera)cameraId=o.id;if(o.name=="Suelo AA4")floorId=o.id;}
-    editor.selected=cameraId;editor.DuplicateSelection();const auto cloneId=editor.selected;
-    Require(editor.scene.objects.size()==30&&!editor.scene.Find(cloneId)->camera->main,"duplicar camara y sus hijos sin duplicar Main Camera");
-    bool clonedChild=false;for(const auto& o:editor.scene.objects)if(o.parent==cloneId&&o.light)clonedChild=true;
-    Require(clonedChild,"linterna duplicada conserva padre nuevo");
-    editor.DeleteSelection();Require(editor.scene.objects.size()==28,"eliminar copia con hijos");
-    editor.scene=imported;editor.scene.Find(cameraId)->transform.scale=glm::vec3(2);
-    editor.selected=floorId;editor.StartPlay();editor.TickPlay(30);
-    Require(editor.IsPlaying()&&editor.RenderScene().dayNight.angle>179,"Play actualiza copia del mundo");
-    Require(editor.scene.dayNight.angle==0&&editor.scene.Find(editor.scene.dayNight.sun)->light->enabled,"Play no modifica el mapa del editor");
-    Require(editor.camera.fov==60&&editor.camera.position.y==.5f,"Play usa la camara original AA4");
-    Require(std::abs(editor.RenderScene().Find(cameraId)->transform.scale.x-2.f)<.001f,"Play conserva la escala de la entidad camara");
-    editor.StopPlay();
-    Require(!editor.IsPlaying()&&glm::length(editor.camera.position-savedCamera.position)<.001f,"Stop recupera la camara de edicion");
-    Scene test;test.lighting.mode=LightingMode::AA4;test.lighting.ambientColor=glm::vec3(.1f);test.lighting.ambientIntensity=1;
-    GameObject cube;cube.name="AA4 sample";const auto cubeId=test.Add(cube);
-    GameObject light;light.name="Directional";light.mesh.clear();light.light=LightComponent{};
-    light.light->color={.2f,.4f,.6f};light.light->intensity=.5f;const auto lightId=test.Add(light);
-    EditorCamera camera;camera.position={0,0,5};camera.LookAt({0,0,0});renderer.Resize(256,256);
-    std::vector<unsigned char> pixels(256*256*4);
-    auto sample=[&]() {
-        renderer.Draw(test,assets,camera,0,false);glBindTexture(GL_TEXTURE_2D,renderer.ColorTexture());
-        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());glBindTexture(GL_TEXTURE_2D,0);
-        const size_t i=(128*256+128)*4;
-        return glm::vec3(pixels[i],pixels[i+1],pixels[i+2])/255.f;
-    };
-    const auto color=sample();
-    // Independent sRGB reference: decode colors, sum the two linear light contributions, encode once.
-    Require(glm::length(color-glm::vec3(.177641f,.306419f,.448324f))<.012f,
-            "luces y colores se combinan en espacio lineal y se muestran en sRGB");
-    Require(renderer.Pick(128,128)==cubeId,"picking compatible con AA4");
-    const auto surface=renderer.SurfacePoint(128,128,camera);
-    Require(surface&&std::abs(surface->z-.5f)<.002f,"colocacion lee superficie real del objeto");
-    test.Find(cubeId)->meshVisible=false;sample();
-    Require(renderer.Pick(128,128)==0,"modelo de colision no se dibuja ni participa en picking");
-    test.Find(cubeId)->meshVisible=true;test.Find(cubeId)->alphaCutoff=.5f;test.Find(cubeId)->color.a=0;
-    sample();Require(renderer.Pick(128,128)==0,"recorte alfa descarta color, profundidad y picking");
-    test.Find(cubeId)->alphaCutoff=0;test.Find(cubeId)->color.a=1;
-    test.lighting.ambientIntensity=0;auto& component=*test.Find(lightId)->light;
-    component.type=LightType::Spot;component.color=glm::vec3(1);component.intensity=1;component.range=15;
-    test.Find(lightId)->transform.position={0,0,3};
-    Require(std::abs(sample().r-.954687f)<.012f,"linterna ilumina dentro del cono con altas luces suaves");
-    component.innerAngle=5;test.Find(lightId)->transform.rotation.y=10;
-    const float centerFalloff=sample().r;
-    test.Find(lightId)->transform.rotation.y=12;
-    const float edgeFalloff=sample().r;
-    Require(centerFalloff>.8f&&centerFalloff<.9f&&edgeFalloff>.5f&&edgeFalloff<centerFalloff-.05f,
-            "linterna se desvanece de forma continua entre los dos conos");
-    test.Find(lightId)->transform.rotation.y=20;
-    Require(sample().r<.001f,"fuera del cono no hay luz");
-    component.innerAngle=component.outerAngle;test.Find(lightId)->transform.rotation.y=0;
-    Require(sample().r>.94f,"conos coincidentes no producen smoothstep indefinido");
-    component.enabled=false;Require(sample().r<.001f,"linterna desactivada no deja luz residual");
-    component.enabled=true;component.type=LightType::Point;component.range=5;test.Find(lightId)->transform.rotation=glm::vec3(0);
-    Require(std::abs(sample().r-.537099f)<.012f,"luz puntual con alcance y conversion sRGB");
-    test.Remove(lightId);
-    for(int i=0;i<9;++i){light.light->intensity=.05f;light.light->color=glm::vec3(1);test.Add(light);}
-    Require(std::abs(sample().r-.665185f)<.012f,"limite de luces se respeta sin desbordar arrays del shader");
-    AssetManager fixtureAssets(folder);
-    fixtureAssets.GetModel("seam.obj");
-    fixtureAssets.SetNormalsMode("seam.obj",NormalsMode::Smooth);
-    Require(fixtureAssets.GetNormalsMode("seam.obj")==NormalsMode::Smooth&&fixtureAssets.GetModel("seam.obj").VertexCount()==6,
-            "cambiar importacion regenera la malla compartida");
-    {AssetManager reopened(folder);Require(reopened.GetNormalsMode("seam.obj")==NormalsMode::Smooth,
-            "configuracion de normales persistente");}
-    fixtureAssets.SetNormalsMode("seam.obj",NormalsMode::Preserve);
-    {AssetManager reopened(folder);Require(reopened.GetNormalsMode("seam.obj")==NormalsMode::Preserve,
-            "configuracion de importacion admite reemplazo atomico");}
-    for(const char* rockPath:{"Assets/AA4/Modelos/rock.obj","Assets/Modelos/rock.obj"}) {
-        const auto baked=ReadOBJ(assets.Path(rockPath));
-        const auto recalculated=ReadOBJ(assets.Path(rockPath),NormalsMode::Smooth);
-        Require(baked.size()==recalculated.size(),"roca corregida conserva todos sus vertices");
-        for(size_t i=0;i<baked.size();++i)
-            Require(glm::length(baked[i].normal-recalculated[i].normal)<.00001f&&
-                    std::abs(glm::length(baked[i].normal)-1.f)<.00001f,
-                    "roca contiene normales suaves correctas aun sin opciones de importacion");
-        Require(assets.GetNormalsMode(rockPath)==NormalsMode::Preserve,
-                "roca utiliza las normales ya corregidas del OBJ");
-    }
-    Require(assets.GetNormalsMode("Assets/AA4/Modelos/troll.obj")==NormalsMode::Preserve,
-            "otros modelos conservan sus normales");
-
-    // A triangle whose interpolated normal is shorter than one at the center.
-    Text(folder/"gradient.obj","v -1 -1 0\nv 1 -1 0\nv 0 2 0\n"
-        "vn .8660254 0 .5\nvn -.8660254 0 .5\nvn 0 0 1\nf 1//1 2//2 3//3\n");
-    Scene gradient;gradient.lighting.mode=LightingMode::AA4;gradient.lighting.ambientIntensity=0;
-    GameObject triangle;triangle.mesh="gradient.obj";gradient.Add(triangle);
-    GameObject whiteLight;whiteLight.mesh.clear();whiteLight.light=LightComponent{};const auto whiteLightId=gradient.Add(whiteLight);
-    auto fixtureSample=[&]() {
-        renderer.Draw(gradient,fixtureAssets,camera,0,false);
-        glBindTexture(GL_TEXTURE_2D,renderer.ColorTexture());
-        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());glBindTexture(GL_TEXTURE_2D,0);
-        return pixels[(128*256+128)*4]/255.f;
-    };
-    Require(std::abs(fixtureSample()-.954687f)<.012f,"normal interpolada se normaliza por fragmento");
-    gradient.lighting.mode=LightingMode::Session09;gradient.lighting.position={0,0,10};
-    Require(fixtureSample()>.99f,"Sesion09 tambien normaliza la normal interpolada");
-    gradient.lighting.mode=LightingMode::AA4;
-    gradient.Find(whiteLightId)->light->intensity=3;
-    Require(fixtureSample()>.98f&&fixtureSample()<1.f,"altas luces conservan detalle sin recorte brusco");
-
-    const unsigned char grayTga[]={0,0,2,0,0,0,0,0,0,0,0,0,1,0,1,0,24,32,128,128,128};
-    {std::ofstream out(folder/"gray.tga",std::ios::binary);
-     out.write(reinterpret_cast<const char*>(grayTga),sizeof(grayTga));}
-    auto srgb=fixtureAssets.GetTexture("gray.tga"),raw=fixtureAssets.GetTexture("gray.tga",false);
-    GLint format=0;glBindTexture(GL_TEXTURE_2D,srgb);glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_INTERNAL_FORMAT,&format);
-    Require(format==GL_SRGB8_ALPHA8,"texturas de color usan sRGB");
-    glBindTexture(GL_TEXTURE_2D,raw);glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_INTERNAL_FORMAT,&format);
-    Require(format==GL_RGBA8&&raw!=srgb,"Sesion09 dispone de su textura original sin conversion");
-    gradient.objects.front().texture="gray.tga";gradient.Remove(whiteLightId);
-    gradient.lighting.ambientColor=glm::vec3(1);gradient.lighting.ambientIntensity=.5f;
-    Require(std::abs(fixtureSample()-.362249f)<.012f,"textura gris recibe media luz en espacio lineal");
-    gradient.objects.front().texture.clear();gradient.lighting.ambientIntensity=0;
-    gradient.objects.front().emission=1;
-    Require(std::abs(fixtureSample()-.954687f)<.012f,"material emisivo visible sin luces");
-    gradient.objects.front().emission=0;
-    Require(fixtureSample()<.001f,"material normal sin luz permanece oscuro");
-    Require(glGetError()==GL_NO_ERROR,"AA4 sin errores OpenGL");
-    editor.scene=original;editor.selected=selected;editor.camera=savedCamera;
-    std::cout<<"PASS: escena AA4 completa, luces, jerarquia, ciclo dia/noche y Play/Stop.\n";
 }
 
 FPSInputValidation::FPSInputValidation(Editor& e,const std::filesystem::path& root,GLFWwindow* w):

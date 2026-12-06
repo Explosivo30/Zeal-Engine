@@ -1,8 +1,6 @@
 #pragma once
 #include "Assets.h"
 #include "Scene.h"
-#include "LightManager.h"
-#include "Characters.h"
 #include <filesystem>
 #include <string>
 #include <GL/glew.h>
@@ -38,7 +36,6 @@ public:
     Renderer& operator=(const Renderer&)=delete;
     void Resize(int w,int h);
     void Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid);
-    void ValidateCharacters(AssetManager& assets){characters.Validate(assets);}
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -56,9 +53,7 @@ private:
         GLint model=-1,view=-1,projection=-1,tint=-1,id=-1,unlit=-1,rotation=-1,light=-1,emission=-1,alphaCutoff=-1;
     };
     GraphicsCapabilities capabilities;
-    Pipeline modern,session09,aa4;
-    LightManager lightManager;
-    CharacterLibrary characters;
+    Pipeline modern;
     GLuint gridProgram=0,fbo=0,color=0,ids=0,depth=0,gridVao=0,gridVbo=0;
     GLuint thumbFbo=0,thumbDepth=0;
     int width=0,height=0,gridCount=0,thumbSize=0;

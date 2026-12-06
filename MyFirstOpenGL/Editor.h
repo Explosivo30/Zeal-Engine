@@ -4,7 +4,6 @@
 #include "InputState.h"
 #include "LiveScripts.h"
 #include "Physics.h"
-#include "BuyMenu.h"
 #include "Project.h"
 #include "CollabClient.h"
 #include "CollabPeerBridge.h"
@@ -41,8 +40,6 @@ public:
     void AttachWindow(GLFWwindow* window) { nativeWindow=window; }
     bool HasPlayer() const { return playerController!=nullptr; }
     const PlayerController* Player() const { return playerController.get(); }
-    const BuySession* Purchases() const { return playing?buySession.get():nullptr; }
-    bool IsBuyMenuOpen() const { return buyMenu&&buyMenu->IsOpen(); }
     void Remember();
     uint32_t CreatePlayer();
     uint32_t AddMesh(const std::string& key,const glm::vec3& point);
@@ -76,7 +73,6 @@ private:
     enum class SceneChangeChoice { Save, Discard, Cancel };
     bool ResolveSceneChange(SceneChangeChoice choice);
     friend void RunLivePlayTest(Editor&, bool);
-    friend void RunCharacterPlayTests(Editor&,Renderer&,AssetManager&,const std::filesystem::path&);
     struct Snapshot { Scene scene; uint32_t selected; };
     struct ThumbnailEntry {
         GLuint texture = 0;
@@ -102,18 +98,11 @@ private:
     char newScriptName[64]{};
     EditorCamera editCamera;
     bool playing=false,paused=false;
-    int characterTeam=0,previewClip=0;
-    bool thirdPerson=false,characterDemo=true;
-    uint32_t avatarId=0,partnerId=0;
-    float characterClock=0;
-    glm::vec3 partnerOrigin{0};
     bool interactiveLoading=false,preloadNeeded=false,loadCancelled=false;
     std::shared_ptr<PhysicsBuildProgress> physicsProgress;
     std::future<std::unique_ptr<PlayerController>> pendingPlayer;
     uint32_t playCameraId=0;
     std::unique_ptr<PlayerController> playerController;
-    std::unique_ptr<BuySession> buySession;
-    std::unique_ptr<BuyMenu> buyMenu;
     GLFWwindow* nativeWindow=nullptr;
     PlayerInput playerInput;
     bool playerCaptured=false,restoreKeyboardNav=false,rawMouseReady=false;
@@ -220,5 +209,3 @@ private:
 void ApplyEditorTheme();
 void ConfigureEditorFonts();
 void DrawEditorButtonShowcase();
-
-void RunCharacterPlayTests(Editor&,Renderer&,AssetManager&,const std::filesystem::path&);

@@ -308,8 +308,7 @@ Editor::Editor(AssetManager& a, Renderer& r,
                const std::filesystem::path& engineFolder,
                const std::filesystem::path& initial)
     : assets(a), renderer(r), engineRoot(engineFolder) {
-    const auto aa4=assets.Root()/"Assets/Scenes/AA4_Iluminacion.zealscene";
-    scenePath=initial.empty()?(std::filesystem::exists(aa4)?aa4:assets.Root()/"Assets/Scenes/Principal.zealscene"):initial;
+    scenePath=initial.empty()?assets.Root()/"Assets/Scenes/Principal.zealscene":initial;
     if(!initial.empty()&&!std::filesystem::exists(scenePath))throw std::runtime_error("Scene not found: "+initial.string());
     if(std::filesystem::exists(scenePath)) {
         try { scene=Scene::Load(scenePath); }
@@ -323,7 +322,7 @@ Editor::Editor(AssetManager& a, Renderer& r,
     }
     if(!scene.objects.empty()&&!scene.Find(selected)) {
         selected=scene.objects.front().id;
-        for(const auto& object:scene.objects)if(object.name=="Orange Box"||object.name=="Caja naranja"||object.name=="Suelo AA4"){selected=object.id;break;}
+        for(const auto& object:scene.objects)if(object.name=="Orange Box"||object.name=="Caja naranja"){selected=object.id;break;}
     }
     camera.LookAt(glm::vec3(0,1,0));
     RestoreSceneView();
@@ -1340,7 +1339,7 @@ void Editor::PrepareResources() {
         if(!object.mesh.empty())meshes.push_back(object.mesh);
         if(object.meshVisible&&!object.mesh.empty())textures.push_back(object.texture);
     }
-    assets.Preload(meshes,textures,scene.lighting.mode!=LightingMode::Session09);
+    assets.Preload(meshes,textures,true);
     preloadNeeded=false;
 }
 void Editor::CancelPlayerBuild() {
@@ -1564,9 +1563,6 @@ void Editor::EnterPlay() {
     const GameObject* chosen=nullptr;
     for(const auto& object:playScene.objects)
         if(object.camera&&object.camera->enabled&&playScene.IsVisible(object.id)&&(!chosen||object.camera->main)){chosen=&object;if(object.camera->main)break;}
-    for(const auto& object:playScene.objects){
-        if(object.camera&&object.player&&object.name.find(characterTeam?"Spawn CT":"Spawn T")!=std::string::npos){chosen=&object;break;}
-    }
     playCameraId=chosen?chosen->id:0;
     if(chosen) {
         const auto world=playScene.WorldMatrix(chosen->id);
@@ -1591,23 +1587,7 @@ void Editor::EnterPlay() {
 }
 void Editor::FinishPlayer() {
     camera.position=playerController->Eye();camera.nearPlane=.05f;
-    if(std::filesystem::exists(assets.Path("Assets/Characters/CT.gltf"))){
-        GameObject actor;actor.name="Animated Player";actor.mesh="";actor.character=CharacterComponent{};
-        actor.character->asset=characterTeam?"Assets/Characters/CT.gltf":"Assets/Characters/T.gltf";
-        actor.transform.position=playerController->Feet();avatarId=playScene.Add(actor);
-        actor.name="Character Preview";actor.character->asset=characterTeam?"Assets/Characters/T.gltf":"Assets/Characters/CT.gltf";
-        const auto forward=glm::normalize(glm::vec3(camera.Forward().x,0,camera.Forward().z));
-        partnerOrigin=playerController->Feet()+forward*4.f;
-        if(auto wall=playerController->TraceStatic(playerController->Eye(),partnerOrigin+glm::vec3(0,1.6f,0)))partnerOrigin=*wall-forward*.6f-glm::vec3(0,1.6f,0);
-        if(auto floor=playerController->TraceStatic(partnerOrigin+glm::vec3(0,1,0),partnerOrigin-glm::vec3(0,4,0)))partnerOrigin=*floor;
-        actor.transform.position=partnerOrigin;partnerId=playScene.Add(actor);characterClock=0;
-    }
     Log("Click the scene to play. WASD moves, Space jumps, Ctrl crouches and Shift walks. Esc releases the mouse.");
-    try {
-        buySession=std::make_unique<BuySession>(ShopCatalog::Load(assets.Path("Assets/Game/BuyCatalog.json")));
-        buyMenu=std::make_unique<BuyMenu>(*buySession,assets);
-        Log("Press B to buy. Use 1, 2 or 3 to equip your primary weapon, pistol or grenade.");
-    }catch(const std::exception& e){buyMenu.reset();buySession.reset();Log(e.what());}
 }
 void Editor::StopPlay() {
     scriptInput.Reset();
@@ -1616,9 +1596,6 @@ void Editor::StopPlay() {
     playScripts.clear();
     if(!playing)return;
     ReleasePlayerInput();playerController.reset();playerInput=PlayerInput{};
-    // Let the UI close its modal before destroying the session it references.
-    if(buyMenu)buyMenu->Close();
-    avatarId=partnerId=0;characterClock=0;
     playing=false;paused=false;camera=editCamera;playScene=Scene{};
 }
 void Editor::TickPlay(float dt) {
@@ -1632,31 +1609,7 @@ void Editor::TickPlay(float dt) {
         for (const std::unique_ptr<Component>& script : playScripts) script->Update(dt);
     }
     playScene.UpdateDayNight(dt);
-    for(auto& actor:playScene.objects)if(actor.character&&actor.id!=avatarId&&actor.id!=partnerId)AnimateCharacter(*actor.character,actor.character->clip,dt);
     if(playerController){playerController->Update(dt,playerInput);playerInput.jumpPressed=false;camera.position=playerController->Eye();}
-    if(playerController&&avatarId){
-        auto* actor=playScene.Find(avatarId);actor->transform.position=playerController->Feet();actor->meshVisible=thirdPerson;
-        actor->transform.rotation.y=90.f-camera.yaw;
-        const auto velocity=playerController->Velocity();const float speed=glm::length(glm::vec2(velocity.x,velocity.z));
-        std::string clip="idle";
-        if(!playerController->Grounded())clip="jump";
-        else if(playerController->Crouched())clip="crouch";
-        else if(speed>.15f){if(std::abs(playerInput.move.x)>.5f)clip=playerInput.move.x>0?"right":"left";else if(playerInput.move.y<-.1f)clip="back";else clip=speed>3.5f?"run":"walk";}
-        AnimateCharacter(*actor->character,clip,dt,clip=="run"?std::clamp(speed/6.f,.5f,1.5f):1.f);
-        characterClock+=dt;
-        if(auto* partner=playScene.Find(partnerId)){
-            partner->meshVisible=characterDemo;
-            const float phase=std::fmod(characterClock,12.f);const bool moving=phase>2.f&&phase<10.f;
-            const float distance=phase<6.f?std::max(0.f,phase-2.f):std::max(0.f,10.f-phase);
-            auto destination=partnerOrigin+glm::vec3(distance*.5f,0,0);
-            if(auto wall=playerController->TraceStatic(partnerOrigin+glm::vec3(0,.9f,0),destination+glm::vec3(0,.9f,0)))destination=*wall-glm::vec3(.4f,.9f,0);
-            if(auto floor=playerController->TraceStatic(destination+glm::vec3(0,1,0),destination-glm::vec3(0,2,0)))destination=*floor;else destination=partnerOrigin;
-            partner->transform.position=destination;partner->transform.rotation.y=phase<6.f?90.f:-90.f;
-            const char* clips[]={"idle","idle","walk","run","left","right","back","crouch","jump","death"};
-            if(previewClip)partner->transform.position=partnerOrigin;
-            AnimateCharacter(*partner->character,previewClip?clips[previewClip]:(moving?"walk":"idle"),dt);
-        }
-    }
     if(const auto* object=playScene.Find(playCameraId)) {
         const auto current=playScene.WorldMatrix(object->id);
         Transform world;world.position=playerController?playerController->Feet():camera.position;
@@ -2093,15 +2046,13 @@ void Editor::Shell() {
     }
     ImGui::EndDisabled();
 
-    // Right group: Collab, Flashlight, Characters, Preferences Gear
+    // Right group: Collab, Flashlight, Preferences Gear
     const char* collabLabel = "Collab";
     const char* flashLabel = TR("Flashlight", "Linterna");
-    const char* charLabel = TR("Characters", "Personajes");
     // Calculamos el ancho exacto de cada botón para alinear todo el grupo a la derecha de la ventana.
     const float collabW = ImGui::CalcTextSize(collabLabel).x + 34.0f;
     const float flashW = ImGui::CalcTextSize(flashLabel).x + 36.0f;
-    const float charW = ImGui::CalcTextSize(charLabel).x + 36.0f;
-    const float rightTotalW = collabW + 6.0f + flashW + 6.0f + charW + 6.0f + 28.0f;
+    const float rightTotalW = collabW + 6.0f + flashW + 6.0f + 28.0f;
     const float rightStartX = std::max(centerX + capsuleW + 16.0f, ImGui::GetWindowWidth() - rightTotalW - 12.0f);
     ImGui::SetCursorPos({ rightStartX, 7.0f });
     // Guardamos la posición en pantalla antes de dibujar el botón para pintar encima el puntito de estado.
@@ -2124,16 +2075,6 @@ void Editor::Shell() {
     ImGui::SameLine(0.0f, 6.0f);
     ImGui::BeginDisabled(playing);
     if (RebelUI::Button(flashLabel, { flashW, 28.0f }, RebelUI::Kind::Secondary, false, RebelUI::Icon::Flashlight)) ToggleFlashlight();
-    ImGui::SameLine(0.0f, 6.0f);
-    if (RebelUI::Button(charLabel, { charW, 28.0f }, RebelUI::Kind::Secondary, false, RebelUI::Icon::Characters)) ImGui::OpenPopup("FPS Characters");
-    if (ImGui::BeginPopup("FPS Characters")) {
-        ImGui::BeginDisabled(playing); ImGui::Combo(TR("Team", "Equipo"), &characterTeam, "T\0CT\0"); ImGui::EndDisabled();
-        ImGui::Checkbox(TR("Third Person [V]", "Tercera persona [V]"), &thirdPerson);
-        ImGui::Checkbox(TR("Preview Character", "Previsualizar personaje"), &characterDemo);
-        ImGui::Combo(TR("Preview Animation", "Animación"), &previewClip, "Patrol\0Idle\0Walk\0Run\0Left\0Right\0Back\0Crouch\0Jump\0Death\0");
-        ImGui::TextDisabled("%s", TR("Jump and crouch use their starting poses.", "Salto y agachado usan sus poses iniciales."));
-        ImGui::EndPopup();
-    }
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 6.0f);
     if (RebelUI::IconButton("##PrefsBtn", RebelUI::Icon::Settings,
@@ -2802,18 +2743,6 @@ void Editor::Inspector() {
     if (object->collider) ColliderInspector(*object);
     if (object->player) PlayerInspector(*object);
 
-    if (object->character) {
-        const auto card = RebelUI::BeginComponentCard("AnimChar", TR("Animated Character", "Personaje animado"),
-                                                      RebelUI::Icon::Characters, nullptr, true, false, false);
-        if (card.open) {
-            ImGui::TextWrapped("%s", object->character->asset.c_str());
-            ImGui::TextColored(pal.textSecondary, "Clip: %s", object->character->clip.c_str());
-            ImGui::TextDisabled("%s", TR("Animations run in Play mode. Press V to switch cameras.",
-                                         "Las animaciones se reproducen en modo Play. Pulsa V para cambiar de cámara."));
-            RebelUI::EndComponentCard();
-        }
-    }
-
     // Scripts
     for (size_t index = 0; index < object->scripts.size(); ++index) {
         ImGui::PushID(static_cast<int>(index));
@@ -2888,7 +2817,7 @@ void Editor::Inspector() {
 
         ImGui::TextDisabled("%s", TR("Components", "Componentes"));
         if (!object->light && matches("Light Luz") && ImGui::MenuItem(TR("Light", "Luz"))) {
-            Remember(); object->light = LightComponent{}; scene.lighting.mode = LightingMode::AA4;
+            Remember(); object->light = LightComponent{};
         }
         if (!object->collider && matches("Collider Colision") && ImGui::MenuItem(TR("Collider", "Collider"))) {
             Remember(); object->collider = ColliderComponent{};
@@ -3356,19 +3285,9 @@ void Editor::Viewport(float dt) {
     const bool windowHovered=ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     auto& io=ImGui::GetIO();
     if(playing&&playerController) {
-        bool menuKeyHandled=false;
-        if(buyMenu&&!paused&&!io.WantTextInput) {
-            if(ImGui::IsKeyPressed(ImGuiKey_B,false)&&(playerCaptured||windowHovered||buyMenu->IsOpen())) {
-                if(buyMenu->IsOpen()){buyMenu->Close();CapturePlayerInput();}
-                else{buyMenu->Open();ReleasePlayerInput();}
-                menuKeyHandled=true;
-            }else if(buyMenu->IsOpen()&&ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {
-                buyMenu->Close();CapturePlayerInput();menuKeyHandled=true;
-            }
-        }
-        if(playerCaptured&&((!menuKeyHandled&&ImGui::IsKeyPressed(ImGuiKey_Escape))||paused||
+        if(playerCaptured&&(ImGui::IsKeyPressed(ImGuiKey_Escape)||paused||
             nativeWindow&&!glfwGetWindowAttrib(nativeWindow,GLFW_FOCUSED)))ReleasePlayerInput();
-        if(!paused&&!playerCaptured&&!IsBuyMenuOpen()&&!menuKeyHandled&&windowHovered&&ImGui::IsMouseClicked(0))CapturePlayerInput();
+        if(!paused&&!playerCaptured&&windowHovered&&ImGui::IsMouseClicked(0))CapturePlayerInput();
         playerInput=PlayerInput{};playerInput.yaw=camera.yaw;
         if(playerCaptured&&!paused) {
             if(nativeWindow) {
@@ -3385,14 +3304,8 @@ void Editor::Viewport(float dt) {
             playerInput.move.y=(ImGui::IsKeyDown(ImGuiKey_W)?1.f:0.f)-(ImGui::IsKeyDown(ImGuiKey_S)?1.f:0.f);
             playerInput.jumpPressed=ImGui::IsKeyPressed(ImGuiKey_Space,false);
             playerInput.crouch=io.KeyCtrl;playerInput.walk=io.KeyShift;
-            if(ImGui::IsKeyPressed(ImGuiKey_V,false))thirdPerson=!thirdPerson;
             if(ImGui::IsKeyPressed(ImGuiKey_F))ToggleFlashlight();
             if(ImGui::IsKeyPressed(ImGuiKey_R))playerController->Respawn();
-            if(buySession) {
-                if(ImGui::IsKeyPressed(ImGuiKey_1,false))buySession->EquipSlot("primary");
-                if(ImGui::IsKeyPressed(ImGuiKey_2,false))buySession->EquipSlot("secondary");
-                if(ImGui::IsKeyPressed(ImGuiKey_3,false))buySession->EquipSlot("grenade");
-            }
         }
     }else {
         if(!ImGui::IsMouseDown(1))navigating=false;
@@ -3416,7 +3329,7 @@ void Editor::Viewport(float dt) {
     }
     const bool viewportFocused = playerCaptured || ImGui::IsWindowFocused();
     const bool gameReceivesInput = playing && !paused && !pendingPlayer.valid() &&
-        viewportFocused && !io.AppFocusLost && !io.WantTextInput && !navigating && !IsBuyMenuOpen() &&
+        viewportFocused && !io.AppFocusLost && !io.WantTextInput && !navigating &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     if (gameReceivesInput) {
         const ImVec2 sceneEnd(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
@@ -3428,14 +3341,8 @@ void Editor::Viewport(float dt) {
 
     TickPlay(dt);
     const auto& visibleScene=RenderScene();
-    const auto renderSize=IsBuyMenuOpen()?ImGui::GetMainViewport()->WorkSize:sceneSize;
-    renderer.Resize(static_cast<int>(renderSize.x),static_cast<int>(renderSize.y));
-    auto renderCamera=camera;
-    if(playing&&playerController&&thirdPerson){
-        const auto offset=-camera.Forward()*3.5f+glm::vec3(0,.4f,0);renderCamera.position=camera.position+offset;
-        if(auto wall=playerController->TraceStatic(camera.position,renderCamera.position))renderCamera.position=*wall-glm::normalize(offset)*.2f;
-    }
-    renderer.Draw(visibleScene,assets,renderCamera,playing?0:selected,playing?false:scene.view.showGrid);
+    renderer.Resize(static_cast<int>(sceneSize.x),static_cast<int>(sceneSize.y));
+    renderer.Draw(visibleScene,assets,camera,playing?0:selected,playing?false:scene.view.showGrid);
     if (!playing && !sceneThumbCaptured && !scenePath.empty()) {
         CaptureActiveSceneThumbnail();
     }
@@ -3537,7 +3444,6 @@ void Editor::Viewport(float dt) {
             (playerController->Grounded()?TR("Ground", "Suelo"):TR("Airborne", "Aire"))+"  |  "+
             (playerController->Crouched()?TR("Crouched", "Agachado"):TR("Standing", "De pie"));
         draw->AddText({sceneOrigin.x+12,sceneOrigin.y+12},IM_COL32(245,245,235,255),status.c_str());
-        if(buyMenu)buyMenu->DrawHUD(*draw,sceneOrigin,sceneSize);
     }
 
     const bool hovered = imageHovered && !hudHovered;
@@ -3651,23 +3557,6 @@ void Editor::Frame(float dt) {
     if(LoadingFrame())return;
     ImGui::BeginDisabled(playing);Hierarchy();Inspector();SceneSettingsPanel();ImGui::EndDisabled();Assets();
     Console();Viewport(dt);Shortcuts();
-    if(buyMenu) {
-        if(buyMenu->IsOpen()) {
-            // The classic translucent menu sits over the live game, using the
-            // existing scene texture rather than a screenshot or another world.
-            const auto* viewport=ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(viewport->WorkPos);ImGui::SetNextWindowSize(viewport->WorkSize);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
-            const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoNav|
-                ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoFocusOnAppearing;
-            ImGui::Begin("##BuyGameBackdrop",nullptr,flags);ImGui::PopStyleVar();
-            ImGui::Image(static_cast<ImTextureID>(renderer.ColorTexture()),viewport->WorkSize,{0,1},{1,0});
-            ImGui::End();
-        }
-        const bool wasOpen=buyMenu->IsOpen();buyMenu->Draw();
-        if(wasOpen&&!buyMenu->IsOpen()&&!paused&&(!nativeWindow||glfwGetWindowAttrib(nativeWindow,GLFW_FOCUSED)))CapturePlayerInput();
-        if(!playing){buyMenu.reset();buySession.reset();}
-    }
 }
 
 void Editor::SceneSettingsPanel() {
@@ -3694,39 +3583,17 @@ void Editor::SceneSettings() {
                 ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
                 ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
 
-                RebelUI::PropertyLabel(TR("Mode", "Modo"));
-                int mode = settings.lighting.mode == LightingMode::AA4 ? 2 : settings.lighting.mode == LightingMode::Session09 ? 1 : 0;
-                const char* modeItems = Preferences().language == EditorLanguage::Spanish
-                    ? "Iluminación Editor\0Iluminación Sesión 09\0Iluminación AA4\0"
-                    : "Editor lighting\0Session 09 lighting\0AA4 lighting\0";
-                if (ImGui::Combo("##Iluminacion", &mode, modeItems)) {
-                    Remember();
-                    settings.lighting.mode = mode == 2 ? LightingMode::AA4 : mode == 1 ? LightingMode::Session09 : LightingMode::Editor;
-                }
+                RebelUI::PropertyLabel(TR("Ambient Color", "Color ambiente"));
+                auto color = settings.lighting.ambientColor;
+                const bool changed = ImGui::ColorEdit3("##AmbientCol", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
+                if (ImGui::IsItemActivated()) Remember();
+                if (changed) settings.lighting.ambientColor = color;
 
-                if (settings.lighting.mode == LightingMode::Session09) {
-                    auto position = settings.lighting.position;
-                    if (RebelUI::DrawVec3Row(TR("Light Pos", "Pos. Luz"), position, 0.0f, 0.05f, 0.0f, 0.0f, "%.2f")) {
-                        if (std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z)) {
-                            Remember();
-                            settings.lighting.position = position;
-                        }
-                    }
-                }
-
-                if (settings.lighting.mode == LightingMode::AA4) {
-                    RebelUI::PropertyLabel(TR("Ambient Color", "Color ambiente"));
-                    auto color = settings.lighting.ambientColor;
-                    const bool changed = ImGui::ColorEdit3("##AmbientCol", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
-                    if (ImGui::IsItemActivated()) Remember();
-                    if (changed) settings.lighting.ambientColor = color;
-
-                    RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
-                    float intensity = settings.lighting.ambientIntensity;
-                    const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, 0.0f, 4.0f, "%.2f");
-                    if (ImGui::IsItemActivated()) Remember();
-                    if (valueChanged && std::isfinite(intensity)) settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
-                }
+                RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
+                float intensity = settings.lighting.ambientIntensity;
+                const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, 0.0f, 4.0f, "%.2f");
+                if (ImGui::IsItemActivated()) Remember();
+                if (valueChanged && std::isfinite(intensity)) settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
 
                 RebelUI::PropertyLabel(TR("Background", "Fondo"));
                 auto bg = settings.lighting.background;
@@ -3740,8 +3607,8 @@ void Editor::SceneSettings() {
         }
     }
 
-    // Day/Night Cycle Card (when AA4 lighting is active)
-    if (settings.lighting.mode == LightingMode::AA4) {
+    // Day/Night Cycle Card
+    {
         bool cycle = settings.dayNight.enabled;
         const auto card = RebelUI::BeginComponentCard("DayNightCard", TR("Day / Night Cycle", "Ciclo Día / Noche"),
                                                       RebelUI::Icon::World, &cycle, true, false, false);
@@ -3833,7 +3700,6 @@ void Editor::SceneSettings() {
 
     if (trackSceneDiff) {
         const bool lightingChanged =
-            beforeLighting.mode != settings.lighting.mode ||
             beforeLighting.position != settings.lighting.position ||
             beforeLighting.background != settings.lighting.background ||
             beforeLighting.ambientColor != settings.lighting.ambientColor ||

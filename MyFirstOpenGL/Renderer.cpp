@@ -97,12 +97,9 @@ Renderer::Renderer(const std::filesystem::path& root) {
     };
     modern=pipeline(Program(root/"Shaders/Scene.vert",root/"Shaders/Scene.frag"));
     try {
-        session09=pipeline(Program(root/"Shaders/Session09.vert",root/"Shaders/Session09.frag",root/"Shaders/Session09.geom"));
-        aa4=pipeline(Program(root/"Shaders/AA4.vert",root/"Shaders/AA4.frag"));
-        lightManager.Initialize(aa4.program);
         gridProgram=Program(root/"Shaders/Grid.vert",root/"Shaders/Grid.frag");
     }catch(...) {
-        glDeleteProgram(modern.program);if(session09.program)glDeleteProgram(session09.program);if(aa4.program)glDeleteProgram(aa4.program);throw;
+        glDeleteProgram(modern.program);throw;
     }
     std::vector<GridVertex> vertices;
     for(int i=-50;i<=50;++i) {
@@ -125,7 +122,7 @@ Renderer::~Renderer() {
     if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
     if(thumbFbo) glDeleteFramebuffers(1,&thumbFbo);
     glDeleteRenderbuffers(1,&depth); glDeleteTextures(1,&color); glDeleteTextures(1,&ids); glDeleteFramebuffers(1,&fbo);
-    glDeleteBuffers(1,&gridVbo); glDeleteVertexArrays(1,&gridVao); glDeleteProgram(gridProgram);glDeleteProgram(modern.program);glDeleteProgram(session09.program);glDeleteProgram(aa4.program);
+    glDeleteBuffers(1,&gridVbo); glDeleteVertexArrays(1,&gridVao); glDeleteProgram(gridProgram);glDeleteProgram(modern.program);
 }
 void Renderer::Resize(int w,int h) {
     GLint limit=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
@@ -151,8 +148,7 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
     if(!width||!height) return;
     glBindFramebuffer(GL_FRAMEBUFFER,fbo); glViewport(0,0,width,height);
     glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
-    if(scene.lighting.mode==LightingMode::Session09){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
-    else glDisable(GL_CULL_FACE);
+    glDisable(GL_CULL_FACE);
     glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     const float background[]={scene.lighting.background.x,scene.lighting.background.y,scene.lighting.background.z,1.f},one=1.f; const GLuint zero[4]={0,0,0,0};
     glClearBufferfv(GL_COLOR,0,background); glClearBufferuiv(GL_COLOR,1,zero); glClearBufferfv(GL_DEPTH,0,&one);
@@ -162,22 +158,14 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
         glUniformMatrix4fv(glGetUniformLocation(gridProgram,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
         glBindVertexArray(gridVao); glDrawArrays(GL_LINES,0,gridCount); glBindVertexArray(0);
     }
-    const auto& pipeline=scene.lighting.mode==LightingMode::AA4?aa4:scene.lighting.mode==LightingMode::Session09?session09:modern;
+    const auto& pipeline=modern;
     glUseProgram(pipeline.program);
-    if(scene.lighting.mode==LightingMode::AA4)lightManager.Apply(scene,camera.position,camera.Forward());
     glUniform3fv(pipeline.light,1,glm::value_ptr(scene.lighting.position));
     glUniformMatrix4fv(pipeline.view,1,GL_FALSE,glm::value_ptr(view));
     glUniformMatrix4fv(pipeline.projection,1,GL_FALSE,glm::value_ptr(projection)); glActiveTexture(GL_TEXTURE0);
     for(const auto& object : scene.objects) {
-        if(object.character&&object.meshVisible&&scene.IsVisible(object.id)){
-            glUseProgram(aa4.program);lightManager.Apply(scene,camera.position,camera.Forward());
-            glUniformMatrix4fv(aa4.view,1,GL_FALSE,glm::value_ptr(view));glUniformMatrix4fv(aa4.projection,1,GL_FALSE,glm::value_ptr(projection));
-            const auto world=scene.WorldMatrix(object.id);glUniformMatrix4fv(aa4.model,1,GL_FALSE,glm::value_ptr(world));
-            glUniform4fv(aa4.tint,1,glm::value_ptr(object.color));glUniform1ui(aa4.id,object.id);glUniform1i(aa4.unlit,0);glUniform1f(aa4.emission,0);glUniform1f(aa4.alphaCutoff,.1f);glDisable(GL_CULL_FACE);
-            characters.Draw(object,assets,aa4.program);glUseProgram(pipeline.program);continue;
-        }
         if(object.mesh.empty()||!object.meshVisible||!scene.IsVisible(object.id))continue;
-        if(scene.lighting.mode==LightingMode::Session09||!object.doubleSided){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
+        if(!object.doubleSided){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
         else glDisable(GL_CULL_FACE);
         const auto model=scene.WorldMatrix(object.id);
         const Model& mesh=assets.GetModel(object.mesh);
@@ -188,7 +176,7 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
         glUniform1f(pipeline.emission,object.emission);
         glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
         glUniform4fv(pipeline.tint,1,glm::value_ptr(object.color)); glUniform1ui(pipeline.id,object.id);
-        glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.texture,scene.lighting.mode!=LightingMode::Session09)); mesh.Render();
+        glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.texture,true)); mesh.Render();
         if(object.id==selected&&scene.view.highlightSelection) {
             glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
             glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); mesh.Render();

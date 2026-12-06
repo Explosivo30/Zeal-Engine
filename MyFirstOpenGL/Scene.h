@@ -44,12 +44,6 @@ struct PlayerComponent {
     float gravity=20.32f,jumpSpeed=6.8f,stepHeight=.3f,maxSlope=46.f,sensitivity=.16f;
 };
 
-struct CharacterComponent {
-    std::string asset="Assets/Characters/CT.gltf";
-    std::string clip="idle",previousClip="idle";
-    float time=0.f,previousTime=0.f,blend=1.f;
-};
-
 using FloatFields = std::map<std::string, float>;
 using ObjectFields = std::map<std::string, std::uint32_t>;
 
@@ -71,12 +65,9 @@ struct GameObject {
     std::optional<CameraComponent> camera;
     std::optional<ColliderComponent> collider;
     std::optional<PlayerComponent> player;
-    std::optional<CharacterComponent> character;
 };
 
-enum class LightingMode { Editor, Session09, AA4 };
 struct SceneLighting {
-    LightingMode mode=LightingMode::Editor;
     glm::vec3 position{0.f,0.f,1.f};
     glm::vec3 background{.055f,.075f,.105f};
     glm::vec3 ambientColor{.93f,.97f,1.f};

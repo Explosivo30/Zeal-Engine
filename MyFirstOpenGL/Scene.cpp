@@ -47,7 +47,6 @@ Json Encode(const GameObject& o) {
         data["scriptObjects"] = o.scriptObjects;
     }
 
-    if(o.character)data["character"]={{"asset",o.character->asset}};
     if(o.light) {
         const auto& l=*o.light;
         const char* type=l.type==LightType::Directional?"directional":l.type==LightType::Spot?"spot":"point";
@@ -109,7 +108,6 @@ GameObject Decode(const Json& j) {
         if(!std::isfinite(o.color[i]))throw std::runtime_error("Color values must be finite.");
         o.color[i]=std::clamp(o.color[i],0.f,1.f);
     }
-    if(j.contains("character")){CharacterComponent c;c.asset=j.at("character").at("asset").get<std::string>();o.character=c;}
     if(j.contains("light")) {
         const auto& data=j.at("light");LightComponent light;
         const auto type=data.value("type",std::string("directional"));
@@ -349,12 +347,10 @@ Json EncodeSceneData(const Scene& scene) {
     scene.ValidateHierarchy();
     Json list = Json::array();
     for (const auto& o : scene.objects) list.push_back(Encode(o));
-    const char* mode = scene.lighting.mode == LightingMode::AA4 ? "aa4"
-                     : scene.lighting.mode == LightingMode::Session09 ? "session09" : "editor";
     Json data = {
         {"format", "myengine-scene"}, {"version", 1}, {"objects", list},
         {"lighting", {
-            {"mode", mode}, {"position", Vec(scene.lighting.position)},
+            {"mode", "editor"}, {"position", Vec(scene.lighting.position)},
             {"background", Vec(scene.lighting.background)},
             {"ambientColor", Vec(scene.lighting.ambientColor)},
             {"ambientIntensity", scene.lighting.ambientIntensity}
@@ -407,10 +403,6 @@ Scene Scene::FromJsonString(const std::string& text) {
     Scene scene;
     if (data.contains("lighting")) {
         const auto& l = data.at("lighting");
-        const auto mode = l.value("mode", std::string("editor"));
-        if (mode == "aa4") scene.lighting.mode = LightingMode::AA4;
-        else if (mode == "session09") scene.lighting.mode = LightingMode::Session09;
-        else if (mode != "editor") throw std::runtime_error("Unknown lighting mode.");
         if (l.contains("position")) scene.lighting.position = ReadVec(l.at("position"));
         if (l.contains("background")) scene.lighting.background = ReadVec(l.at("background"));
         if (l.contains("ambientColor")) scene.lighting.ambientColor = ReadVec(l.at("ambientColor"));

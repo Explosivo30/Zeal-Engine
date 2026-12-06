@@ -7,7 +7,6 @@
 #include <imgui_impl_opengl3.h>
 #include "Editor.h"
 #include "Validation.h"
-#include "AA4Import.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -139,7 +138,7 @@ void VerifyOpenGL46Context() {
 int main(int argc,char** argv) {
     const int runtimeVersion = GetRuntimeApiVersion();
     std::cout << "Engine RuntimeZeal API v" << runtimeVersion << '\n';
-    bool smoke=false,loadingTest=false,characterTest=false,characterPlayTest=false,uiPreview=false;
+    bool smoke=false,loadingTest=false,uiPreview=false;
     bool componentPreview=false,scriptReloadTest=false,projectPlayTest=false;
     bool projectWorkflowTest = false;
     bool glTest = false;
@@ -155,10 +154,6 @@ int main(int argc,char** argv) {
         if (argument == "--gl-test") { glTest = true; uiPreview = true; }
         if (argument == "--project-play-test") { projectPlayTest = true; uiPreview = true; }
         if(argument=="--script-reload-test"){scriptReloadTest=true;smoke=true;} //Enables the script reload test and automated testing mode.
-
-        if(argument=="--character-play-test"){characterPlayTest=true;loadingTest=true;}// Enables the character test during Play and loading test mode.
-
-        if(argument=="--character-test"){characterTest=true;loadingTest=true;}// Enables the character test and loading test mode.
 
         if(argument=="--smoke-test")smoke=true; // Enables general automated engine tests.
 
@@ -210,10 +205,8 @@ int main(int argc,char** argv) {
             activeProject.has_value() ? activeProject->Root() : root;
 
         if(scriptReloadTest)RunScriptReloadTests(root,ExecutableFolder()/"Validation/ScriptReload");
-        const std::string validationName=requestedScene.find("AA4")!=std::string::npos?"ValidationAA4":requestedScene.empty()?"Validation":"Validation09";
-        const auto validation=ExecutableFolder()/validationName;
+        const auto validation=ExecutableFolder()/"Validation";
         if(smoke)RunCoreTests(validation);
-        if(smoke)RunShopTests(root,validation);
         const std::string layout=(root/"editor-layout.ini").string();
         Runtime runtime;
         glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
@@ -246,37 +239,9 @@ int main(int argc,char** argv) {
         if(!ImGui_ImplOpenGL3_Init("#version 460 core"))throw std::runtime_error("Could not initialize the OpenGL interface.");
         runtime.backend=true;
         // These resources are destroyed before Runtime tears down the current GL context.
-        if (!activeProject.has_value()) {
-            EnsureAA4Scene(root);
-        }
-
         std::unique_ptr<ProjectSession> session = std::make_unique<ProjectSession>(root, projectRoot, requestedScene);
         AssetManager& initialAssets = session->assets;
         Renderer& initialRenderer = session->renderer;
-
-        if(characterTest){
-            initialRenderer.ValidateCharacters(initialAssets);
-            const auto folder=ExecutableFolder()/"CharacterValidation";std::filesystem::create_directories(folder);
-            Scene fixture;fixture.lighting.mode=LightingMode::AA4;fixture.lighting.ambientIntensity=.65f;
-            GameObject sun;sun.mesh="";sun.light=LightComponent{};sun.transform.rotation={-35,25,0};fixture.Add(sun);
-            GameObject actor;actor.mesh="";actor.name="CT";actor.character=CharacterComponent{};actor.transform.position={-.75f,0,0};const auto ct=fixture.Add(actor);
-            actor.name="T";actor.character->asset="Assets/Characters/T.gltf";actor.transform.position.x=.75f;const auto t=fixture.Add(actor);
-            EditorCamera view;view.position={3,1.8f,4};view.LookAt({0,.9f,0});initialRenderer.Resize(1280,720);
-            for(const auto* clip:{"idle","walk","run","left","right","back","crouch","jump","death"}){
-                for(float time:{0.f,.2f,.45f}){
-                    for(auto id:{ct,t}){auto& c=*fixture.Find(id)->character;c.clip=c.previousClip=clip;c.time=c.previousTime=time;c.blend=1;}
-                    initialRenderer.Draw(fixture,initialAssets,view,0,true);
-                    if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("OpenGL error while rendering characters");
-                    initialRenderer.CaptureViewport(folder/(std::string(clip)+"-"+std::to_string(int(time*100))+".tga"));
-                }
-            }
-            fixture.Save(folder/"roundtrip.zealscene");const auto loaded=Scene::Load(folder/"roundtrip.zealscene");
-            if(!loaded.Find(ct)->character)throw std::runtime_error("The Character component was not saved");
-            std::cout<<"PASS: T/CT skins, nine clips, finite palettes, render, scene roundtrip\n";return 0;
-        }
-        if (smoke && !scriptReloadTest) {
-            initialRenderer.ValidateCharacters(initialAssets);
-        }
 
         Editor& initialEditor = session->editor;
         initialEditor.AttachWindow(runtime.window);
@@ -292,14 +257,12 @@ int main(int argc,char** argv) {
             return 0;
         }
         if(scriptReloadTest || projectPlayTest){RunLivePlayTest(initialEditor);return 0;}
-        if(characterPlayTest){RunCharacterPlayTests(initialEditor,initialRenderer,initialAssets,ExecutableFolder()/"CharacterValidation");std::cout<<"PASS: T/CT spawn, movement, clips, camera and Play/Stop in requested scene\n";return 0;}
         if(!smoke&&!uiPreview)initialEditor.EnableInteractiveLoading();
         std::unique_ptr<LoadingValidation> loadingValidation;
         if(loadingTest)loadingValidation=std::make_unique<LoadingValidation>(initialEditor,initialRenderer,initialAssets,runtime.window,ExecutableFolder()/"LoadingValidation");
         for(const auto& object:initialEditor.scene.objects)if(object.player&&object.player->enabled){glfwSetWindowTitle(runtime.window,(title+" | Player FPS").c_str());break;}
-        if(smoke){RunPhysicsTests(root,validation);RunEditorTests(initialEditor,initialRenderer,initialAssets,validation);RunAA4Tests(initialEditor,initialRenderer,initialAssets,validation);}
+        if(smoke){RunPhysicsTests(root,validation);RunEditorTests(initialEditor,initialRenderer,initialAssets,validation);}
         std::unique_ptr<InputValidation> inputTest;std::unique_ptr<FPSInputValidation> fpsInputTest;
-        std::unique_ptr<BuyInputValidation> buyInputTest;
         if(smoke)inputTest=std::make_unique<InputValidation>(initialEditor);
         double last=glfwGetTime();int frame=0;
         while(true) {
@@ -335,13 +298,10 @@ int main(int argc,char** argv) {
             if(inputTest&&frame<82)inputTest->BeforeFrame(frame);
             if(smoke&&frame==82)fpsInputTest=std::make_unique<FPSInputValidation>(editor,root,runtime.window);
             if(fpsInputTest)fpsInputTest->BeforeFrame(frame-82);
-            if(smoke&&frame==304)buyInputTest=std::make_unique<BuyInputValidation>(editor,root,runtime.window);
-            if(buyInputTest)buyInputTest->BeforeFrame(frame-304);
             ImGui::NewFrame();
             if(componentPreview)DrawEditorButtonShowcase();else editor.Frame(smoke?1.f/60.f:dt);
             if(inputTest&&frame<82)inputTest->AfterFrame(frame);
             if(fpsInputTest)fpsInputTest->AfterFrame(frame-82);
-            if(buyInputTest)buyInputTest->AfterFrame(frame-304);
             ImGui::Render();
             glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,w,h);glDisable(GL_DEPTH_TEST);
             glClearColor(.075f,.085f,.105f,1);glClear(GL_COLOR_BUFFER_BIT);
@@ -353,8 +313,6 @@ int main(int argc,char** argv) {
                 std::cout<<"PASS: UI preview "<<w<<"x"<<h<<'\n';break;
             }
             if(loadingValidation&&loadingValidation->AfterFrame(w,h))glfwSetWindowShouldClose(runtime.window,true);
-            if(smoke&&(frame==57||frame==70||frame==75)&&editor.scene.lighting.mode==LightingMode::AA4)
-                renderer.Capture(validation/(frame==57?"play.tga":frame==70?"sunset.tga":"night.tga"),w,h);
             if(smoke&&frame==81) {
                 renderer.Capture(validation/"editor.tga",w,h);
                 if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("OpenGL error while drawing the interface.");
@@ -363,8 +321,7 @@ int main(int argc,char** argv) {
                 for(const auto& message:assets.messages)std::cout<<"WARNING: "<<message<<'\n';
             }
             if(smoke&&frame==218)renderer.Capture(validation/"player-crouch.tga",w,h);
-            if(smoke&&frame==328)renderer.Capture(validation/"buy-menu.tga",w,h);
-            if(smoke&&frame==380)glfwSetWindowShouldClose(runtime.window,true);
+            if(smoke&&frame==305)glfwSetWindowShouldClose(runtime.window,true);
             glfwSwapBuffers(runtime.window);++frame;
         }
         return 0;

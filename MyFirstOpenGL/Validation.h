@@ -6,9 +6,7 @@ void RunOpenGL46Tests(const Renderer& renderer);
 void RunScriptReloadTests(const std::filesystem::path& project,const std::filesystem::path& folder);
 void RunLivePlayTest(Editor& editor, bool verifyStarter = false);
 void RunProjectChangeTests(Editor& editor, const std::filesystem::path& folder);
-void RunShopTests(const std::filesystem::path& root,const std::filesystem::path& output);
 void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const std::filesystem::path& folder);
-void RunAA4Tests(Editor& editor,Renderer& renderer,AssetManager& assets,const std::filesystem::path& folder);
 // Uses the production event loop and async loader, including cancellation and Play.
 class LoadingValidation {
 public:
@@ -33,7 +31,6 @@ private:
     uint32_t selection;
     size_t count;
     ImVec2 destination{};
-    bool aa4=false;
 };
 
 class FPSInputValidation {
@@ -49,17 +46,4 @@ private:
     GLFWwindow* window;
     glm::vec3 start{0},released{0};
     ImVec2 target{};
-};
-class BuyInputValidation {
-public:
-    BuyInputValidation(Editor& editor,const std::filesystem::path& root,GLFWwindow* window);
-    void BeforeFrame(int frame);
-    void AfterFrame(int frame);
-private:
-    Editor& editor;
-    Scene original,sector;
-    EditorCamera camera;
-    uint32_t selection;
-    GLFWwindow* window;
-    glm::vec3 released{0};
 };

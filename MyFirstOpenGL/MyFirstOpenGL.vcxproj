@@ -71,7 +71,6 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="Characters.cpp" />
     <ClCompile Include="CollabClient.cpp" />
     <ClCompile Include="CollabPeerBridge.cpp" />
     <ClCompile Include="CollabServer.cpp" />
@@ -88,12 +87,7 @@
     <ClCompile Include="Source.cpp" />
     <ClCompile Include="Model.cpp" />
     <ClCompile Include="Stb.cpp" />
-    <ClCompile Include="AA4Import.cpp" />
     <ClCompile Include="LightManager.cpp" />
-    <ClCompile Include="Shop.cpp" />
-    <ClCompile Include="BuyMenu.cpp" />
-    <ClCompile Include="ShopTests.cpp" />
-    <ClCompile Include="BuyInputTests.cpp" />
     <ClCompile Include="Scene.cpp" />
     <ClCompile Include="Assets.cpp" />
     <ClCompile Include="Renderer.cpp" />
@@ -124,7 +118,6 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="AA4Import.h" />
     <ClInclude Include="CollabClient.h" />
     <ClInclude Include="CollabPeerBridge.h" />
     <ClInclude Include="CollabServer.h" />
@@ -141,8 +134,6 @@
     <ClInclude Include="Project.h" />
     <ClInclude Include="Scene.h" />
     <ClInclude Include="Assets.h" />
-    <ClInclude Include="Shop.h" />
-    <ClInclude Include="BuyMenu.h" />
     <ClInclude Include="Renderer.h" />
     <ClInclude Include="Editor.h" />
     <ClInclude Include="EditorPreferences.h" />
@@ -151,18 +142,10 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Shaders\Color.glsl" />
-    <None Include="Shaders\AA4.vert" />
-    <None Include="Shaders\AA4.frag" />
-    <None Include="Shaders\Session09.vert" />
-    <None Include="Shaders\Session09.geom" />
-    <None Include="Shaders\Session09.frag" />
     <None Include="Shaders\Scene.vert" />
     <None Include="Shaders\Scene.frag" />
     <None Include="Shaders\Grid.vert" />
     <None Include="Shaders\Grid.frag" />
-    <None Include="MyFirstVertexShader.glsl" />
-    <None Include="MyFirstGeometryShader.glsl" />
-    <None Include="MyFirstFragmentShader.glsl" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\EngineRuntimeZeal\EngineRuntimeZeal.vcxproj">

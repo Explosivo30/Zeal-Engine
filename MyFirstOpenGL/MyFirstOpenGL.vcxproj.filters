@@ -15,18 +15,6 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Shop.cpp">
-      <Filter>Core</Filter>
-    </ClCompile>
-    <ClCompile Include="BuyMenu.cpp">
-      <Filter>Editor</Filter>
-    </ClCompile>
-    <ClCompile Include="BuyInputTests.cpp">
-      <Filter>Editor</Filter>
-    </ClCompile>
-    <ClCompile Include="ShopTests.cpp">
-      <Filter>Editor</Filter>
-    </ClCompile>
     <ClCompile Include="Source.cpp">
       <Filter>Core</Filter>
     </ClCompile>
@@ -72,7 +60,6 @@
     <ClCompile Include="..\Dependencies\ImGuizmo\ImGuizmo.cpp">
       <Filter>Dependencies</Filter>
     </ClCompile>
-    <ClCompile Include="Characters.cpp" />
     <ClCompile Include="Component.cpp" />
     <ClCompile Include="Input.cpp" />
     <ClCompile Include="ViewportInput.cpp" />
@@ -95,12 +82,6 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Shop.h">
-      <Filter>Core</Filter>
-    </ClInclude>
-    <ClInclude Include="BuyMenu.h">
-      <Filter>Editor</Filter>
-    </ClInclude>
     <ClInclude Include="Model.h">
       <Filter>Core</Filter>
     </ClInclude>
@@ -147,47 +128,15 @@
     <None Include="Shaders\Grid.frag">
       <Filter>Shaders</Filter>
     </None>
-    <None Include="MyFirstVertexShader.glsl">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="MyFirstGeometryShader.glsl">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="MyFirstFragmentShader.glsl">
-      <Filter>Shaders</Filter>
-    </None>
     <None Include="Shaders\Color.glsl" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Shaders\Session09.vert">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="Shaders\Session09.geom">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="Shaders\Session09.frag">
-      <Filter>Shaders</Filter>
-    </None>
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="AA4Import.cpp">
-      <Filter>Core</Filter>
-    </ClCompile>
-    <ClInclude Include="AA4Import.h">
-      <Filter>Core</Filter>
-    </ClInclude>
     <ClCompile Include="LightManager.cpp">
       <Filter>Core</Filter>
     </ClCompile>
     <ClInclude Include="LightManager.h">
       <Filter>Core</Filter>
     </ClInclude>
-    <None Include="Shaders\AA4.vert">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="Shaders\AA4.frag">
-      <Filter>Shaders</Filter>
-    </None>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Physics.cpp">
