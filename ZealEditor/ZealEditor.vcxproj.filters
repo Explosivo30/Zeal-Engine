@@ -36,9 +36,6 @@
     <ClCompile Include="Editor.cpp">
       <Filter>Editor</Filter>
     </ClCompile>
-    <ClCompile Include="Validation.cpp">
-      <Filter>Editor</Filter>
-    </ClCompile>
     <ClCompile Include="..\Dependencies\ImGui\imgui.cpp">
       <Filter>Dependencies</Filter>
     </ClCompile>
@@ -97,9 +94,6 @@
     <ClInclude Include="Editor.h">
       <Filter>Editor</Filter>
     </ClInclude>
-    <ClInclude Include="Validation.h">
-      <Filter>Editor</Filter>
-    </ClInclude>
     <ClInclude Include="Component.h" />
     <ClInclude Include="Input.h" />
     <ClInclude Include="InputState.h" />
@@ -141,9 +135,6 @@
   <ItemGroup>
     <ClCompile Include="Physics.cpp">
       <Filter>Core</Filter>
-    </ClCompile>
-    <ClCompile Include="PhysicsTests.cpp">
-      <Filter>Editor</Filter>
     </ClCompile>
     <ClInclude Include="Physics.h">
       <Filter>Core</Filter>

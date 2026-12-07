@@ -1,0 +1,425 @@
+#include "../EngineRuntimeZeal/EngineAPI.h"
+#include "../EngineRuntimeZeal/Platform.h"
+#include "../EngineRuntimeZeal/Quaternion.h"
+#include "../EngineRuntimeZeal/Transform.h"
+#include "../EngineRuntimeZeal/Vector3.h"
+
+#include "Assets.h"
+#include "CollabCommand.h"
+#include "CollabFrame.h"
+#include "CollabPeerBridge.h"
+#include "Component.h"
+#include "Input.h"
+#include "InputState.h"
+#include "LiveScripts.h"
+#include "Model.h"
+#include "Project.h"
+#include "Scene.h"
+
+#include <json.hpp>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+void RunPhysicsTests(const std::filesystem::path& tempRoot);
+
+namespace {
+
+void Require(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(std::string("Test failed: ") + message);
+    }
+}
+
+void WriteText(const std::filesystem::path& path, const std::string& content) {
+    if (!path.parent_path().empty()) {
+        std::filesystem::create_directories(path.parent_path());
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << content;
+    if (!out) throw std::runtime_error("Could not write test fixture: " + path.u8string());
+}
+
+std::string ReadText(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("Could not read test fixture: " + path.u8string());
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// -----------------------------------------------------------------------------
+// 1. Math: Vector3, Transform, and Quaternion ZYX roundtrip
+// -----------------------------------------------------------------------------
+void TestMathAndQuaternionZYX() {
+    Require(GetRuntimeApiVersion() >= 2, "runtime API version");
+
+    const Vector3 origin;
+    const Vector3 offset(3.f, 4.f, 0.f);
+    Require(Vector3::Distance(origin, offset) == 5.f, "Vector3::Distance");
+    Require(Vector3::Distance(offset.Normalized(), Vector3(.6f, .8f, 0.f)) < 1e-5f &&
+                origin.Normalized() == origin,
+            "Vector3::Normalized");
+    Require(Vector3::Lerp(origin, offset, 2.f) == offset &&
+                Vector3::Lerp(origin, offset, .5f) == Vector3(1.5f, 2.f, 0.f),
+            "Vector3::Lerp");
+
+    // Verify Quaternion::Euler matches Transform::Matrix() (intrinsic ZYX: Rz * Ry * Rx)
+    // and roundtrips cleanly with Quaternion::ToEuler().
+    const std::vector<Vector3> testAngles = {
+        {0.f, 0.f, 0.f},
+        {30.f, 0.f, 0.f},
+        {0.f, 45.f, 0.f},
+        {0.f, 0.f, 60.f},
+        {25.f, 40.f, -35.f},
+        {-55.f, 32.f, 110.f},
+        {15.f, -65.f, 75.f},
+        {80.f, -20.f, -140.f}
+    };
+    for (const Vector3& euler : testAngles) {
+        const Quaternion q = Quaternion::Euler(euler);
+        const Vector3 back = q.ToEuler();
+        Require(Vector3::Distance(euler, back) < 1e-3f,
+                "Quaternion::Euler -> ToEuler ZYX roundtrip");
+
+        Transform t;
+        t.rotation = glm::vec3(euler);
+        const glm::mat3 transformMat(t.Matrix());
+        const glm::mat3 quatMat = glm::mat3_cast(q.ToGLM());
+        for (int c = 0; c < 3; ++c) {
+            for (int r = 0; r < 3; ++r) {
+                Require(std::abs(transformMat[c][r] - quatMat[c][r]) < 1e-4f,
+                        "Quaternion::Euler matrix matches Transform::Matrix() ZYX order");
+            }
+        }
+    }
+
+    // Verify Transform::FromMatrix roundtrip with non-trivial rotation and scale
+    Transform src;
+    src.position = {3.5f, -2.f, 7.25f};
+    src.rotation = {22.f, -38.f, 51.f};
+    src.scale = {1.5f, 2.25f, 0.75f};
+    const auto recovered = Transform::FromMatrix(src.Matrix());
+    Require(recovered.has_value(), "Transform::FromMatrix succeeds");
+    Require(glm::length(recovered->position - src.position) < 1e-4f, "Transform position roundtrip");
+    Require(glm::length(recovered->rotation - src.rotation) < 1e-3f, "Transform rotation roundtrip");
+    Require(glm::length(recovered->scale - src.scale) < 1e-4f, "Transform scale roundtrip");
+}
+
+// -----------------------------------------------------------------------------
+// 2. Scene serialization (zeal-scene & legacy), Upsert cycles, Remove cleanup
+// -----------------------------------------------------------------------------
+void TestSceneSerializationAndBugFixes(const std::filesystem::path& folder) {
+    static_assert(!std::is_copy_constructible_v<Model>, "GPU resources cannot be copied.");
+    static_assert(std::is_nothrow_move_constructible_v<Model>, "GPU resources must be movable.");
+    static_assert(std::has_virtual_destructor_v<FieldVisual>, "FieldVisual must have virtual destructor.");
+
+    Scene scene;
+    GameObject a;
+    a.name = "Caja \"A\"";
+    a.transform.position = {1, 2, 3};
+    a.emission = 1.5f;
+    const uint32_t first = scene.Add(a);
+    const uint32_t second = scene.Add(a);
+    Require(first != second, "independent IDs");
+
+    scene.Find(second)->transform.position.x = 8.f;
+    scene.Find(second)->scripts = {"Rotator"};
+    Require(scene.Find(first)->transform.position.x == 1.f, "independent transforms");
+
+    const auto sceneFile = folder / "roundtrip.zealscene";
+    scene.Save(sceneFile);
+    const auto savedDoc = nlohmann::json::parse(ReadText(sceneFile));
+    Require(savedDoc.at("format") == "zeal-scene", "Scene::Save writes zeal-scene format");
+
+    auto loaded = Scene::Load(sceneFile);
+    Require(loaded.objects.size() == 2 && loaded.Find(second)->transform.position.x == 8.f,
+            "Scene::Load restores transforms");
+    Require(loaded.objects.front().name == a.name, "quoted names survive roundtrip");
+    Require(loaded.objects.front().emission == 1.5f, "emission survives roundtrip");
+
+    // Legacy myengine-scene backwards compatibility
+    auto legacyDoc = savedDoc;
+    legacyDoc["format"] = "myengine-scene";
+    const auto legacyFile = folder / "legacy.zealscene";
+    WriteText(legacyFile, legacyDoc.dump(2));
+    const auto legacyLoaded = Scene::Load(legacyFile);
+    Require(legacyLoaded.objects.size() == 2, "legacy myengine-scene loads cleanly");
+
+    // Prefab roundtrip (zeal-prefab + legacy myengine-prefab)
+    const auto prefabFile = folder / "roundtrip.prefab";
+    Scene::SavePrefab(*scene.Find(second), prefabFile);
+    const auto prefabDoc = nlohmann::json::parse(ReadText(prefabFile));
+    Require(prefabDoc.at("format") == "zeal-prefab", "SavePrefab writes zeal-prefab format");
+    const auto prefab = Scene::LoadPrefab(prefabFile);
+    Require(prefab.id == 0 && prefab.scripts == std::vector<std::string>{"Rotator"} &&
+                prefab.transform.position.x == 8.f,
+            "LoadPrefab restores fields without ID");
+
+    // Duplicate ID rejection
+    auto invalidDoc = savedDoc;
+    invalidDoc["objects"][1]["id"] = invalidDoc["objects"][0]["id"];
+    WriteText(folder / "invalid.zealscene", invalidDoc.dump());
+    bool rejected = false;
+    try { Scene::Load(folder / "invalid.zealscene"); } catch (...) { rejected = true; }
+    Require(rejected, "duplicate IDs rejected on load");
+
+    // Bug fix: Scene::Upsert rejects ancestor cycles (2-node and 3-node)
+    Scene hierarchy;
+    GameObject n1; n1.name = "A"; const uint32_t idA = hierarchy.Add(n1);
+    GameObject n2; n2.name = "B"; n2.parent = idA; const uint32_t idB = hierarchy.Add(n2);
+    GameObject n3; n3.name = "C"; n3.parent = idB; const uint32_t idC = hierarchy.Add(n3);
+
+    GameObject cyclic2 = *hierarchy.Find(idA);
+    cyclic2.parent = idB;
+    Require(!hierarchy.Upsert(cyclic2), "Scene::Upsert rejects 2-node parent cycle");
+
+    GameObject cyclic3 = *hierarchy.Find(idA);
+    cyclic3.parent = idC;
+    Require(!hierarchy.Upsert(cyclic3), "Scene::Upsert rejects 3-node parent cycle");
+    Require(hierarchy.Find(idA)->parent == 0, "rejected Upsert leaves hierarchy intact");
+    hierarchy.ValidateHierarchy();
+
+    // Bug fix: Scene::Remove clears dangling scriptObjects references (including descendants)
+    Scene refs;
+    GameObject switcher; switcher.name = "Switcher"; const uint32_t idSwitcher = refs.Add(switcher);
+    GameObject doorRoot; doorRoot.name = "DoorRoot"; const uint32_t idDoorRoot = refs.Add(doorRoot);
+    GameObject doorLeaf; doorLeaf.name = "DoorLeaf"; doorLeaf.parent = idDoorRoot; const uint32_t idDoorLeaf = refs.Add(doorLeaf);
+    GameObject keeper; keeper.name = "Keeper"; const uint32_t idKeeper = refs.Add(keeper);
+
+    refs.Find(idSwitcher)->scriptObjects["Interruptor"]["door"] = idDoorLeaf;
+    refs.Find(idSwitcher)->scriptObjects["Interruptor"]["keep"] = idKeeper;
+    refs.Find(idSwitcher)->scriptObjects["OnlyRemoved"]["target"] = idDoorRoot;
+
+    Require(refs.Remove(idDoorRoot), "Scene::Remove removes parent and child");
+    const GameObject* sw = refs.Find(idSwitcher);
+    Require(sw != nullptr, "unrelated object remains");
+    Require(sw->scriptObjects.count("OnlyRemoved") == 0, "empty scriptObjects map pruned after Remove");
+    Require(sw->scriptObjects.at("Interruptor").count("door") == 0, "descendant reference cleared on Remove");
+    Require(sw->scriptObjects.at("Interruptor").at("keep") == idKeeper, "valid reference preserved on Remove");
+
+    // Bug fix: Collab concurrent ID allocation has zero collisions across peers
+    Scene hostScene;
+    Scene guestScene;
+    hostScene.SetIdNamespace(1);
+    guestScene.SetIdNamespace(2);
+
+    const uint32_t hostObj1 = hostScene.Add(GameObject{});
+    const uint32_t hostObj2 = hostScene.Add(GameObject{});
+    const uint32_t guestObj1 = guestScene.Add(GameObject{});
+    const uint32_t guestObj2 = guestScene.Add(GameObject{});
+
+    Require(hostObj1 != guestObj1 && hostObj1 != guestObj2 &&
+                hostObj2 != guestObj1 && hostObj2 != guestObj2,
+            "peer-partitioned IDs never collide on concurrent creation");
+
+    CollabMessage upsertGuest1;
+    upsertGuest1.kind = CollabMessageKind::UpsertObject;
+    upsertGuest1.object = *guestScene.Find(guestObj1);
+    Require(ApplyCollabMessage(hostScene, upsertGuest1), "host applies guest upsert cleanly");
+    Require(hostScene.Find(hostObj1) != nullptr && hostScene.Find(guestObj1) != nullptr,
+            "host preserves both host and guest concurrently created objects");
+}
+
+// -----------------------------------------------------------------------------
+// 3. OBJ Importer (pure CPU ReadOBJ)
+// -----------------------------------------------------------------------------
+void TestObjImporter(const std::filesystem::path& folder) {
+    WriteText(folder / "quad.obj", "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1\n");
+    const auto quad = ReadOBJ(folder / "quad.obj");
+    Require(quad.size() == 6, "convex quad and negative indices");
+    Require(std::abs(quad[0].normal.z - 1.f) < .001f, "computed face normals");
+
+    WriteText(folder / "normal.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n");
+    Require(ReadOBJ(folder / "normal.obj").size() == 3, "OBJ without UVs");
+
+    WriteText(folder / "seam.obj",
+              "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+              "vt 0 0\nvt 1 0\nvt 0 1\nvt .25 .75\nvt 1 1\nvt .5 .5\n"
+              "vn 0 0 1\nvn 0 1 0\nf 1/1/1 2/2/1 3/3/1\nf 1/4/2 4/5/2 2/6/2\n");
+    const auto authored = ReadOBJ(folder / "seam.obj");
+    const auto smooth = ReadOBJ(folder / "seam.obj", NormalsMode::Smooth);
+    Require(authored.size() == smooth.size() && authored[0].normal.z == 1.f && authored[3].normal.y == 1.f,
+            "default preserves authored normals");
+    Require(glm::length(smooth[0].normal - smooth[3].normal) < 1e-5f,
+            "smooth normals continuous across UV seam");
+
+    WriteText(folder / "invalid.obj", "v 0 0 0\nf 1 2 9\n");
+    bool rejected = false;
+    try { ReadOBJ(folder / "invalid.obj"); } catch (...) { rejected = true; }
+    Require(rejected, "out-of-range OBJ indices rejected");
+}
+
+// -----------------------------------------------------------------------------
+// 4. Component, ScriptTransform, Inactive hierarchy, Script templates & subfolders
+// -----------------------------------------------------------------------------
+void TestComponentsAndScripts(const std::filesystem::path& folder) {
+    Scene scene;
+    GameObject parent;
+    parent.transform.position = {10, 2, 1};
+    parent.transform.rotation.y = 90.f;
+    parent.transform.scale = {2, 3, 4};
+    const uint32_t parentId = scene.Add(parent);
+
+    GameObject child;
+    child.parent = parentId;
+    const uint32_t childId = scene.Add(child);
+
+    ScriptTransform bound(scene, childId);
+    bound.SetPosition(Vector3(6, 4, -2));
+    Require(Vector3::Distance(bound.GetPosition(), Vector3(6, 4, -2)) < 1e-4f,
+            "ScriptTransform world position under rotated/scaled parent");
+    bound.SetLocalPosition(Vector3(1, 0, 0));
+    Require(Vector3::Distance(bound.GetPosition(), Vector3(10, 2, -1)) < 1e-4f,
+            "ScriptTransform local position under rotated/scaled parent");
+
+    // Inactive hierarchy check used by Play Mode script execution guard
+    ScriptGameObject parentObj(scene, parentId);
+    ScriptGameObject childObj(scene, childId);
+    Require(childObj.IsActiveSelf() && childObj.IsActiveInHierarchy(), "initially active in hierarchy");
+    parentObj.SetActive(false);
+    Require(childObj.IsActiveSelf() && !childObj.IsActiveInHierarchy(),
+            "deactivating parent deactivates child in hierarchy");
+    parentObj.SetActive(true);
+    Require(childObj.IsActiveInHierarchy(), "reactivating parent reactivates child in hierarchy");
+
+    // Script template creation and overwrite protection
+    const auto templateProject = folder / "ScriptTemplateTest";
+    CreateScriptSource(templateProject, "SpinExample");
+    const auto generated = templateProject / "Scripts/Script_SpinExample.cpp";
+    bool protectedSource = false;
+    try { CreateScriptSource(templateProject, "SpinExample"); } catch (const std::runtime_error&) { protectedSource = true; }
+    Require(protectedSource && ReadText(generated).find("RegisterScript<Script_SpinExample>") != std::string::npos,
+            "CreateScriptSource creates template exclusively");
+
+    // Recursive subfolder discovery in LiveScripts::Sources
+    const auto nested = templateProject / "Scripts/Subfolder/Script_Nested.cpp";
+    WriteText(nested, "// nested script\n");
+    const auto stamp = LiveScripts::Sources(templateProject / "Scripts");
+    Require(stamp.count(generated) == 1 && stamp.count(nested) == 1,
+            "LiveScripts::Sources discovers scripts in subfolders");
+}
+
+// -----------------------------------------------------------------------------
+// 5. Platform Abstraction Layer (PAL) & Project lifecycle
+// -----------------------------------------------------------------------------
+void TestPalAndProjects(const std::filesystem::path& folder) {
+    Require(!Zeal::Platform::ExecutableDirectory().empty(), "PAL ExecutableDirectory");
+    Require(!Zeal::Platform::UserConfigDirectory().empty(), "PAL UserConfigDirectory");
+    Require(Zeal::Platform::PreferencesFilePath().filename() == "preferences.json",
+            "PAL PreferencesFilePath uses JSON");
+    Require(Zeal::Platform::ProcessId() != 0, "PAL ProcessId");
+    Require(Zeal::Platform::MonotonicMilliseconds() > 0, "PAL MonotonicMilliseconds");
+
+    // Atomic file write & replacement
+    const auto atomicFile = folder / "pal" / "atomic.json";
+    Zeal::Platform::WriteFileAtomic(atomicFile, "{\"v\":1}\n");
+    Require(ReadText(atomicFile) == "{\"v\":1}\n", "PAL WriteFileAtomic creates file");
+    Zeal::Platform::WriteFileAtomic(atomicFile, "{\"v\":2}\n");
+    Require(ReadText(atomicFile) == "{\"v\":2}\n", "PAL WriteFileAtomic replaces file");
+    Require(!std::filesystem::exists(folder / "pal" / "atomic.json.tmp"), "PAL leaves no .tmp file");
+
+    // Exclusive creation
+    const auto exclFile = folder / "pal" / "exclusive.txt";
+    Zeal::Platform::CreateFileExclusive(exclFile, "hello");
+    Require(ReadText(exclFile) == "hello", "PAL CreateFileExclusive writes content");
+    bool existsRejected = false;
+    try { Zeal::Platform::CreateFileExclusive(exclFile, "overwrite"); } catch (...) { existsRejected = true; }
+    Require(existsRejected && ReadText(exclFile) == "hello", "PAL CreateFileExclusive rejects overwrite");
+
+    // CopyString truncation
+    char smallBuf[5];
+    Zeal::Platform::CopyString(smallBuf, "ZealEngine");
+    Require(std::string(smallBuf) == "Zeal", "PAL CopyString truncates safely");
+
+    // Project create / open / collision protection
+    const auto projDir = folder / "MyTestProject";
+    const Project created = Project::Create(projDir);
+    Require(created.Name() == "MyTestProject" && created.Root() == std::filesystem::absolute(projDir).lexically_normal(),
+            "Project::Create initializes descriptor");
+    const Project reopened = Project::Open(projDir / "MyTestProject.zeal");
+    Require(reopened.Name() == "MyTestProject", "Project::Open reads descriptor");
+    bool duplicateRejected = false;
+    try { Project::Create(projDir); } catch (...) { duplicateRejected = true; }
+    Require(duplicateRejected, "Project::Create refuses existing folder");
+}
+
+// -----------------------------------------------------------------------------
+// 6. Collab framing, commands, and session codes
+// -----------------------------------------------------------------------------
+void TestCollabProtocol() {
+    std::string stream = MakeCollabFrame("{\"type\":\"hello\",\"name\":\"Alice\"}") +
+                         MakeCollabFrame("{\"type\":\"lock_request\",\"objectId\":7}");
+    const auto first = TryReadCollabFrame(stream);
+    Require(first.has_value() && first->find("Alice") != std::string::npos, "TryReadCollabFrame first frame");
+    const auto second = TryReadCollabFrame(stream);
+    Require(second.has_value() && second->find("lock_request") != std::string::npos, "TryReadCollabFrame second frame");
+    Require(!TryReadCollabFrame(stream).has_value() && stream.empty(), "TryReadCollabFrame drains buffer");
+
+    SetTransformCommand cmd;
+    cmd.objectId = 42;
+    cmd.localTransform.position = {1.f, 2.f, 3.f};
+    cmd.localTransform.rotation = {10.f, 20.f, 30.f};
+    cmd.localTransform.scale = {2.f, 2.f, 2.f};
+    const auto parsed = CollabMessageFromJson(TransformToJson(cmd));
+    Require(parsed.has_value() && parsed->kind == CollabMessageKind::SetTransform &&
+                parsed->transform.objectId == 42 &&
+                glm::length(parsed->transform.localTransform.position - cmd.localTransform.position) < 1e-4f,
+            "Collab SetTransform JSON roundtrip");
+
+    const std::string code = CollabPeerBridge::NewCode();
+    const auto normalized = CollabPeerBridge::NormalizeCode(code);
+    Require(normalized.has_value() && normalized->size() == 16, "CollabPeerBridge session code valid");
+    Require(!CollabPeerBridge::NormalizeCode("TOO-SHORT").has_value(), "CollabPeerBridge rejects short code");
+}
+
+} // namespace
+
+int main() {
+    const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() /
+        ("ZealTests-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
+         std::to_string(Zeal::Platform::MonotonicMilliseconds()));
+
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(dir, ignored);
+        }
+    } cleanup{tempRoot};
+
+    struct TestCase {
+        const char* name;
+        std::function<void()> fn;
+    };
+
+    const std::vector<TestCase> suite = {
+        {"Math & Quaternion ZYX", [&] { TestMathAndQuaternionZYX(); }},
+        {"Scene, Upsert Cycles, Remove Cleanup & Collab IDs", [&] { TestSceneSerializationAndBugFixes(tempRoot / "scene"); }},
+        {"OBJ Importer", [&] { TestObjImporter(tempRoot / "obj"); }},
+        {"Components, ScriptTransform & Inactive Hierarchy", [&] { TestComponentsAndScripts(tempRoot / "scripts"); }},
+        {"PAL & Project Lifecycle", [&] { TestPalAndProjects(tempRoot / "pal"); }},
+        {"Collab Protocol & Session Codes", [&] { TestCollabProtocol(); }},
+        {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }}
+    };
+
+    int passed = 0;
+    for (const TestCase& test : suite) {
+        try {
+            test.fn();
+            std::cout << "[PASS] " << test.name << '\n';
+            ++passed;
+        } catch (const std::exception& error) {
+            std::cerr << "[FAIL] " << test.name << ": " << error.what() << '\n';
+            return 1;
+        }
+    }
+
+    std::cout << "All " << passed << "/" << suite.size() << " ZealTests passed.\n";
+    return 0;
+}

@@ -182,23 +182,75 @@ glm::vec3 DirectionToRotation(const glm::vec3& direction) {
     const float yaw=std::abs(std::cos(pitch))<.0001f?0.f:std::atan2(-d.x,-d.z);
     return glm::degrees(glm::vec3(pitch,yaw,0));
 }
+namespace {
+constexpr uint32_t kIdLocalMask = 0x000FFFFFu; // 20 bits (~1M objects per peer namespace)
+constexpr uint32_t kIdNamespaceShift = 20u;
+constexpr uint32_t kMaxIdNamespace = 0x0FFEu;  // 4094 distinct collab peer namespaces
+}
+
+void Scene::SetIdNamespace(uint32_t peerNamespace) {
+    idNamespace = peerNamespace <= kMaxIdNamespace ? peerNamespace : (peerNamespace % kMaxIdNamespace) + 1u;
+    nextScopedCounter = 1;
+    if (idNamespace != 0) {
+        for (const auto& o : objects) {
+            if ((o.id >> kIdNamespaceShift) == idNamespace) {
+                const uint32_t local = o.id & kIdLocalMask;
+                if (local >= nextScopedCounter && local < kIdLocalMask) {
+                    nextScopedCounter = local + 1;
+                }
+            }
+        }
+    }
+}
+
 uint32_t Scene::Add(GameObject object) {
-    if(objects.size()>=10000||nextId==std::numeric_limits<uint32_t>::max())throw std::runtime_error("Object limit reached.");
+    if(objects.size()>=10000)throw std::runtime_error("Object limit reached.");
     if(object.parent&&!Find(object.parent))throw std::runtime_error("Parent object not found.");
-    object.id=nextId++;if(object.name.empty())object.name="Object";
+    uint32_t allocatedId = 0;
+    if (idNamespace == 0) {
+        while (nextId == 0 || Find(nextId) != nullptr) {
+            if (nextId >= kIdLocalMask) throw std::runtime_error("Object ID limit reached.");
+            ++nextId;
+        }
+        allocatedId = nextId++;
+    } else {
+        while (nextScopedCounter < kIdLocalMask) {
+            const uint32_t candidate = (idNamespace << kIdNamespaceShift) | nextScopedCounter++;
+            if (candidate != 0 && Find(candidate) == nullptr) {
+                allocatedId = candidate;
+                break;
+            }
+        }
+        if (allocatedId == 0) throw std::runtime_error("Object ID limit reached for this peer.");
+    }
+    object.id=allocatedId;if(object.name.empty())object.name="Object";
     objects.push_back(std::move(object));return objects.back().id;
 }
 bool Scene::Upsert(GameObject object) {
     if (object.id == 0 || object.id == std::numeric_limits<uint32_t>::max()) return false;
     if (object.parent && object.parent == object.id) return false;
-    if (object.parent && !Find(object.parent)) return false;
+    if (object.parent) {
+        const GameObject* ancestor = Find(object.parent);
+        if (!ancestor) return false;
+        int depth = 0;
+        while (ancestor) {
+            if (ancestor->id == object.id || ++depth >= 128) return false;
+            ancestor = Find(ancestor->parent);
+        }
+    }
     if (object.name.empty()) object.name = "Object";
     if (GameObject* existing = Find(object.id)) {
         *existing = std::move(object);
         return true;
     }
     if (objects.size() >= 10000) return false;
-    nextId = std::max(nextId, object.id + 1);
+    const uint32_t ns = object.id >> kIdNamespaceShift;
+    const uint32_t local = object.id & kIdLocalMask;
+    if (ns == 0 && local < kIdLocalMask) {
+        nextId = std::max(nextId, local + 1);
+    } else if (idNamespace != 0 && ns == idNamespace && local < kIdLocalMask) {
+        nextScopedCounter = std::max(nextScopedCounter, local + 1);
+    }
     objects.push_back(std::move(object));
     return true;
 }
@@ -277,6 +329,23 @@ bool Scene::Remove(uint32_t id) {
         for(const auto& o:objects)if(removed.count(o.parent)&&removed.insert(o.id).second)changed=true;
     }
     objects.erase(std::remove_if(objects.begin(),objects.end(),[&](const auto& o){return removed.count(o.id)>0;}),objects.end());
+    for (auto& remaining : objects) {
+        for (auto scriptIt = remaining.scriptObjects.begin(); scriptIt != remaining.scriptObjects.end(); ) {
+            auto& fields = scriptIt->second;
+            for (auto fieldIt = fields.begin(); fieldIt != fields.end(); ) {
+                if (removed.count(fieldIt->second)) {
+                    fieldIt = fields.erase(fieldIt);
+                } else {
+                    ++fieldIt;
+                }
+            }
+            if (fields.empty()) {
+                scriptIt = remaining.scriptObjects.erase(scriptIt);
+            } else {
+                ++scriptIt;
+            }
+        }
+    }
     if(removed.count(dayNight.sun)||removed.count(dayNight.moon))dayNight.enabled=false;
     for(auto* reference:{&dayNight.sun,&dayNight.moon,&dayNight.sunVisual,&dayNight.moonVisual})
         if(removed.count(*reference))*reference=0;
@@ -439,7 +508,11 @@ Scene Scene::FromJsonString(const std::string& text) {
     for (const auto& item : list) {
         auto object = Decode(item);
         if (!object.id || !ids.insert(object.id).second) throw std::runtime_error("Duplicate or invalid ID.");
-        scene.nextId = std::max(scene.nextId, object.id + 1);
+        const uint32_t ns = object.id >> kIdNamespaceShift;
+        const uint32_t local = object.id & kIdLocalMask;
+        if (ns == 0 && local < kIdLocalMask) {
+            scene.nextId = std::max(scene.nextId, local + 1);
+        }
         scene.objects.push_back(std::move(object));
     }
     scene.ValidateHierarchy();

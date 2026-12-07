@@ -607,8 +607,9 @@ inline void PropertyLabel(const char* label) {
 
 inline bool DrawVec3Row(const char* label, glm::vec3& values, float resetValue = 0.0f,
                         float speed = 0.05f, float min = 0.0f, float max = 0.0f,
-                        const char* format = "%.3f") {
+                        const char* format = "%.3f", bool* outActivated = nullptr) {
     bool changed = false;
+    if (outActivated) *outActivated = false;
     ImGui::PushID(label);
     PropertyLabel(label);
 
@@ -637,11 +638,15 @@ inline bool DrawVec3Row(const char* label, glm::vec3& values, float resetValue =
         if (ImGui::DragFloat(axisIds[i], ptrs[i], speed, min, max, format)) {
             changed = true;
         }
+        if (ImGui::IsItemActivated() && outActivated) {
+            *outActivated = true;
+        }
         ImGui::PopStyleVar();
         // Right-click numeric field to reset this axis quickly
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
             *ptrs[i] = resetValue;
             changed = true;
+            if (outActivated) *outActivated = true;
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ImGui::SetTooltip("%s: %.3f (%s)", axisNames[i], *ptrs[i],

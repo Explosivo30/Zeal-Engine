@@ -1,28 +1,26 @@
-
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include "Editor.h"
-#include "Validation.h"
+#include "Project.h"
+#include "../EngineRuntimeZeal/EngineAPI.h"
+#include "../EngineRuntimeZeal/Platform.h"
+
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
-#include <optional>
-
-#include "Project.h"
-#include "../EngineRuntimeZeal/EngineAPI.h"
-#include "../EngineRuntimeZeal/Platform.h"
 
 namespace {
-void LoadEditorLayout(const std::filesystem::path& path)
-{
+
+void LoadEditorLayout(const std::filesystem::path& path) {
     std::ifstream file(path);
     if (!file) return;
 
@@ -47,8 +45,9 @@ void LoadEditorLayout(const std::filesystem::path& path)
 std::filesystem::path ExecutableFolder() {
     return Zeal::Platform::ExecutableDirectory();
 }
+
 std::filesystem::path FindProject() {
-    const auto exe=ExecutableFolder();
+    const auto exe = ExecutableFolder();
     std::filesystem::path probe = exe;
     for (int depth = 0; depth < 5; ++depth) {
         const auto editorDir = probe / "ZealEditor";
@@ -60,11 +59,12 @@ std::filesystem::path FindProject() {
         if (!probe.has_parent_path() || probe.parent_path() == probe) break;
         probe = probe.parent_path();
     }
-    for(const auto& candidate : {exe,std::filesystem::current_path()}) {
-        if(std::filesystem::exists(candidate/"Shaders/Scene.vert"))return candidate;
+    for (const auto& candidate : {exe, std::filesystem::current_path()}) {
+        if (std::filesystem::exists(candidate / "Shaders/Scene.vert")) return candidate;
     }
     throw std::runtime_error("Shaders and Assets were not found next to the executable. Rebuild the solution.");
 }
+
 struct ProjectSession {
     AssetManager assets;
     Renderer renderer;
@@ -77,8 +77,7 @@ struct ProjectSession {
 
 private:
     std::filesystem::path InitialScene(const std::filesystem::path& engineRoot,
-                                       const std::string& requestedScene) const
-    {
+                                       const std::string& requestedScene) const {
         if (!requestedScene.empty()) return assets.Path(requestedScene);
         if (assets.Root() == engineRoot) return {};
 
@@ -93,14 +92,14 @@ private:
 };
 
 struct Runtime {
-    GLFWwindow* window=nullptr;
-    bool glfw=false,imgui=false,platform=false,backend=false;
+    GLFWwindow* window = nullptr;
+    bool glfw = false, imgui = false, platform = false, backend = false;
     ~Runtime() {
-        if(backend)ImGui_ImplOpenGL3_Shutdown();
-        if(platform)ImGui_ImplGlfw_Shutdown();
-        if(imgui)ImGui::DestroyContext();
-        if(window)glfwDestroyWindow(window);
-        if(glfw)glfwTerminate();
+        if (backend) ImGui_ImplOpenGL3_Shutdown();
+        if (platform) ImGui_ImplGlfw_Shutdown();
+        if (imgui) ImGui::DestroyContext();
+        if (window) glfwDestroyWindow(window);
+        if (glfw) glfwTerminate();
     }
 };
 
@@ -137,64 +136,100 @@ void VerifyOpenGL46Context() {
         glDebugMessageControl(GL_DONT_CARE, GL_DEBUG_TYPE_PERFORMANCE, GL_DONT_CARE, 0, nullptr, GL_FALSE);
     }
 }
+
+void ProbeOpenGL46Capabilities(const Renderer& renderer) {
+    const GraphicsCapabilities& caps = renderer.Capabilities();
+    if (!caps.computeShaders || !caps.directStateAccess) {
+        throw std::runtime_error("OpenGL 4.6 Compute Shaders or DSA not available.");
+    }
+    const char* computeSrc = R"(#version 460 core
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer ZealProbeBuffer { uint values[]; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    values[idx] = values[idx] * 2u + 1u;
+}
+)";
+    GLuint cs = glCreateShader(GL_COMPUTE_SHADER);
+    GLuint program = 0;
+    GLuint ssbo = 0;
+    try {
+        glShaderSource(cs, 1, &computeSrc, nullptr);
+        glCompileShader(cs);
+        GLint ok = 0;
+        glGetShaderiv(cs, GL_COMPILE_STATUS, &ok);
+        if (ok != GL_TRUE) throw std::runtime_error("Compute shader 460 compilation failed.");
+
+        program = glCreateProgram();
+        glAttachShader(program, cs);
+        glLinkProgram(program);
+        glGetProgramiv(program, GL_LINK_STATUS, &ok);
+        if (ok != GL_TRUE) throw std::runtime_error("Compute shader 460 link failed.");
+
+        const GLuint input[4] = {1u, 2u, 3u, 4u};
+        glCreateBuffers(1, &ssbo);
+        glNamedBufferStorage(ssbo, sizeof(input), input, GL_DYNAMIC_STORAGE_BIT);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, ssbo);
+        glUseProgram(program);
+        glDispatchCompute(4, 1, 1);
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+
+        GLuint output[4] = {};
+        glGetNamedBufferSubData(ssbo, 0, sizeof(output), output);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
+        glUseProgram(0);
+        if (output[0] != 3u || output[1] != 5u || output[2] != 7u || output[3] != 9u ||
+            glGetError() != GL_NO_ERROR) {
+            throw std::runtime_error("Compute shader 460 SSBO/DSA probe failed.");
+        }
+    } catch (...) {
+        if (ssbo) glDeleteBuffers(1, &ssbo);
+        if (program) glDeleteProgram(program);
+        if (cs) glDeleteShader(cs);
+        throw;
+    }
+    glDeleteBuffers(1, &ssbo);
+    glDeleteProgram(program);
+    glDeleteShader(cs);
+    std::cout << "PASS: OpenGL " << caps.majorVersion << "." << caps.minorVersion
+              << " Core, DSA, SSBO y Compute Shader GLSL 460 (" << caps.renderer << ").\n";
 }
 
+} // namespace
 
-int main(int argc,char** argv) {
+int main(int argc, char** argv) {
     const int runtimeVersion = GetRuntimeApiVersion();
     std::cout << "Engine RuntimeZeal API v" << runtimeVersion << '\n';
-    bool smoke=false,loadingTest=false,uiPreview=false;
-    bool componentPreview=false,scriptReloadTest=false,projectPlayTest=false;
-    bool projectWorkflowTest = false;
-    bool glTest = false;
-    int previewWidth=1440,previewHeight=900;std::string requestedScene;
+
+    bool uiPreview = false;
+    bool componentPreview = false;
+    bool glProbe = false;
+    int previewWidth = 1440, previewHeight = 900;
+    std::string requestedScene;
     std::filesystem::path requestedProject;
 
-    for(int i=1;i<argc;++i) { // argv[0] executable rute
-        const std::string argument=argv[i]; //  argv[1]  is the first argument Zeal engine receives.
-        if (argument == "--project-workflow-test") {
-            projectWorkflowTest = true;
-            uiPreview = true;
-        }
-        if (argument == "--gl-test") { glTest = true; uiPreview = true; }
-        if (argument == "--project-play-test") { projectPlayTest = true; uiPreview = true; }
-        if(argument=="--script-reload-test"){scriptReloadTest=true;smoke=true;} //Enables the script reload test and automated testing mode.
-
-        if(argument=="--smoke-test")smoke=true; // Enables general automated engine tests.
-
-        else if(argument == "--ui-preview")uiPreview=true;// Enables the UI preview.
-
-        else if(argument == "--ui-components"){uiPreview=true;componentPreview=true;} // Enables the preview and displays the UI components.
-
-
-        // If there is a value after --width, reads it as width in pixels.
-        // clamp keeps the result between 1024 and 3840.
-        else if(argument == "--width"&&i+1<argc)previewWidth=std::clamp(std::atoi(argv[++i]),1024,3840);
-
-        // Reads the height in pixels and limits it to the range from 700 to 2160.
-        else if(argument == "--height"&&i+1<argc)previewHeight=std::clamp(std::atoi(argv[++i]),700,2160);
-
-        else if(argument == "--loading-test")loadingTest=true; // Enables the loading test
-
-        else if(argument == "--scene"&&i+1<argc)requestedScene=argv[++i];// Saves the next argument as the requested scene path.
-
-        else if (argument == "--project") // Indicates that the next argument must be the project path.
-        {
-            // The path is missing if there are no more arguments or if the next one
-        // starts with "--", as would happen with "--project --scene".
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        if (argument == "--gl-test") { glProbe = true; uiPreview = true; }
+        else if (argument == "--ui-preview") { uiPreview = true; }
+        else if (argument == "--ui-components") { uiPreview = true; componentPreview = true; }
+        else if (argument == "--width" && i + 1 < argc) previewWidth = std::clamp(std::atoi(argv[++i]), 1024, 3840);
+        else if (argument == "--height" && i + 1 < argc) previewHeight = std::clamp(std::atoi(argv[++i]), 700, 2160);
+        else if (argument == "--scene" && i + 1 < argc) requestedScene = argv[++i];
+        else if (argument == "--project") {
             if (i + 1 >= argc || std::string(argv[i + 1]).rfind("--", 0) == 0) {
-                std::cerr << "--Project requires a path to a .zeal file. \n";
+                std::cerr << "--project requires a path to a .zeal file.\n";
                 return 1;
             }
-            // Advances the path and saves.
             requestedProject = argv[++i];
         }
     }
-    if(!smoke&&!loadingTest&&!uiPreview)Zeal::Platform::HideConsoleWindow();
-    try {
 
+    if (!uiPreview) Zeal::Platform::HideConsoleWindow();
+
+    try {
         const std::filesystem::path root = FindProject();
-        if (requestedProject.empty() && requestedScene.empty() && !smoke && !loadingTest) {
+        if (requestedProject.empty() && requestedScene.empty()) {
             const std::filesystem::path starter = root.parent_path() / "Projects/Starter/Starter.zeal";
             if (std::filesystem::is_regular_file(starter)) {
                 requestedProject = starter;
@@ -206,80 +241,77 @@ int main(int argc,char** argv) {
             activeProject = Project::Open(requestedProject);
         }
 
-        const std::filesystem::path projectRoot = 
+        const std::filesystem::path projectRoot =
             activeProject.has_value() ? activeProject->Root() : root;
 
-        if(scriptReloadTest)RunScriptReloadTests(root,ExecutableFolder()/"Validation/ScriptReload");
-        const auto validation=ExecutableFolder()/"Validation";
-        if(smoke)RunCoreTests(validation);
-        const std::string layout=(root/"editor-layout.ini").string();
+        const std::string layout = (root / "editor-layout.ini").string();
         Runtime runtime;
-        glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
-        if(!glfwInit())throw std::runtime_error("Could not initialize GLFW.");
-        runtime.glfw=true;
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,6);
-        glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT,GLFW_TRUE);
+        glfwSetErrorCallback([](int code, const char* message) { std::cerr << "GLFW " << code << ": " << message << '\n'; });
+        if (!glfwInit()) throw std::runtime_error("Could not initialize GLFW.");
+        runtime.glfw = true;
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #ifdef _DEBUG
-        glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT,GLFW_TRUE);
+        glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
 #endif
-        glfwWindowHint(GLFW_VISIBLE,smoke||loadingTest||uiPreview?GLFW_FALSE:GLFW_TRUE);
-        const std::string title=requestedScene.empty()?"Zeal Engine - 3D Editor":"Zeal Engine - "+std::filesystem::path(requestedScene).stem().string();
-        runtime.window=glfwCreateWindow(previewWidth,previewHeight,title.c_str(),nullptr,nullptr);
-        if(!runtime.window)throw std::runtime_error("Could not create an OpenGL 4.6 Core window. Verify that your GPU driver supports OpenGL 4.6.");
-        glfwSetWindowSizeLimits(runtime.window,1024,700,GLFW_DONT_CARE,GLFW_DONT_CARE);
-        glfwMakeContextCurrent(runtime.window);glewExperimental=GL_TRUE;
-        if(glewInit()!=GLEW_OK)throw std::runtime_error("Could not initialize GLEW.");
-        while(glGetError()!=GL_NO_ERROR){} // GLEW may leave GL_INVALID_ENUM with a core context.
+        glfwWindowHint(GLFW_VISIBLE, uiPreview ? GLFW_FALSE : GLFW_TRUE);
+        const std::string title = requestedScene.empty()
+            ? "Zeal Engine - 3D Editor"
+            : "Zeal Engine - " + std::filesystem::path(requestedScene).stem().string();
+        runtime.window = glfwCreateWindow(previewWidth, previewHeight, title.c_str(), nullptr, nullptr);
+        if (!runtime.window) throw std::runtime_error("Could not create an OpenGL 4.6 Core window. Verify that your GPU driver supports OpenGL 4.6.");
+        glfwSetWindowSizeLimits(runtime.window, 1024, 700, GLFW_DONT_CARE, GLFW_DONT_CARE);
+        glfwMakeContextCurrent(runtime.window);
+        glewExperimental = GL_TRUE;
+        if (glewInit() != GLEW_OK) throw std::runtime_error("Could not initialize GLEW.");
+        while (glGetError() != GL_NO_ERROR) {} // GLEW may leave GL_INVALID_ENUM with a core context.
         VerifyOpenGL46Context();
-        glfwSwapInterval(smoke||loadingTest||uiPreview?0:1);
-        IMGUI_CHECKVERSION();ImGui::CreateContext();runtime.imgui=true;
-        auto& io=ImGui::GetIO();io.ConfigFlags|=ImGuiConfigFlags_DockingEnable|ImGuiConfigFlags_NavEnableKeyboard;
-        io.IniFilename=smoke||loadingTest||uiPreview?nullptr:layout.c_str();
+        glfwSwapInterval(uiPreview ? 0 : 1);
+
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        runtime.imgui = true;
+        auto& io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+        io.IniFilename = uiPreview ? nullptr : layout.c_str();
         if (io.IniFilename) LoadEditorLayout(root / "editor-layout.ini");
         ConfigureEditorFonts();
         ApplyEditorTheme();
-        if(!ImGui_ImplGlfw_InitForOpenGL(runtime.window,true))throw std::runtime_error("Could not initialize the GLFW interface.");
-        runtime.platform=true;
-        if(!ImGui_ImplOpenGL3_Init("#version 460 core"))throw std::runtime_error("Could not initialize the OpenGL interface.");
-        runtime.backend=true;
-        // These resources are destroyed before Runtime tears down the current GL context.
-        std::unique_ptr<ProjectSession> session = std::make_unique<ProjectSession>(root, projectRoot, requestedScene);
-        AssetManager& initialAssets = session->assets;
-        Renderer& initialRenderer = session->renderer;
+        if (!ImGui_ImplGlfw_InitForOpenGL(runtime.window, true)) throw std::runtime_error("Could not initialize the GLFW interface.");
+        runtime.platform = true;
+        if (!ImGui_ImplOpenGL3_Init("#version 460 core")) throw std::runtime_error("Could not initialize the OpenGL interface.");
+        runtime.backend = true;
 
+        std::unique_ptr<ProjectSession> session = std::make_unique<ProjectSession>(root, projectRoot, requestedScene);
         Editor& initialEditor = session->editor;
         initialEditor.AttachWindow(runtime.window);
-        if (glTest) {
-            RunOpenGL46Tests(initialRenderer);
+
+        if (glProbe) {
+            ProbeOpenGL46Capabilities(session->renderer);
             return 0;
         }
-        if (projectWorkflowTest) {
-            const std::filesystem::path output = validation / std::to_string(Zeal::Platform::MonotonicMilliseconds());
-            RunOpenGL46Tests(initialRenderer);
-            RunProjectChangeTests(initialEditor, output);
-            RunLivePlayTest(initialEditor, true);
-            return 0;
+        if (!uiPreview) initialEditor.EnableInteractiveLoading();
+        for (const auto& object : initialEditor.scene.objects) {
+            if (object.player && object.player->enabled) {
+                glfwSetWindowTitle(runtime.window, (title + " | Player FPS").c_str());
+                break;
+            }
         }
-        if(scriptReloadTest || projectPlayTest){RunLivePlayTest(initialEditor);return 0;}
-        if(!smoke&&!uiPreview)initialEditor.EnableInteractiveLoading();
-        std::unique_ptr<LoadingValidation> loadingValidation;
-        if(loadingTest)loadingValidation=std::make_unique<LoadingValidation>(initialEditor,initialRenderer,initialAssets,runtime.window,ExecutableFolder()/"LoadingValidation");
-        for(const auto& object:initialEditor.scene.objects)if(object.player&&object.player->enabled){glfwSetWindowTitle(runtime.window,(title+" | Player FPS").c_str());break;}
-        if(smoke){RunPhysicsTests(root,validation);RunEditorTests(initialEditor,initialRenderer,initialAssets,validation);}
-        std::unique_ptr<InputValidation> inputTest;std::unique_ptr<FPSInputValidation> fpsInputTest;
-        if(smoke)inputTest=std::make_unique<InputValidation>(initialEditor);
-        double last=glfwGetTime();int frame=0;
-        while(true) {
-            if(glfwWindowShouldClose(runtime.window)) {
-                if(smoke)break;
-                glfwSetWindowShouldClose(runtime.window,false);session->editor.RequestClose();
+
+        double last = glfwGetTime();
+        int frame = 0;
+        while (true) {
+            if (glfwWindowShouldClose(runtime.window)) {
+                glfwSetWindowShouldClose(runtime.window, false);
+                session->editor.RequestClose();
             }
             if (session->editor.CloseApproved()) break;
+
             std::optional<Project> nextProject = session->editor.TakeApprovedProject();
             if (nextProject) {
                 try {
-                    // Keep the current project open until the new scene is ready.
                     std::unique_ptr<ProjectSession> nextSession =
                         std::make_unique<ProjectSession>(root, nextProject->Root(), "");
                     nextSession->editor.AttachWindow(runtime.window);
@@ -292,47 +324,52 @@ int main(int argc,char** argv) {
                     session->editor.Log(error.what());
                 }
             }
+
             Editor& editor = session->editor;
             Renderer& renderer = session->renderer;
-            AssetManager& assets = session->assets;
             glfwPollEvents();
-            const double now=glfwGetTime();const float dt=std::clamp(static_cast<float>(now-last),.0001f,.1f);last=now;
-            int w=0,h=0;glfwGetFramebufferSize(runtime.window,&w,&h);
-            if(w==0||h==0){glfwWaitEventsTimeout(.05);continue;}
-            ImGui_ImplOpenGL3_NewFrame();ImGui_ImplGlfw_NewFrame();
-            if(inputTest&&frame<82)inputTest->BeforeFrame(frame);
-            if(smoke&&frame==82)fpsInputTest=std::make_unique<FPSInputValidation>(editor,root,runtime.window);
-            if(fpsInputTest)fpsInputTest->BeforeFrame(frame-82);
+            const double now = glfwGetTime();
+            const float dt = std::clamp(static_cast<float>(now - last), .0001f, .1f);
+            last = now;
+
+            int w = 0, h = 0;
+            glfwGetFramebufferSize(runtime.window, &w, &h);
+            if (w == 0 || h == 0) {
+                glfwWaitEventsTimeout(.05);
+                continue;
+            }
+
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
-            if(componentPreview)DrawEditorButtonShowcase();else editor.Frame(smoke?1.f/60.f:dt);
-            if(inputTest&&frame<82)inputTest->AfterFrame(frame);
-            if(fpsInputTest)fpsInputTest->AfterFrame(frame-82);
+            if (componentPreview) DrawEditorButtonShowcase();
+            else editor.Frame(dt);
             ImGui::Render();
-            glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,w,h);glDisable(GL_DEPTH_TEST);
-            glClearColor(.075f,.085f,.105f,1);glClear(GL_COLOR_BUFFER_BIT);
+
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, w, h);
+            glDisable(GL_DEPTH_TEST);
+            glClearColor(.075f, .085f, .105f, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-            if(uiPreview&&frame==24) {
-                const auto folder=ExecutableFolder()/"UIReview";std::filesystem::create_directories(folder);
-                renderer.Capture(folder/((componentPreview?"buttons-":"editor-")+std::to_string(w)+"x"+std::to_string(h)+".tga"),w,h);
-                if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("OpenGL error in UI preview.");
-                std::cout<<"PASS: UI preview "<<w<<"x"<<h<<'\n';break;
+
+            if (uiPreview && frame == 24) {
+                const auto folder = ExecutableFolder() / "UIReview";
+                std::filesystem::create_directories(folder);
+                renderer.Capture(folder / ((componentPreview ? "buttons-" : "editor-") +
+                                           std::to_string(w) + "x" + std::to_string(h) + ".tga"), w, h);
+                if (glGetError() != GL_NO_ERROR) throw std::runtime_error("OpenGL error in UI preview.");
+                std::cout << "PASS: UI preview " << w << "x" << h << '\n';
+                break;
             }
-            if(loadingValidation&&loadingValidation->AfterFrame(w,h))glfwSetWindowShouldClose(runtime.window,true);
-            if(smoke&&frame==81) {
-                renderer.Capture(validation/"editor.tga",w,h);
-                if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("OpenGL error while drawing the interface.");
-                std::cout<<"PASS: full interface rendered ("<<w<<"x"<<h<<").\n";
-                std::cout<<"Capture: "<<(validation/"editor.tga").string()<<'\n';
-                for(const auto& message:assets.messages)std::cout<<"WARNING: "<<message<<'\n';
-            }
-            if(smoke&&frame==218)renderer.Capture(validation/"player-crouch.tga",w,h);
-            if(smoke&&frame==305)glfwSetWindowShouldClose(runtime.window,true);
-            glfwSwapBuffers(runtime.window);++frame;
+
+            glfwSwapBuffers(runtime.window);
+            ++frame;
         }
         return 0;
-    }catch(const std::exception& e) {
-        std::cerr<<e.what()<<'\n';
-        if(!smoke&&!loadingTest&&!uiPreview)Zeal::Platform::ShowErrorDialog("Zeal Engine - Error",e.what());
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        if (!uiPreview) Zeal::Platform::ShowErrorDialog("Zeal Engine - Error", e.what());
         return 1;
     }
 }

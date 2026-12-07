@@ -33,4 +33,3 @@ private:
     struct State;
     std::unique_ptr<State> state;
 };
-void RunPhysicsTests(const std::filesystem::path& assetRoot,const std::filesystem::path& output);

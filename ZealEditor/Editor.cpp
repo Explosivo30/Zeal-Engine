@@ -778,6 +778,7 @@ void Editor::PollCollab() {
         }
     }
 
+    scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
     SyncCollabSelectionLock();
 }
 void Editor::SendTransformToCollab(uint32_t objectId, const Transform& localTransform) {
@@ -817,6 +818,58 @@ void Editor::SendSceneSnapshotToCollab() {
         collabServer.BroadcastSceneSnapshot(scene);
     } else if (collab.IsConnected()) {
         collab.SendSceneSnapshot(scene);
+    }
+}
+void Editor::PreserveLockedObjectsAndSyncDiff(const Scene& previous) {
+    if (playing || !IsInCollabSession()) return;
+
+    // Never overwrite or delete objects currently locked by another peer.
+    for (const GameObject& prevObj : previous.objects) {
+        if (!IsObjectLockedByOther(prevObj.id)) continue;
+        if (GameObject* curObj = scene.Find(prevObj.id)) {
+            *curObj = prevObj;
+        } else {
+            scene.Upsert(prevObj);
+        }
+    }
+
+    // Delete objects removed locally (skipping any locked by another peer).
+    for (const GameObject& prevObj : previous.objects) {
+        if (!IsObjectLockedByOther(prevObj.id) && !scene.Find(prevObj.id)) {
+            SendDeleteToCollab(prevObj.id);
+        }
+    }
+
+    // Upsert added or modified unlocked objects in parent-before-child order.
+    std::unordered_set<uint32_t> sent;
+    std::vector<uint32_t> pending;
+    for (const GameObject& curObj : scene.objects) {
+        if (IsObjectLockedByOther(curObj.id)) continue;
+        const GameObject* prevObj = previous.Find(curObj.id);
+        if (!prevObj || Scene::EncodeObjectJson(*prevObj) != Scene::EncodeObjectJson(curObj)) {
+            pending.push_back(curObj.id);
+        }
+    }
+    bool progressed = true;
+    while (progressed && !pending.empty()) {
+        progressed = false;
+        for (auto it = pending.begin(); it != pending.end(); ) {
+            const GameObject* obj = scene.Find(*it);
+            if (!obj) { it = pending.erase(it); continue; }
+            const bool parentPending = obj->parent != 0 &&
+                std::find(pending.begin(), pending.end(), obj->parent) != pending.end();
+            if (!parentPending) {
+                SendObjectToCollab(obj->id);
+                sent.insert(obj->id);
+                it = pending.erase(it);
+                progressed = true;
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (uint32_t remainingId : pending) {
+        SendObjectToCollab(remainingId);
     }
 }
 void Editor::CollabPopUp()
@@ -1388,15 +1441,19 @@ void Editor::Remember() {
 
 void Editor::Undo() {
     if(undo.empty())return;
+    const Scene previous = scene;
     redo.push_back({scene,selected}); scene=std::move(undo.back().scene);selected=undo.back().selected;
     undo.pop_back();dirty=true;preloadNeeded=interactiveLoading;loadCancelled=false;
-    SendSceneSnapshotToCollab();
+    scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
+    PreserveLockedObjectsAndSyncDiff(previous);
 }
 void Editor::Redo() {
     if(redo.empty())return;
+    const Scene previous = scene;
     undo.push_back({scene,selected});scene=std::move(redo.back().scene);selected=redo.back().selected;
     redo.pop_back();dirty=true;preloadNeeded=interactiveLoading;loadCancelled=false;
-    SendSceneSnapshotToCollab();
+    scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
+    PreserveLockedObjectsAndSyncDiff(previous);
 }
 uint32_t Editor::AddMesh(const std::string& key,const glm::vec3& point) {
     const Model& model=assets.GetModel(key);
@@ -1420,9 +1477,16 @@ uint32_t Editor::CreatePlayer() {
     player.player=PlayerComponent{};player.camera=CameraComponent{};player.camera->fov=74;player.camera->nearPlane=.05f;
     player.transform.position=camera.position+camera.Forward()*3.f;
     player.transform.rotation=DirectionToRotation(glm::vec3(camera.Forward().x,0,camera.Forward().z));
-    for(auto& object:scene.objects)if(object.camera)object.camera->main=false;
+    std::vector<uint32_t> updatedCameras;
+    for(auto& object:scene.objects) {
+        if(object.camera && object.camera->main && !IsObjectLockedByOther(object.id)) {
+            object.camera->main=false;
+            updatedCameras.push_back(object.id);
+        }
+    }
     selected=scene.Add(std::move(player));
-    SendSceneSnapshotToCollab();
+    for(uint32_t camId : updatedCameras) SendObjectToCollab(camId);
+    SendObjectToCollab(selected);
     return selected;
 }
 void Editor::DuplicateSelection() {
@@ -1437,16 +1501,16 @@ void Editor::DuplicateSelection() {
         for(const auto& child:scene.objects)
             if(child.parent==copies[i].id&&collected.insert(child.id).second)copies.push_back(child);
     if(scene.objects.size()+copies.size()>10000){Log("Object limit reached.");return;}
-    Remember();std::unordered_map<uint32_t,uint32_t> ids;uint32_t root=0;
+    Remember();std::unordered_map<uint32_t,uint32_t> ids;std::vector<uint32_t> createdIds;uint32_t root=0;
     for(auto copy:copies) {
         const uint32_t old=copy.id;
         if(ids.count(copy.parent))copy.parent=ids.at(copy.parent);
         if(!root)copy.name=(copy.name+" copy").substr(0,127);
         if(copy.camera)copy.camera->main=false;
-        const auto id=scene.Add(std::move(copy));ids[old]=id;if(!root)root=id;
+        const auto id=scene.Add(std::move(copy));ids[old]=id;createdIds.push_back(id);if(!root)root=id;
     }
     selected=root;
-    SendSceneSnapshotToCollab();
+    for(uint32_t createdId : createdIds) SendObjectToCollab(createdId);
 }
 void Editor::DeleteSelection() {
     if(!scene.Find(selected))return;
@@ -1519,12 +1583,11 @@ void Editor::PollScriptBuild() {
         loadedSources=buildingSources;
         Log("Scripts reloaded.");
         EnterPlay();
-    }catch(const std::exception& e){Log(e.what());ImGui::SetWindowFocus("Console");}
+    }catch(const std::exception& e){Log(e.what());ImGui::SetWindowFocus("###Console");}
 }
 void Editor::EnterPlay() {
     playScene=scene;editCamera=camera;playing=true;paused=false;
     playScripts.clear();
-    scriptsStarted=false;
     scriptInput.Reset();
     for(const GameObject& object : playScene.objects) {
         for(const std::string& name : object.scripts) {
@@ -1537,7 +1600,7 @@ void Editor::EnterPlay() {
             ApplyFields fields(object,name);
             instance->SerializeFields(fields);
             
-            playScripts.push_back(std::move(instance));
+            playScripts.push_back({std::move(instance), false});
         }
     }
     const GameObject* chosen=nullptr;
@@ -1582,11 +1645,17 @@ void Editor::TickPlay(float dt) {
     if(!playing||paused||pendingPlayer.valid())return;
     {
         const ScopedScriptInput input(scriptInput);
-        if (!scriptsStarted) {
-            for (const std::unique_ptr<Component>& script : playScripts) script->Start();
-            scriptsStarted = true;
+        for (PlayScriptEntry& entry : playScripts) {
+            if (!entry.started && entry.component->GetGameObject().IsActiveInHierarchy()) {
+                entry.started = true;
+                entry.component->Start();
+            }
         }
-        for (const std::unique_ptr<Component>& script : playScripts) script->Update(dt);
+        for (PlayScriptEntry& entry : playScripts) {
+            if (entry.started && entry.component->GetGameObject().IsActiveInHierarchy()) {
+                entry.component->Update(dt);
+            }
+        }
     }
     playScene.UpdateDayNight(dt);
     if(playerController){playerController->Update(dt,playerInput);playerInput.jumpPressed=false;camera.position=playerController->Eye();}
@@ -2340,7 +2409,7 @@ void Editor::Hierarchy() {
             Log("Collab: cannot reparent — locked by " + (owner ? owner->name : std::string("another user")) + ".");
         } else {
             Scene candidate=scene;
-            if(candidate.SetParent(reparent,newParent)){Remember();scene=std::move(candidate);SendSceneSnapshotToCollab();}
+            if(candidate.SetParent(reparent,newParent)){Remember();scene=std::move(candidate);SendObjectToCollab(reparent);}
             else Log("Cannot keep the world transform under this parent.");
         }
     }
@@ -2455,25 +2524,33 @@ void Editor::Inspector() {
                 ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
 
                 glm::vec3 newPosition = object->transform.position;
-                if (RebelUI::DrawVec3Row(TR("Position", "Posición"), newPosition, 0.0f, 0.05f)) {
+                bool posActivated = false;
+                const bool posChanged = RebelUI::DrawVec3Row(TR("Position", "Posición"), newPosition, 0.0f, 0.05f, 0.0f, 0.0f, "%.3f", &posActivated);
+                if (posActivated) Remember();
+                if (posChanged) {
                     SetTransformCommand command{};
                     command.objectId = object->id;
                     command.localTransform = object->transform;
                     command.localTransform.position = newPosition;
-                    Remember();
                     ApplySetTransform(scene, command);
                     SendTransformToCollab(object->id, object->transform);
                     transformSent = true;
                 }
-                if (RebelUI::DrawVec3Row(TR("Rotation", "Rotación"), object->transform.rotation, 0.0f, 0.5f, 0.0f, 0.0f, "%.2f")) {
-                    Remember();
-                    SetLocalRotation(object->transform, object->transform.rotation);
+                glm::vec3 newRotation = object->transform.rotation;
+                bool rotActivated = false;
+                const bool rotChanged = RebelUI::DrawVec3Row(TR("Rotation", "Rotación"), newRotation, 0.0f, 0.5f, 0.0f, 0.0f, "%.2f", &rotActivated);
+                if (rotActivated) Remember();
+                if (rotChanged) {
+                    SetLocalRotation(object->transform, newRotation);
                     SendTransformToCollab(object->id, object->transform);
                     transformSent = true;
                 }
-                if (RebelUI::DrawVec3Row(TR("Scale", "Escala"), object->transform.scale, 1.0f, 0.05f, MinimumScale, 10000.f, "%.3f")) {
-                    Remember();
-                    SetLocalScale(object->transform, glm::max(object->transform.scale, glm::vec3(MinimumScale)));
+                glm::vec3 newScale = object->transform.scale;
+                bool scaleActivated = false;
+                const bool scaleChanged = RebelUI::DrawVec3Row(TR("Scale", "Escala"), newScale, 1.0f, 0.05f, MinimumScale, 10000.f, "%.3f", &scaleActivated);
+                if (scaleActivated) Remember();
+                if (scaleChanged) {
+                    SetLocalScale(object->transform, glm::max(newScale, glm::vec3(MinimumScale)));
                     SendTransformToCollab(object->id, object->transform);
                     transformSent = true;
                 }
@@ -3824,16 +3901,22 @@ void Editor::ColliderInspector(GameObject& object) {
                 if (RebelUI::ToggleSwitch("##FitMesh", &automatic)) { Remember(); c.useMeshBounds = automatic; }
 
                 auto editedCenter = c.center;
-                if (RebelUI::DrawVec3Row(TR("Center", "Centro"), editedCenter, 0.0f, 0.02f, 0.0f, 0.0f, "%.2f")) {
+                bool centerActivated = false;
+                const bool centerChanged = RebelUI::DrawVec3Row(TR("Center", "Centro"), editedCenter, 0.0f, 0.02f, 0.0f, 0.0f, "%.2f", &centerActivated);
+                if (centerActivated) Remember();
+                if (centerChanged) {
                     if (std::isfinite(editedCenter.x) && std::isfinite(editedCenter.y) && std::isfinite(editedCenter.z)) {
-                        Remember(); c.center = editedCenter;
+                        c.center = editedCenter;
                     }
                 }
                 if (!c.useMeshBounds) {
                     auto editedSize = c.size;
-                    if (RebelUI::DrawVec3Row(TR("Size", "Tamaño"), editedSize, 1.0f, 0.02f, 0.001f, 10000.0f, "%.2f")) {
+                    bool sizeActivated = false;
+                    const bool sizeChanged = RebelUI::DrawVec3Row(TR("Size", "Tamaño"), editedSize, 1.0f, 0.02f, 0.001f, 10000.0f, "%.2f", &sizeActivated);
+                    if (sizeActivated) Remember();
+                    if (sizeChanged) {
                         if (std::isfinite(editedSize.x) && std::isfinite(editedSize.y) && std::isfinite(editedSize.z)) {
-                            Remember(); c.size = glm::clamp(editedSize, glm::vec3(0.001f), glm::vec3(10000.0f));
+                            c.size = glm::clamp(editedSize, glm::vec3(0.001f), glm::vec3(10000.0f));
                         }
                     }
                 }

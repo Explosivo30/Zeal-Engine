@@ -93,6 +93,8 @@ public:
 
     uint32_t Add(GameObject object);
     bool Upsert(GameObject object);
+    void SetIdNamespace(uint32_t peerNamespace);
+    uint32_t IdNamespace() const { return idNamespace; }
     bool Remove(uint32_t id);
     GameObject* Find(uint32_t id);
     const GameObject* Find(uint32_t id) const;
@@ -114,5 +116,7 @@ public:
 
 private:
     uint32_t nextId=1;
+    uint32_t idNamespace=0;
+    uint32_t nextScopedCounter=1;
 };
 glm::vec3 DirectionToRotation(const glm::vec3& direction);

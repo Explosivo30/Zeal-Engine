@@ -31,6 +31,6 @@
       <AdditionalDependencies>$(HostLibrary);%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="ScriptModule.cpp" /><ClCompile Include="$(ScriptsFolder)\*.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="ScriptModule.cpp" /><ClCompile Include="$(ScriptsFolder)\**\*.cpp" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

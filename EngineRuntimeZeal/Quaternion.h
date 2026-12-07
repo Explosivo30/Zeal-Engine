@@ -1,6 +1,6 @@
 #pragma once
 #include "Vector3.h"
-#include "../Dependencies/GLM/include/gtc/quaternion.hpp"
+#include <gtc/quaternion.hpp>
 
 // Identity by default. Euler angles follow Transform::Matrix (Z * Y * X).
 struct Quaternion {
@@ -24,7 +24,11 @@ struct Quaternion {
         return Quaternion(glm::angleAxis(glm::radians(degrees), glm::vec3(direction)));
     }
     static Quaternion Euler(float xDegrees, float yDegrees, float zDegrees) {
-        return Quaternion(glm::quat(glm::radians(glm::vec3(xDegrees, yDegrees, zDegrees))));
+        // Match Transform::Matrix() and ToEuler() rotation order: Rz * Ry * Rx (intrinsic ZYX).
+        const glm::quat qz = glm::angleAxis(glm::radians(zDegrees), glm::vec3(0.f, 0.f, 1.f));
+        const glm::quat qy = glm::angleAxis(glm::radians(yDegrees), glm::vec3(0.f, 1.f, 0.f));
+        const glm::quat qx = glm::angleAxis(glm::radians(xDegrees), glm::vec3(1.f, 0.f, 0.f));
+        return Quaternion(qz * qy * qx).Normalized();
     }
     static Quaternion Euler(const Vector3& degrees) { return Euler(degrees.x, degrees.y, degrees.z); }
     Vector3 ToEuler() const {

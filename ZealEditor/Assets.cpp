@@ -173,8 +173,15 @@ void AssetManager::PumpLoading() {
         const auto cacheKey=std::string(job.sRGB?"srgb:":"raw:")+job.key;
         try {
             auto result=load.pending.get();
-            if(job.texture)textures.emplace(cacheKey,UploadTexture(result.width,result.height,result.pixels.get(),job.sRGB));
-            else meshes.emplace(job.key,std::make_unique<Model>(result.vertices));
+            if(job.texture) {
+                if(!textures.count(cacheKey)) {
+                    textures.emplace(cacheKey,UploadTexture(result.width,result.height,result.pixels.get(),job.sRGB));
+                }
+            } else {
+                if(!meshes.count(job.key)) {
+                    meshes.emplace(job.key,std::make_unique<Model>(result.vertices));
+                }
+            }
         }catch(const std::exception& e) {
             if(job.texture)failedTextures.insert(cacheKey);else failedMeshes.insert(job.key);
             messages.push_back(e.what());
@@ -268,11 +275,11 @@ void AssetManager::Scan() {
     entries={{"builtin:cube","Cube",AssetKind::Mesh}};
     const auto scripts=root/"Scripts";
     if(std::filesystem::is_directory(scripts)) {
-        for(const auto& entry:std::filesystem::directory_iterator(scripts)) {
+        for(const auto& entry:std::filesystem::recursive_directory_iterator(scripts)) {
             if(!entry.is_regular_file()||Lower(entry.path().extension().string())!=".cpp")continue;
             std::string name=entry.path().stem().string();
             if(name.rfind("Script_",0)==0)name.erase(0,7);
-            entries.push_back({(std::filesystem::path("Scripts")/entry.path().filename()).generic_string(),name,AssetKind::Script});
+            entries.push_back({std::filesystem::relative(entry.path(),root).generic_string(),name,AssetKind::Script});
         }
     }
     const auto folder=root/"Assets";

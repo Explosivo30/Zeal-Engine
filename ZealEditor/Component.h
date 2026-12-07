@@ -83,8 +83,7 @@ private:
 class FieldVisual
 {
 public:
-    
-    ~FieldVisual() = default;
+    virtual ~FieldVisual() = default;
     virtual void Float(const char* key, const char* label, float& value) = 0;
     virtual void Object(const char*, const char*, GameObjectReference&) {}
 
@@ -104,6 +103,7 @@ class Component {
 public:
     explicit Component(ScriptGameObject owner) : gameObject(owner), transform(owner.GetTransform()) {}
     virtual ~Component() = default;
+    const ScriptGameObject& GetGameObject() const { return gameObject; }
     virtual void SerializeFields(FieldVisual&) {}
     virtual void Start() {}
     virtual void Update(float) {}

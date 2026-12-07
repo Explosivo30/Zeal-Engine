@@ -137,7 +137,7 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
             << " -I" << ShellQuote((project.parent_path() / "Dependencies/GLM/include").string())
             << " " << ShellQuote((project / "ScriptModule.cpp").string());
         if (fs::is_directory(scripts)) {
-            for (const auto& entry : fs::directory_iterator(scripts)) {
+            for (const auto& entry : fs::recursive_directory_iterator(scripts)) {
                 if (entry.is_regular_file() && entry.path().extension() == ".cpp") {
                     cmd << " " << ShellQuote(entry.path().string());
                 }

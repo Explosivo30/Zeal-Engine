@@ -192,7 +192,7 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/EngineRuntimeZeal" FILES
 # ------------------------------------------------------------------------------
 # ZealEditor (Main 3D Editor Application)
 # ------------------------------------------------------------------------------
-file(GLOB ZEAL_EDITOR_SCRIPTS CONFIGURE_DEPENDS
+file(GLOB_RECURSE ZEAL_EDITOR_SCRIPTS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Scripts/*.cpp"
 )
 
@@ -210,13 +210,11 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/LiveScripts.cpp
     ZealEditor/Model.cpp
     ZealEditor/Physics.cpp
-    ZealEditor/PhysicsTests.cpp
     ZealEditor/Project.cpp
     ZealEditor/Renderer.cpp
     ZealEditor/Scene.cpp
     ZealEditor/Source.cpp
     ZealEditor/Stb.cpp
-    ZealEditor/Validation.cpp
     ZealEditor/ViewportInput.cpp
     ${ZEAL_EDITOR_SCRIPTS}
 )
@@ -241,7 +239,6 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/RebelUI.h
     ZealEditor/Renderer.h
     ZealEditor/Scene.h
-    ZealEditor/Validation.h
     ZealEditor/ViewportInput.h
 )
 
@@ -345,3 +342,77 @@ if(WIN32)
 endif()
 
 set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT ZealEditor)
+
+# ------------------------------------------------------------------------------
+# ZealTests (Independent Headless Unit & Physics Test Suite)
+# ------------------------------------------------------------------------------
+enable_testing()
+
+set(ZEAL_TESTS_SOURCES
+    ZealTests/Main.cpp
+    ZealTests/PhysicsTests.cpp
+    ZealEditor/Assets.cpp
+    ZealEditor/CollabCommand.cpp
+    ZealEditor/CollabFrame.cpp
+    ZealEditor/CollabPeerBridge.cpp
+    ZealEditor/Component.cpp
+    ZealEditor/Input.cpp
+    ZealEditor/LiveScripts.cpp
+    ZealEditor/Model.cpp
+    ZealEditor/Physics.cpp
+    ZealEditor/Project.cpp
+    ZealEditor/Scene.cpp
+    ZealEditor/Stb.cpp
+)
+
+add_executable(ZealTests ${ZEAL_TESTS_SOURCES})
+
+target_include_directories(ZealTests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor"
+    "${ZEAL_DEPS_DIR}/Asio/include"
+    "${ZEAL_DEPS_DIR}/GLM/include"
+    "${ZEAL_DEPS_DIR}/JSON"
+    "${ZEAL_DEPS_DIR}/STB/include"
+)
+
+target_compile_definitions(ZealTests PRIVATE
+    JPH_CROSS_PLATFORM_DETERMINISTIC
+)
+
+target_link_libraries(ZealTests PRIVATE
+    EngineRuntimeZeal
+    zeal_jolt
+    zeal_glew
+    OpenGL::GL
+    Threads::Threads
+)
+
+if(WIN32)
+    target_compile_definitions(ZealTests PRIVATE
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _CONSOLE
+    )
+    target_link_libraries(ZealTests PRIVATE Ws2_32 Shell32)
+    add_custom_command(TARGET ZealTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/glew32.dll"
+            "$<TARGET_FILE_DIR:ZealTests>/glew32.dll"
+    )
+else()
+    target_link_libraries(ZealTests PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
+if(MSVC)
+    target_compile_options(ZealTests PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(ZealTests PRIVATE -Wall -Wextra)
+endif()
+
+set_target_properties(ZealTests PROPERTIES
+    FOLDER "Tests"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ZealTests>"
+)
+
+add_test(NAME ZealTests COMMAND ZealTests)

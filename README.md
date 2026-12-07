@@ -70,17 +70,26 @@ cmake --build --preset linux-clang-release
 
 Binaries are placed in `build/<preset>/bin/ZealEditor`.
 
-## Verification & Diagnostic Flags
+## Testing & Verification
 
+### Headless Unit & Physics Test Suite (`ZealTests`)
+`ZealTests` is an independent headless test executable (no GPU window required) registered with CTest:
+
+```powershell
+# Run via CTest (Windows VS 2022)
+ctest --test-dir build/vs2022 -C Debug --output-on-failure
+
+# Or run the executable directly
+.\build\vs2022\bin\Debug\ZealTests.exe
+```
+
+### Editor GPU & UI Diagnostics
 ```powershell
 # Verify OpenGL 4.6 Core, DSA, SSBO, and Compute Shaders
 .\build\vs2022\bin\Debug\ZealEditor.exe --gl-test
 
 # Verify headless UI rendering
 .\build\vs2022\bin\Debug\ZealEditor.exe --ui-preview
-
-# Verify OpenGL 4.6, project creation/switching, and Starter live C++ script Play mode
-.\build\vs2022\bin\Debug\ZealEditor.exe --project-workflow-test
 ```
 
 ## Contributing

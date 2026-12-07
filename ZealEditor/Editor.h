@@ -69,10 +69,8 @@ public:
     uint32_t selected=0;
     std::vector<std::string> messages;
 private:
-    friend void RunProjectChangeTests(Editor&, const std::filesystem::path&);
     enum class SceneChangeChoice { Save, Discard, Cancel };
     bool ResolveSceneChange(SceneChangeChoice choice);
-    friend void RunLivePlayTest(Editor&, bool);
     struct Snapshot { Scene scene; uint32_t selected; };
     struct ThumbnailEntry {
         GLuint texture = 0;
@@ -92,8 +90,11 @@ private:
     bool playRequested=false;
     void EnterPlay();
     void PollScriptBuild();
-    std::vector<std::unique_ptr<Component>> playScripts;
-    bool scriptsStarted=false;
+    struct PlayScriptEntry {
+        std::unique_ptr<Component> component;
+        bool started = false;
+    };
+    std::vector<PlayScriptEntry> playScripts;
     InputState scriptInput;
     char newScriptName[64]{};
     EditorCamera editCamera;
@@ -171,6 +172,7 @@ private:
     void SendObjectToCollab(uint32_t objectId);
     void SendDeleteToCollab(uint32_t objectId);
     void SendSceneSnapshotToCollab();
+    void PreserveLockedObjectsAndSyncDiff(const Scene& previous);
     void CollabPopUp();
     void PrepareResources();
     bool LoadingFrame();

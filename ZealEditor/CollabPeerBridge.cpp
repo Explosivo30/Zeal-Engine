@@ -201,8 +201,13 @@ struct CollabPeerBridge::Impl : public std::enable_shared_from_this<CollabPeerBr
     std::condition_variable acceptedCv;
     std::deque<std::shared_ptr<asio::ip::tcp::socket>> acceptedClients;
 
+    struct WorkerEntry {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> finished;
+    };
+
     std::mutex threadMutex;
-    std::vector<std::thread> workers;
+    std::vector<WorkerEntry> workers;
 
     void TrackSocket(const std::shared_ptr<asio::ip::tcp::socket>& sock) {
         std::lock_guard<std::mutex> lock(socketMutex);
@@ -214,10 +219,29 @@ struct CollabPeerBridge::Impl : public std::enable_shared_from_this<CollabPeerBr
         activeSockets.erase(sock);
     }
 
+    void ReapFinishedWorkersLocked() {
+        for (auto it = workers.begin(); it != workers.end(); ) {
+            if (it->finished->load(std::memory_order_acquire)) {
+                if (it->thread.joinable()) it->thread.join();
+                it = workers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     void SpawnWorker(std::function<void()> fn) {
         std::lock_guard<std::mutex> lock(threadMutex);
+        ReapFinishedWorkersLocked();
         if (stopping.load()) return;
-        workers.emplace_back(std::move(fn));
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        workers.push_back({
+            std::thread([fn = std::move(fn), done]() {
+                try { fn(); } catch (...) {}
+                done->store(true, std::memory_order_release);
+            }),
+            done
+        });
     }
 
     bool Start(bool asHost, std::uint16_t targetHostPort, const std::string& sessionCode,
@@ -332,13 +356,13 @@ struct CollabPeerBridge::Impl : public std::enable_shared_from_this<CollabPeerBr
             }
         }
 
-        std::vector<std::thread> toJoin;
+        std::vector<WorkerEntry> toJoin;
         {
             std::lock_guard<std::mutex> lock(threadMutex);
             toJoin.swap(workers);
         }
-        for (std::thread& t : toJoin) {
-            if (t.joinable()) t.join();
+        for (WorkerEntry& entry : toJoin) {
+            if (entry.thread.joinable()) entry.thread.join();
         }
 
         {
