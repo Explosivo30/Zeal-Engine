@@ -1,19 +1,8 @@
 #pragma once
 
-#include "../EngineRuntimeZeal/Vector2.h"
+#include "Vector2.h"
+#include "EngineExport.h"
 #include <initializer_list>
-
-#if defined(_WIN32) || defined(__CYGWIN__)
-    #ifdef ZEAL_SCRIPT_MODULE
-        #define ZEAL_INPUT_API __declspec(dllimport)
-    #else
-        #define ZEAL_INPUT_API __declspec(dllexport)
-    #endif
-#elif defined(__GNUC__) || defined(__clang__)
-    #define ZEAL_INPUT_API __attribute__((visibility("default")))
-#else
-    #define ZEAL_INPUT_API
-#endif
 
 enum class Key {
     A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
@@ -47,26 +36,24 @@ private:
 
 class Input {
 public:
-    static ZEAL_INPUT_API bool GetButton(InputButton button);
-    static ZEAL_INPUT_API bool GetButtonDown(InputButton button);
-    static ZEAL_INPUT_API bool GetButtonUp(InputButton button);
+    static ENGINE_API bool GetButton(InputButton button);
+    static ENGINE_API bool GetButtonDown(InputButton button);
+    static ENGINE_API bool GetButtonUp(InputButton button);
 
     static bool GetKey(Key key) { return GetButton(key); }
     static bool GetKeyDown(Key key) { return GetButtonDown(key); }
     static bool GetKeyUp(Key key) { return GetButtonUp(key); }
 
     // An action is held while any of its bindings is held.
-    static ZEAL_INPUT_API bool GetAction(std::initializer_list<InputButton> bindings);
-    static ZEAL_INPUT_API bool GetActionDown(std::initializer_list<InputButton> bindings);
-    static ZEAL_INPUT_API bool GetActionUp(std::initializer_list<InputButton> bindings);
+    static ENGINE_API bool GetAction(std::initializer_list<InputButton> bindings);
+    static ENGINE_API bool GetActionDown(std::initializer_list<InputButton> bindings);
+    static ENGINE_API bool GetActionUp(std::initializer_list<InputButton> bindings);
 
-    static ZEAL_INPUT_API Vector2 GetMouseDelta();
-    static ZEAL_INPUT_API Vector2 GetMouseScroll();
-    static ZEAL_INPUT_API bool HasGamepad();
+    static ENGINE_API Vector2 GetMouseDelta();
+    static ENGINE_API Vector2 GetMouseScroll();
+    static ENGINE_API bool HasGamepad();
 
     // Stick Y is positive up, and triggers range from 0 to 1.
-    static ZEAL_INPUT_API Vector2 GetStick(GamepadStick stick);
-    static ZEAL_INPUT_API float GetTrigger(GamepadTrigger trigger);
+    static ENGINE_API Vector2 GetStick(GamepadStick stick);
+    static ENGINE_API float GetTrigger(GamepadTrigger trigger);
 };
-
-#undef ZEAL_INPUT_API

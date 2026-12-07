@@ -7,6 +7,7 @@
 #include "Project.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
+#include "../EngineRuntimeZeal/ZealTime.h"
 
 #include <algorithm>
 #include <cstring>
@@ -331,6 +332,7 @@ int main(int argc, char** argv) {
             const double now = glfwGetTime();
             const float dt = std::clamp(static_cast<float>(now - last), .0001f, .1f);
             last = now;
+            Time::BeginFrame(dt);
 
             int w = 0, h = 0;
             glfwGetFramebufferSize(runtime.window, &w, &h);

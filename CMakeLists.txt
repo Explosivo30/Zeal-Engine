@@ -138,16 +138,23 @@ set_target_properties(zeal_imgui PROPERTIES FOLDER "Dependencies")
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
 set(ZEAL_RUNTIME_SOURCES
+    EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
+    EngineRuntimeZeal/Input.cpp
     EngineRuntimeZeal/Platform.cpp
+    EngineRuntimeZeal/ZealTime.cpp
     EngineRuntimeZeal/Transform.cpp
 )
 set(ZEAL_RUNTIME_HEADERS
+    EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
+    EngineRuntimeZeal/Input.h
+    EngineRuntimeZeal/InputState.h
     EngineRuntimeZeal/Platform.h
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/Quaternion.h
+    EngineRuntimeZeal/ZealTime.h
     EngineRuntimeZeal/Transform.h
     EngineRuntimeZeal/Vector2.h
     EngineRuntimeZeal/Vector3.h
@@ -184,10 +191,10 @@ else()
     )
 endif()
 
-source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/EngineRuntimeZeal" FILES
-    ${ZEAL_RUNTIME_SOURCES}
-    ${ZEAL_RUNTIME_HEADERS}
-)
+
+source_group("Source Files" FILES ${ZEAL_RUNTIME_SOURCES})
+source_group("Header Files" FILES ${ZEAL_RUNTIME_HEADERS})
+
 
 # ------------------------------------------------------------------------------
 # ZealEditor (Main 3D Editor Application)
@@ -205,7 +212,6 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/CollabServer.cpp
     ZealEditor/Component.cpp
     ZealEditor/Editor.cpp
-    ZealEditor/Input.cpp
     ZealEditor/LightManager.cpp
     ZealEditor/LiveScripts.cpp
     ZealEditor/Model.cpp
@@ -229,8 +235,6 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/Component.h
     ZealEditor/Editor.h
     ZealEditor/EditorPreferences.h
-    ZealEditor/Input.h
-    ZealEditor/InputState.h
     ZealEditor/LightManager.h
     ZealEditor/LiveScripts.h
     ZealEditor/Model.h
@@ -304,11 +308,11 @@ else()
     target_compile_options(ZealEditor PRIVATE -Wall -Wextra)
 endif()
 
-source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor" FILES
-    ${ZEAL_EDITOR_SOURCES}
-    ${ZEAL_EDITOR_HEADERS}
-    ${ZEAL_EDITOR_SHADERS}
-)
+source_group("Source Files" FILES ${ZEAL_EDITOR_SOURCES})
+source_group("Header Files" FILES ${ZEAL_EDITOR_HEADERS})
+source_group("Shaders" FILES ${ZEAL_EDITOR_SHADERS})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Scripts" PREFIX "Scripts" FILES ${ZEAL_EDITOR_SCRIPTS})
+
 
 # ------------------------------------------------------------------------------
 # Post-Build Runtime Resource Deployment
@@ -356,7 +360,6 @@ set(ZEAL_TESTS_SOURCES
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp
     ZealEditor/Component.cpp
-    ZealEditor/Input.cpp
     ZealEditor/LiveScripts.cpp
     ZealEditor/Model.cpp
     ZealEditor/Physics.cpp

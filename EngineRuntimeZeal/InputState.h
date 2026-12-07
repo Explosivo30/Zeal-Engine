@@ -16,13 +16,13 @@ struct InputSample {
     float rightTrigger = 0.f;
     bool hasGamepad = false;
 
-    bool Held(InputButton button) const;
+   ENGINE_API bool Held(InputButton button) const;
 };
 
 class InputState {
 public:
-    void Advance(const InputSample& sample);
-    void Reset();
+    ENGINE_API void Advance(const InputSample& sample);
+    ENGINE_API void Reset();
 
     const InputSample& Current() const { return current; }
     const InputSample& Previous() const { return previous; }
@@ -35,8 +35,8 @@ private:
 
 class ScopedScriptInput {
 public:
-    explicit ScopedScriptInput(const InputState& state);
-    ~ScopedScriptInput();
+    ENGINE_API explicit ScopedScriptInput(const InputState& state);
+    ENGINE_API ~ScopedScriptInput();
     ScopedScriptInput(const ScopedScriptInput&) = delete;
     ScopedScriptInput& operator=(const ScopedScriptInput&) = delete;
 

@@ -129,6 +129,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="..\ZealEditor\Input.h" />
+    <ClInclude Include="..\ZealEditor\InputState.h" />
     <ClInclude Include="EngineAPI.h" />
     <ClInclude Include="EngineExport.h" />
     <ClInclude Include="Platform.h" />
@@ -139,6 +141,7 @@
     <ClInclude Include="Vector3.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\ZealEditor\Input.cpp" />
     <ClCompile Include="EngineAPI.cpp" />
     <ClCompile Include="Platform.cpp" />
     <ClCompile Include="Transform.cpp" />

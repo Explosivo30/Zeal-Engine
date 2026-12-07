@@ -1,6 +1,8 @@
+#include "../EngineRuntimeZeal/Debug.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
 #include "../EngineRuntimeZeal/Quaternion.h"
+#include "../EngineRuntimeZeal/ZealTime.h"
 #include "../EngineRuntimeZeal/Transform.h"
 #include "../EngineRuntimeZeal/Vector3.h"
 
@@ -378,6 +380,67 @@ void TestCollabProtocol() {
     Require(!CollabPeerBridge::NormalizeCode("TOO-SHORT").has_value(), "CollabPeerBridge rejects short code");
 }
 
+// -----------------------------------------------------------------------------
+// 7. Runtime Time (global + dynamic channels) & Debug log handler
+// -----------------------------------------------------------------------------
+void TestTimeAndDebug() {
+    Time::Reset();
+    Require(Time::FrameCount() == 0, "Time::Reset clears frameCount");
+    Require(Time::GetChannelCount() == 5, "Time has 5 default channels");
+    Require(std::string(Time::GetChannelName(TimeChannels::World)) == "World", "World channel name");
+    Require(Time::GetChannelIgnoresGlobal(TimeChannels::UI), "UI ignores global scale by default");
+    Require(!Time::GetChannelIgnoresGlobal(TimeChannels::World), "World respects global scale");
+
+    // Sandevistan scenario: World & Enemies slowed, Player full speed
+    Time::SetChannelScale(TimeChannels::World, 0.1f);
+    Time::SetChannelScale(TimeChannels::Enemies, 0.1f);
+    Time::SetChannelScale(TimeChannels::Player, 1.0f);
+    Time::BeginFrame(0.05f);
+
+    Require(Time::FrameCount() == 1, "Time::BeginFrame increments frameCount");
+    Require(std::abs(Time::UnscaledDeltaTime() - 0.05f) < 1e-6f, "UnscaledDeltaTime");
+    Require(std::abs(Time::DeltaTimeFor(TimeChannels::World) - 0.005f) < 1e-6f, "World slow-mo dt");
+    Require(std::abs(Time::DeltaTimeFor(TimeChannels::Player) - 0.05f) < 1e-6f, "Player full-speed dt");
+
+    // Quantum Break scenario: World paused, dynamic custom channel + per-object scale
+    Time::SetChannelScale(TimeChannels::World, 0.0f);
+    const TimeChannelId bubble = Time::CreateChannel("TimeBubble", 0.5f, true);
+    Require(bubble != TimeChannels::Invalid, "CreateChannel succeeds");
+    Require(Time::CreateChannel("TimeBubble", 0.9f) == bubble, "CreateChannel deduplicates by name");
+    Require(Time::FindChannel("TimeBubble") == bubble, "FindChannel finds custom channel");
+    Require(std::string(Time::GetChannelName(bubble)) == "TimeBubble", "GetChannelName custom channel");
+
+    Time::SetTimeScale(0.0f); // Global pause
+    Require(std::abs(Time::DeltaTimeFor(TimeChannels::World)) < 1e-6f, "World frozen on global pause");
+    Require(std::abs(Time::DeltaTimeFor(TimeChannels::UI) - 0.05f) < 1e-6f, "UI still runs on global pause");
+    Require(std::abs(Time::DeltaTimeFor(bubble, 0.5f) - 0.0125f) < 1e-6f, "Custom ignoreGlobal channel * objectScale");
+
+    // Debug log handler across DLL boundary
+    struct CapturedLog {
+        LogSeverity severity;
+        std::string message;
+    };
+    std::vector<CapturedLog> logs;
+    Debug::SetLogHandler(
+        [](LogSeverity severity, const char* message, void* userData) {
+            auto* out = static_cast<std::vector<CapturedLog>*>(userData);
+            out->push_back({severity, message ? message : ""});
+        },
+        &logs);
+
+    Debug::Log("hello");
+    Debug::LogWarning("careful");
+    Debug::LogError("boom");
+    Debug::SetLogHandler(nullptr);
+
+    Require(logs.size() == 3, "Debug captured 3 log messages");
+    Require(logs[0].severity == LogSeverity::Info && logs[0].message == "hello", "Debug::Log info");
+    Require(logs[1].severity == LogSeverity::Warning && logs[1].message == "careful", "Debug::LogWarning");
+    Require(logs[2].severity == LogSeverity::Error && logs[2].message == "boom", "Debug::LogError");
+
+    Time::Reset();
+}
+
 } // namespace
 
 int main() {
@@ -405,6 +468,7 @@ int main() {
         {"Components, ScriptTransform & Inactive Hierarchy", [&] { TestComponentsAndScripts(tempRoot / "scripts"); }},
         {"PAL & Project Lifecycle", [&] { TestPalAndProjects(tempRoot / "pal"); }},
         {"Collab Protocol & Session Codes", [&] { TestCollabProtocol(); }},
+        {"Runtime Time Channels & Debug", [&] { TestTimeAndDebug(); }},
         {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }}
     };
 

@@ -77,7 +77,6 @@
     <ClCompile Include="CollabCommand.cpp" />
     <ClCompile Include="CollabFrame.cpp" />
     <ClCompile Include="Component.cpp" />
-    <ClCompile Include="Input.cpp" />
     <ClCompile Include="ViewportInput.cpp" />
     <ClCompile Include="LiveScripts.cpp">
       <PreprocessorDefinitions>ZEAL_MSBUILD_EXE=LR"zeal($(MSBuildBinPath)\MSBuild.exe)zeal";%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -122,8 +121,6 @@
     <ClInclude Include="CollabCommand.h" />
     <ClInclude Include="CollabFrame.h" />
     <ClInclude Include="Component.h" />
-    <ClInclude Include="Input.h" />
-    <ClInclude Include="InputState.h" />
     <ClInclude Include="ViewportInput.h" />
     <ClInclude Include="LiveScripts.h" />
     <ClInclude Include="LightManager.h" />
