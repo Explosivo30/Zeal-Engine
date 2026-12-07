@@ -90,12 +90,12 @@ void RunScriptReloadTests(const std::filesystem::path& project,const std::filesy
             continue;
         }
         Text(source,"#include \"Component.h\"\nclass Probe : public Component {public: using Component::Component;"
-            "void Update(float) override { transform.localPosition=Vector3(0,"+std::to_string(height)+",0); }};"
+            "void Update(float) override { transform.SetLocalPosition(Vector3(0,"+std::to_string(height)+",0)); }};"
             "static bool registered=RegisterScript<Probe>(\"Probe\");");
         modules.Load(LiveScripts::Build(project,folder));
         auto script=modules.Types().at("Probe")(owner);
         script->Start();script->Update(.1f);
-        Require(owner.transform.localPosition.y==height,"ejecutar la revision recien compilada");
+        Require(owner.GetTransform().GetLocalPosition().y==height,"ejecutar la revision recien compilada");
     }
     modules.Load(LiveScripts::Build(project,project/"Scripts"));
     Require(modules.Types().count("Rotator")!=0,"cargar los scripts del proyecto");
@@ -454,10 +454,10 @@ void RunEditorTests(Editor& editor,Renderer& renderer,AssetManager& assets,const
     GameObject child;child.parent=editor.scene.Add(parent);child.scripts={"Rotator"};
     const uint32_t childId=editor.scene.Add(child);
     ScriptTransform bound(editor.scene,childId);
-    bound.position=Vector3(6,4,-2);
-    Require(Vector3::Distance(bound.position,Vector3(6,4,-2))<.0001f,"posicion mundial con padre rotado y escalado");
-    bound.localPosition=Vector3(1,0,0);
-    Require(Vector3::Distance(bound.position,Vector3(10,2,-1))<.0001f,"posicion local respecto al padre");
+    bound.SetPosition(Vector3(6,4,-2));
+    Require(Vector3::Distance(bound.GetPosition(),Vector3(6,4,-2))<.0001f,"posicion mundial con padre rotado y escalado");
+    bound.SetLocalPosition(Vector3(1,0,0));
+    Require(Vector3::Distance(bound.GetPosition(),Vector3(10,2,-1))<.0001f,"posicion local respecto al padre");
     editor.StartPlay();editor.TickPlay(.5f);
     Require(std::abs(editor.RenderScene().Find(childId)->transform.rotation.y-45.f)<.001f,"Rotator gira a 90 grados por segundo");
     Require(editor.RenderScene().Find(child.parent)->transform.rotation.y==90.f,"Rotator afecta solo a su objeto");

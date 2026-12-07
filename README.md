@@ -10,79 +10,77 @@ Zeal-Engine is licensed under the GNU LGPLv2.1
 
 ## Project Structure
 
-* `ZealEngine.sln` — Visual Studio 2022 solution (`Debug|x64` and `Release|x64`).
-* `ZealEditor/` — Main 3D editor executable (`ZealEditor.exe`), OpenGL 4.6 renderer, ImGui/ImGuizmo UI, scene serialization (`zeal-scene` / `zeal-prefab`), Jolt physics integration, live C++ script compilation (`ScriptModule.vcxproj`), and collaborative editing.
-* `EngineRuntimeZeal/` — Shared runtime DLL (`EngineRuntimeZeal.dll`) providing core math and transform APIs.
+* `CMakeLists.txt` & `CMakePresets.json` — Cross-platform CMake build configuration (source of truth for Windows VS 2022 and Linux GCC/Clang + Ninja).
+* `ZealEditor/` — Main 3D editor executable (`ZealEditor`), OpenGL 4.6 renderer, ImGui/ImGuizmo UI, scene serialization (`zeal-scene` / `zeal-prefab`), Jolt physics integration, live C++ script compilation, and collaborative editing.
+* `EngineRuntimeZeal/` — Shared runtime library (`EngineRuntimeZeal.dll` / `libEngineRuntimeZeal.so`) providing core math, transforms, portable `ENGINE_API`, and the Platform Abstraction Layer (`Platform.h` / `Platform.cpp`).
 * `Projects/Starter/` — Default starter project (`Starter.zeal`) loaded on launch.
 * `Dependencies/` — Vendored third-party libraries (GLFW, GLEW, GLM, ImGui, ImGuizmo, JoltPhysics, nlohmann/json, stb, Asio).
-* `scripts/` — PowerShell helpers for building dependencies and launching the editor.
+* `scripts/` — PowerShell helpers for Windows.
 
-## Building from Source (Windows x64)
+## Building from Source (CMake)
 
-### Prerequisites
+### Windows (Visual Studio 2022 x64)
+
+#### Prerequisites
 * **OS:** Windows 10/11 (64-bit)
 * **IDE / Toolchain:** Visual Studio 2022 (or Build Tools 2022) with:
   * **Desktop development with C++** (MSVC v143 x64 toolset + Windows 10/11 SDK)
-  * **C++ CMake tools for Windows** (required if rebuilding JoltPhysics or GLFW Debug)
+  * **C++ CMake tools for Windows**
 * **GPU:** Driver with **OpenGL 4.6 Core** support
 
-### Option 1: Build in Visual Studio
-1. Open `ZealEngine.sln` in Visual Studio 2022.
-2. Select platform **`x64`** and configuration **`Debug`** or **`Release`**.
-3. Build the solution (`Ctrl+Shift+B`).
-   * On the first build, MSBuild automatically invokes `scripts/RebuildJolt.ps1` if `Dependencies/JoltPhysics/lib/<Configuration>/Jolt.lib` is missing.
-   * Build outputs are placed in `x64/Debug/` or `x64/Release/`.
-4. Set `ZealEditor` as the Startup Project and press `F5` to run.
-
-### Option 2: Build from the Command Line (MSBuild)
-From a **Developer PowerShell for VS 2022** (or using the full path to `MSBuild.exe`) in the repository root:
+#### Configure & Build with Presets
+From a **Developer PowerShell for VS 2022** in the repository root:
 
 ```powershell
-# Release build
-msbuild ZealEngine.sln /p:Configuration=Release /p:Platform=x64 /m
+# Generate the Visual Studio 2022 x64 solution in build/vs2022/
+cmake --preset windows-vs2022
 
-# Debug build
-msbuild ZealEngine.sln /p:Configuration=Debug /p:Platform=x64 /m
+# Build Debug or Release
+cmake --build --preset windows-vs2022-debug
+cmake --build --preset windows-vs2022-release
 ```
 
-### Optional: Rebuilding Dependencies Manually
-If you ever need to regenerate the local static libraries for JoltPhysics or GLFW Debug:
-
-```powershell
-# Rebuild JoltPhysics (Release or Debug)
-powershell -ExecutionPolicy Bypass -File scripts/RebuildJolt.ps1 -Configuration Release
-powershell -ExecutionPolicy Bypass -File scripts/RebuildJolt.ps1 -Configuration Debug
-
-# Rebuild GLFW Debug library
-powershell -ExecutionPolicy Bypass -File scripts/RebuildGlfwDebug.ps1
-```
-
-## Running Zeal Editor
-
-Launch using the helper script (defaults to `Release`, falls back to `Debug`):
+You can then open `build/vs2022/ZealEngine.sln` in Visual Studio 2022 (`ZealEditor` is configured as the startup project), or run directly:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/LaunchZeal.ps1
+# or directly:
+.\build\vs2022\bin\Release\ZealEditor.exe
 ```
 
-Or run the compiled executable directly:
+*(Tip: pass `-DZEAL_USE_PREBUILT_DEPS=ON` during configure if you want to reuse vendored Windows `.lib` files for Jolt/GLFW instead of building them from source.)*
 
-```powershell
-.\x64\Release\ZealEditor.exe
+### Linux (GCC or Clang + Ninja)
+
+#### Prerequisites
+* CMake >= 3.21, Ninja, GCC or Clang with C++17 support
+* OpenGL 4.6 drivers and development packages (e.g. on Debian/Ubuntu: `libglew-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxrandr-dev`, `libxinerama-dev`, `libxcursor-dev`, `libxi-dev`, `libwayland-dev`, `libxkbcommon-dev`)
+
+#### Configure & Build with Presets
+
+```bash
+# GCC + Ninja
+cmake --preset linux-gcc-release
+cmake --build --preset linux-gcc-release
+
+# Or Clang + Ninja
+cmake --preset linux-clang-release
+cmake --build --preset linux-clang-release
 ```
 
-### Verification & Diagnostic Flags
-You can run headless automated checks from the command line:
+Binaries are placed in `build/<preset>/bin/ZealEditor`.
+
+## Verification & Diagnostic Flags
 
 ```powershell
 # Verify OpenGL 4.6 Core, DSA, SSBO, and Compute Shaders
-.\x64\Debug\ZealEditor.exe --gl-test
+.\build\vs2022\bin\Debug\ZealEditor.exe --gl-test
 
 # Verify headless UI rendering
-.\x64\Debug\ZealEditor.exe --ui-preview
+.\build\vs2022\bin\Debug\ZealEditor.exe --ui-preview
 
 # Verify OpenGL 4.6, project creation/switching, and Starter live C++ script Play mode
-.\x64\Debug\ZealEditor.exe --project-workflow-test
+.\build\vs2022\bin\Debug\ZealEditor.exe --project-workflow-test
 ```
 
 ## Contributing

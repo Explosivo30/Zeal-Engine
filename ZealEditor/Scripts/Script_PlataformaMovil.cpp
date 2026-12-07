@@ -17,7 +17,7 @@ public:
     }
 
     void Start() override {
-        init = transform.localPosition;
+        init = transform.GetLocalPosition();
     }
 
     void Update(float deltaTime) override {
@@ -25,7 +25,7 @@ public:
         const Vector3 finalDestiny = init + direction.Normalized() * height;
 
         const float recorrido = (1.0f - std::cos(time * 2.0f)) * 0.5f;
-        transform.localPosition = Vector3::Lerp(init, finalDestiny, recorrido);
+        transform.SetLocalPosition(Vector3::Lerp(init, finalDestiny, recorrido));
 
     }
 };

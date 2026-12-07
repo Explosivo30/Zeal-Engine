@@ -7,8 +7,8 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_set>
-#include <windows.h>
 #include "../EngineRuntimeZeal/EngineAPI.h"
+#include "../EngineRuntimeZeal/Platform.h"
 
 using Json=nlohmann::json;
 namespace {
@@ -170,14 +170,7 @@ Json Read(const std::filesystem::path& path,const char* type,const char* legacyT
     return data;
 }
 void Write(const std::filesystem::path& path,const Json& data) {
-    if(!path.parent_path().empty())std::filesystem::create_directories(path.parent_path());
-    auto temp=path;temp+=".tmp";
-    {
-        std::ofstream out(temp,std::ios::binary|std::ios::trunc);
-        if(!out||!(out<<data.dump(2)<<'\n')||!out.flush())throw std::runtime_error("Could not write: "+path.string());
-    }
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Could not finish saving: "+path.string());
+    Zeal::Platform::WriteFileAtomic(path, data.dump(2) + "\n");
 }
 }
 

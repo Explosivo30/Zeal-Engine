@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include "../EngineRuntimeZeal/EngineAPI.h"
+#include "../EngineRuntimeZeal/Platform.h"
 
 std::map<std::string, ScriptFactory>& ScriptTypes() {
     static std::map<std::string, ScriptFactory> types;
@@ -127,13 +128,6 @@ void CreateScriptSource(const std::filesystem::path& project,const std::string& 
         "public:\n    using Component::Component;\n\n    void Start() override {\n    }\n\n"
         "    void Update(float deltaTime) override {\n    }\n};\n\n"
         "const bool registered = RegisterScript<Script_"+name+">(\""+name+"\");\n}\n";
-    FILE* output=nullptr;
-    if(_wfopen_s(&output,file.c_str(),L"wbx")!=0)
-        throw std::runtime_error("The file already exists or could not be created: "+file.string());
-    const bool written=std::fwrite(source.data(),1,source.size(),output)==source.size();
-    if(std::fclose(output)!=0||!written) {
-        std::filesystem::remove(file);
-        throw std::runtime_error("Could not save the script.");
-    }
+    Zeal::Platform::CreateFileExclusive(file, source);
 }
 

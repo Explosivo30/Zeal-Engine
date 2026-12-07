@@ -24,7 +24,7 @@ public:
         }
 
         const Vector3 velocity(movement.x, 0.f, -movement.y);
-        transform.localPosition += velocity * (speed * direction * deltaTime);
+        transform.SetLocalPosition(transform.GetLocalPosition() + velocity * (speed * direction * deltaTime));
     }
 
 private:

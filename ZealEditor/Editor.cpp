@@ -1,5 +1,3 @@
-#include <windows.h>
-#include <commdlg.h>
 #include <utility>
 #include "Editor.h"
 #include "ViewportInput.h"
@@ -19,8 +17,7 @@
 #include <unordered_set>
 #include <stdexcept>
 #include "../EngineRuntimeZeal/EngineAPI.h"
-#include <shellapi.h>
-#include <shlobj.h>
+#include "../EngineRuntimeZeal/Platform.h"
 #include "CollabCommand.h"
 
 #pragma comment(lib, "Comdlg32.lib")
@@ -173,15 +170,15 @@ void ConfigureEditorFonts() {
         io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf",15.5f,nullptr,latin);
     else io.Fonts->AddFontDefault();
     if(std::filesystem::exists("C:/Windows/Fonts/segoeuib.ttf")) {
-        ImFontConfig bold;strcpy_s(bold.Name,"EditorBold");
+        ImFontConfig bold;Zeal::Platform::CopyString(bold.Name,"EditorBold");
         io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf",15.5f,&bold,latin);
     }
     if(std::filesystem::exists("C:/Windows/Fonts/bahnschrift.ttf")) {
-        ImFontConfig display;strcpy_s(display.Name,"EditorDisplay");
+        ImFontConfig display;Zeal::Platform::CopyString(display.Name,"EditorDisplay");
         io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf",19.f,&display,latin);
     }
     if(std::filesystem::exists("C:/Windows/Fonts/tahoma.ttf")) {
-        ImFontConfig classic;strcpy_s(classic.Name,"BuyClassic");
+        ImFontConfig classic;Zeal::Platform::CopyString(classic.Name,"BuyClassic");
         io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/tahoma.ttf",15.f,&classic,latin);
     }
 }
@@ -326,38 +323,23 @@ Editor::Editor(AssetManager& a, Renderer& r,
     }
     camera.LookAt(glm::vec3(0,1,0));
     RestoreSceneView();
-    const auto name=scenePath.stem().string();strncpy_s(sceneName,name.c_str(),_TRUNCATE);
+    const auto name=scenePath.stem().string();Zeal::Platform::CopyString(sceneName,name);
     Log("Editor ready. Drag a model from Assets into the Scene view.");
-}
-namespace {
-constexpr wchar_t editorKey[] = L"Software\\ZealEngine\\Preferences";
-
-std::wstring ExternalEditor()
-{
-    wchar_t path[32768];
-    DWORD bytes = sizeof(path);
-    if (RegGetValueW(HKEY_CURRENT_USER, editorKey, L"CodeEditor", RRF_RT_REG_SZ, nullptr, path, &bytes) == ERROR_SUCCESS) return path;
-    return {};
-}
 }
 
 void Editor::OpenScript(const std::string& key) {
     const auto file=assets.Path(key);
     if(!std::filesystem::is_regular_file(file)) { Log("Script not found: "+key);return; }
-    const std::wstring editor = ExternalEditor();
-    if (!editor.empty()) {
-        const std::wstring argument = L"\"" + file.wstring() + L"\"";
-        if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", editor.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
+    const std::string& editorPref = ZealUI::Preferences().externalCodeEditor;
+    if (!editorPref.empty()) {
+        if (!Zeal::Platform::OpenFileWithApplication(file, std::filesystem::u8path(editorPref))) {
             Log("Could not launch the selected editor. Choose another under Edit > External Code Editor.");
         }
         return;
     }
-    const auto result=reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,nullptr,SW_SHOWNORMAL));
-    if(result==SE_ERR_NOASSOC) {
-        OPENASINFO options{file.c_str(),nullptr,OAIF_EXEC};
-        if(SUCCEEDED(SHOpenWithDialog(nullptr,&options)))return;
+    if (!Zeal::Platform::OpenFileWithApplication(file)) {
+        Log("Could not open "+key+" in the code editor.");
     }
-    if(result<=32)Log("Could not open "+key+" in the code editor.");
 }
 void Editor::Log(const std::string& text) {
     messages.push_back(text);
@@ -365,9 +347,7 @@ void Editor::Log(const std::string& text) {
 }
 namespace {
 void OpenUrlInBrowser(const std::string& url) {
-    if (url.empty()) return;
-    std::wstring wide(url.begin(), url.end());
-    ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    Zeal::Platform::OpenUrl(url);
 }
 } // namespace
 
@@ -1656,9 +1636,9 @@ void Editor::ReplaceScene(const std::filesystem::path& path,bool empty) {
         auto loaded=empty?Scene{}:Scene::Load(path);
         Remember();scene=std::move(loaded);selected=0;sceneThumbCaptured=false;
         preloadNeeded=interactiveLoading;loadCancelled=false;
-        if(empty){strcpy_s(sceneName,"Untitled");dirty=true;}
+        if(empty){Zeal::Platform::CopyString(sceneName,"Untitled");dirty=true;}
         else {
-            scenePath=path;const auto name=path.stem().string();strncpy_s(sceneName,name.c_str(),_TRUNCATE);
+            scenePath=path;const auto name=path.stem().string();Zeal::Platform::CopyString(sceneName,name);
             RestoreSceneView();
             if(!scene.objects.empty())selected=scene.objects.front().id;
             dirty=false;Log("Scene opened: "+path.filename().string());
@@ -1814,46 +1794,34 @@ void Editor::Shell() {
         if(ImGui::BeginMenu(TR("File", "Archivo"))) {
             if (ImGui::MenuItem(TR("New Project...", "Nuevo proyecto...")))
             {
-                wchar_t selectedPath[32768] = {};
-                OPENFILENAMEW dialog = {};
-                dialog.lStructSize = sizeof(dialog);
-                dialog.hwndOwner = GetActiveWindow();
-                dialog.lpstrTitle = L"New Zeal Project - choose a parent folder and project name";
-                dialog.lpstrFilter = L"Zeal Projects (*.zeal)\0*.zeal\0";
-                dialog.lpstrDefExt = L"zeal";
-                dialog.lpstrFile = selectedPath;
-                dialog.nMaxFile = ARRAYSIZE(selectedPath);
-                dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-
-                if (GetSaveFileNameW(&dialog)) {
-                    const std::filesystem::path selection(selectedPath);
-                    const std::filesystem::path name = selection.extension() == L".zeal" ? selection.stem() : selection.filename();
-                    RequestNewProject(selection.parent_path() / name);
-                } else if (const DWORD error = CommDlgExtendedError()) {
-                    Log("Could not open the new project dialog: " + std::to_string(error));
+                std::string dialogError;
+                const auto selection = Zeal::Platform::ShowSaveFileDialog(
+                    "New Zeal Project - choose a parent folder and project name",
+                    {"Zeal Projects (*.zeal)", "*.zeal"},
+                    "zeal",
+                    &dialogError);
+                if (selection) {
+                    const std::filesystem::path name = selection->extension() == ".zeal" ? selection->stem() : selection->filename();
+                    RequestNewProject(selection->parent_path() / name);
+                } else if (!dialogError.empty()) {
+                    Log("Could not open the new project dialog: " + dialogError);
                 }
             }
             if (ImGui::MenuItem(TR("Open Project...", "Abrir proyecto...")))
             {
-                wchar_t selectedPath[32768] = {};
-                OPENFILENAMEW dialog = {};
-                dialog.lStructSize = sizeof(dialog);
-                dialog.hwndOwner = GetActiveWindow();
-                dialog.lpstrTitle = L"Open Zeal Project";
-                dialog.lpstrFilter = L"Zeal Projects (*.zeal)\0*.zeal\0";
-                dialog.lpstrFile = selectedPath;
-                dialog.nMaxFile = ARRAYSIZE(selectedPath);
-                dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-
-                if (GetOpenFileNameW(&dialog))
+                std::string dialogError;
+                const auto selection = Zeal::Platform::ShowOpenFileDialog(
+                    "Open Zeal Project",
+                    {"Zeal Projects (*.zeal)", "*.zeal"},
+                    &dialogError);
+                if (selection)
                 {
-                    try { RequestProjectChange(selectedPath); }
+                    try { RequestProjectChange(*selection); }
                     catch (const std::exception& error) { Log(error.what()); }
                 }
-                else
+                else if (!dialogError.empty())
                 {
-                    const DWORD error = CommDlgExtendedError();
-                    if (error != 0) Log("Could not open the project picker: " + std::to_string(error));
+                    Log("Could not open the project picker: " + dialogError);
                 }
             }
             ImGui::Separator();
@@ -1867,24 +1835,26 @@ void Editor::Shell() {
         }
         if(ImGui::BeginMenu(TR("Edit", "Editar"))) {
             if (ImGui::BeginMenu(TR("External Code Editor", "Editor de código externo"))) {
-                const std::wstring editor = ExternalEditor();
-                if (!editor.empty()) ImGui::TextDisabled("%s", std::filesystem::path(editor).filename().u8string().c_str());
-                if (ImGui::MenuItem(TR("Windows Default", "Predeterminado de Windows"), nullptr, editor.empty()) && !editor.empty()) {
-                    if (RegDeleteKeyValueW(HKEY_CURRENT_USER, editorKey, L"CodeEditor") != ERROR_SUCCESS) Log("Could not reset the code editor preference.");
+                if (!prefs.externalCodeEditor.empty()) {
+                    ImGui::TextDisabled("%s", std::filesystem::u8path(prefs.externalCodeEditor).filename().u8string().c_str());
+                }
+                if (ImGui::MenuItem(TR("System Default", "Predeterminado del sistema"), nullptr, prefs.externalCodeEditor.empty()) &&
+                    !prefs.externalCodeEditor.empty()) {
+                    prefs.externalCodeEditor.clear();
+                    if (!prefs.Save()) Log("Could not reset the code editor preference.");
                 }
                 if (ImGui::MenuItem(TR("Choose Application...", "Elegir aplicación..."))) {
-                    wchar_t path[32768] = {};
-                    OPENFILENAMEW dialog = {};
-                    dialog.lStructSize = sizeof(dialog);
-                    dialog.hwndOwner = GetActiveWindow();
-                    dialog.lpstrFilter = L"Applications (*.exe)\0*.exe\0";
-                    dialog.lpstrTitle = L"Choose a code editor";
-                    dialog.lpstrFile = path;
-                    dialog.nMaxFile = ARRAYSIZE(path);
-                    dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
-                    if (GetOpenFileNameW(&dialog)) {
-                        const DWORD size = static_cast<DWORD>((wcslen(path) + 1) * sizeof(wchar_t));
-                        if (RegSetKeyValueW(HKEY_CURRENT_USER, editorKey, L"CodeEditor", REG_SZ, path, size) != ERROR_SUCCESS) Log("Could not save the code editor preference.");
+                    const auto selection = Zeal::Platform::ShowOpenFileDialog(
+                        "Choose a code editor",
+#if defined(_WIN32)
+                        {"Applications (*.exe)", "*.exe"}
+#else
+                        {"All Files (*)", "*"}
+#endif
+                    );
+                    if (selection) {
+                        prefs.externalCodeEditor = selection->u8string();
+                        if (!prefs.Save()) Log("Could not save the code editor preference.");
                     }
                 }
                 ImGui::EndMenu();
@@ -2441,7 +2411,7 @@ void Editor::Inspector() {
         ImGui::SameLine(0.0f, 6.0f);
 
         char name[128];
-        strncpy_s(name, object->name.c_str(), _TRUNCATE);
+        Zeal::Platform::CopyString(name, object->name);
         const float actionBtnsW = 28.0f * 2.0f + 4.0f + 6.0f;
         ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - actionBtnsW));
         const bool renamed = ImGui::InputText("##ObjectName", name, sizeof(name));
@@ -3170,9 +3140,8 @@ void Editor::Assets() {
                     e.kind == AssetKind::Scene ? TR("Open Scene", "Abrir escena") :
                     TR("Open Script", "Abrir script");
                 if (ImGui::MenuItem(actionText)) activateAsset();
-                if (e.key != "builtin:cube" && ImGui::MenuItem(TR("Show in Explorer", "Mostrar en el Explorador"))) {
-                    const std::wstring arg = L"/select,\"" + assets.Path(e.key).wstring() + L"\"";
-                    ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+                if (e.key != "builtin:cube" && ImGui::MenuItem(TR("Show in File Manager", "Mostrar en el explorador"))) {
+                    Zeal::Platform::RevealInFileManager(assets.Path(e.key));
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(TR("Refresh Assets", "Actualizar recursos"))) {

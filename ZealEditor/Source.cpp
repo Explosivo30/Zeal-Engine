@@ -1,5 +1,4 @@
 
-#include <windows.h>
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -19,6 +18,7 @@
 
 #include "Project.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
+#include "../EngineRuntimeZeal/Platform.h"
 
 namespace {
 void LoadEditorLayout(const std::filesystem::path& path)
@@ -45,16 +45,21 @@ void LoadEditorLayout(const std::filesystem::path& path)
 }
 
 std::filesystem::path ExecutableFolder() {
-    wchar_t path[32768];
-    const DWORD n=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
-    if(!n||n==std::size(path))throw std::runtime_error("Could not locate the executable.");
-    return std::filesystem::path(std::wstring(path,n)).parent_path();
+    return Zeal::Platform::ExecutableDirectory();
 }
 std::filesystem::path FindProject() {
     const auto exe=ExecutableFolder();
-    const auto project=exe.parent_path().parent_path()/"ZealEditor";
-    if(std::filesystem::exists(project/"ZealEditor.vcxproj")&&std::filesystem::exists(project/"Shaders/Scene.vert"))
-        return project; // Keep authoring data outside disposable build folders.
+    std::filesystem::path probe = exe;
+    for (int depth = 0; depth < 5; ++depth) {
+        const auto editorDir = probe / "ZealEditor";
+        if (std::filesystem::exists(editorDir / "Shaders/Scene.vert") &&
+            (std::filesystem::exists(editorDir / "ZealEditor.vcxproj") ||
+             std::filesystem::exists(probe / "CMakeLists.txt"))) {
+            return editorDir; // Keep authoring data outside disposable build folders.
+        }
+        if (!probe.has_parent_path() || probe.parent_path() == probe) break;
+        probe = probe.parent_path();
+    }
     for(const auto& candidate : {exe,std::filesystem::current_path()}) {
         if(std::filesystem::exists(candidate/"Shaders/Scene.vert"))return candidate;
     }
@@ -185,7 +190,7 @@ int main(int argc,char** argv) {
             requestedProject = argv[++i];
         }
     }
-    if(!smoke&&!loadingTest&&!uiPreview)FreeConsole();
+    if(!smoke&&!loadingTest&&!uiPreview)Zeal::Platform::HideConsoleWindow();
     try {
 
         const std::filesystem::path root = FindProject();
@@ -250,7 +255,7 @@ int main(int argc,char** argv) {
             return 0;
         }
         if (projectWorkflowTest) {
-            const std::filesystem::path output = validation / std::to_string(GetTickCount64());
+            const std::filesystem::path output = validation / std::to_string(Zeal::Platform::MonotonicMilliseconds());
             RunOpenGL46Tests(initialRenderer);
             RunProjectChangeTests(initialEditor, output);
             RunLivePlayTest(initialEditor, true);
@@ -327,7 +332,7 @@ int main(int argc,char** argv) {
         return 0;
     }catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';
-        if(!smoke&&!loadingTest&&!uiPreview)MessageBoxA(nullptr,e.what(),"Zeal Engine - Error",MB_OK|MB_ICONERROR);
+        if(!smoke&&!loadingTest&&!uiPreview)Zeal::Platform::ShowErrorDialog("Zeal Engine - Error",e.what());
         return 1;
     }
 }

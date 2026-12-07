@@ -108,6 +108,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>Shell32.lib;Comdlg32.lib;Ole32.lib;User32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -124,11 +125,13 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>Shell32.lib;Comdlg32.lib;Ole32.lib;User32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="EngineAPI.h" />
     <ClInclude Include="EngineExport.h" />
+    <ClInclude Include="Platform.h" />
     <ClInclude Include="Transform.h" />
     <ClInclude Include="Polar.h" />
     <ClInclude Include="Quaternion.h" />
@@ -137,6 +140,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="EngineAPI.cpp" />
+    <ClCompile Include="Platform.cpp" />
     <ClCompile Include="Transform.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -18,36 +18,33 @@ struct GameObjectReference
 };
 
 // Resolve by ID: adding another GameObject can relocate the scene's object array.
-#ifdef ZEAL_SCRIPT_MODULE
-#define ZEAL_SCRIPT_HOST __declspec(dllimport)
+#if defined(_WIN32) || defined(__CYGWIN__)
+    #ifdef ZEAL_SCRIPT_MODULE
+        #define ZEAL_SCRIPT_HOST __declspec(dllimport)
+    #else
+        #define ZEAL_SCRIPT_HOST __declspec(dllexport)
+    #endif
+#elif defined(__GNUC__) || defined(__clang__)
+    #define ZEAL_SCRIPT_HOST __attribute__((visibility("default")))
 #else
-#define ZEAL_SCRIPT_HOST __declspec(dllexport)
+    #define ZEAL_SCRIPT_HOST
 #endif
 class ScriptTransform {
 public:
     ZEAL_SCRIPT_HOST std::optional<ScriptTransform> FindTransform(GameObjectReference target) const;
     ScriptTransform(Scene& scene, uint32_t owner) : scene(scene), owner(owner) {}
     ZEAL_SCRIPT_HOST ScriptGameObject GetGameObject() const;
-    __declspec(property(get = GetGameObject)) ScriptGameObject gameObject;
-
 
     ZEAL_SCRIPT_HOST Vector3 GetPosition() const;
     ZEAL_SCRIPT_HOST void SetPosition(const Vector3& value);
-        ZEAL_SCRIPT_HOST Vector3 GetLocalPosition() const;
+    ZEAL_SCRIPT_HOST Vector3 GetLocalPosition() const;
     ZEAL_SCRIPT_HOST void SetLocalPosition(const Vector3& value);
-    __declspec(property(get=GetPosition, put=SetPosition)) Vector3 position;
-    __declspec(property(get=GetLocalPosition, put=SetLocalPosition)) Vector3 localPosition;
-
 
     ZEAL_SCRIPT_HOST Vector3 GetLocalRotation() const;
     ZEAL_SCRIPT_HOST void SetLocalRotation(const Vector3& value);
-    __declspec(property(get=GetLocalRotation, put=SetLocalRotation)) Vector3 localRotation;
-
 
     ZEAL_SCRIPT_HOST Vector3 GetLocalScale() const;
     ZEAL_SCRIPT_HOST void SetLocalScale(const Vector3& value);
-    __declspec(property(get=GetLocalScale, put=SetLocalScale)) Vector3 localScale;
-
 
     ZEAL_SCRIPT_HOST void Rotate(float xDegrees, float yDegrees, float zDegrees);
 private:
@@ -64,25 +61,19 @@ public:
     ZEAL_SCRIPT_HOST bool IsValid() const;
 
     ZEAL_SCRIPT_HOST std::string GetName() const;
-    ZEAL_SCRIPT_HOST void SetName(const std::string& value); 
-    __declspec(property(get = GetName, put = SetName)) std::string name;
+    ZEAL_SCRIPT_HOST void SetName(const std::string& value);
 
     ZEAL_SCRIPT_HOST std::string GetTag() const;
     ZEAL_SCRIPT_HOST void SetTag(const std::string& value);
-    __declspec(property(get = GetTag, put = SetTag)) std::string tag;
-
 
     ZEAL_SCRIPT_HOST bool CompareTag(const std::string& value) const;
 
     ZEAL_SCRIPT_HOST bool IsActiveSelf() const;
     ZEAL_SCRIPT_HOST bool IsActiveInHierarchy() const;
 
-
     ZEAL_SCRIPT_HOST void SetActive(bool value);
 
-
     ZEAL_SCRIPT_HOST ScriptTransform GetTransform() const;
-    __declspec(property(get = GetTransform)) ScriptTransform transform;
 
 private:
     Scene& scene;

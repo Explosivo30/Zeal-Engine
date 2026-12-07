@@ -13,9 +13,9 @@ public:
         std::optional<ScriptTransform> destino = transform.FindTransform(puerta);
         if (!destino.has_value()) return;
 
-        Vector3 posicion = destino->localPosition;
+        Vector3 posicion = destino->GetLocalPosition();
         posicion.y += 2.0f;
-        destino->localPosition = posicion;
+        destino->SetLocalPosition(posicion);
     }
 
 private:

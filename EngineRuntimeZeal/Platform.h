@@ -1,0 +1,104 @@
+#pragma once
+
+#include "EngineExport.h"
+
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <optional>
+#include <string>
+
+namespace Zeal::Platform {
+
+class ENGINE_API DynamicLibrary {
+public:
+    DynamicLibrary() = default;
+    ~DynamicLibrary();
+
+    DynamicLibrary(const DynamicLibrary&) = delete;
+    DynamicLibrary& operator=(const DynamicLibrary&) = delete;
+
+    DynamicLibrary(DynamicLibrary&& other) noexcept;
+    DynamicLibrary& operator=(DynamicLibrary&& other) noexcept;
+
+    bool Load(const std::filesystem::path& path, std::string* outError = nullptr);
+    void Unload();
+    bool IsLoaded() const noexcept { return handle != nullptr; }
+    void* GetSymbol(const char* symbolName) const;
+
+    template <typename Fn>
+    Fn GetFunction(const char* symbolName) const {
+        return reinterpret_cast<Fn>(GetSymbol(symbolName));
+    }
+
+    static const char* SharedLibraryExtension() noexcept;
+
+private:
+    void* handle = nullptr;
+};
+
+struct FileDialogFilter {
+    const char* description = "All Files";
+    const char* pattern = "*"; // e.g. "*.zeal" or "*.exe"
+};
+
+// Atomic file replacement: writes to "<path>.tmp", flushes, and atomically replaces <path>.
+ENGINE_API void WriteFileAtomic(const std::filesystem::path& path, const std::string& content);
+
+// Creates a new file exclusively; throws if the file already exists or cannot be written.
+ENGINE_API void CreateFileExclusive(const std::filesystem::path& path, const std::string& content);
+
+// Returns OS-standard per-user config directory (e.g. %APPDATA%/ZealEngine or ~/.config/ZealEngine).
+ENGINE_API std::filesystem::path UserConfigDirectory();
+
+// Returns the JSON preferences file path inside UserConfigDirectory().
+ENGINE_API std::filesystem::path PreferencesFilePath();
+
+// Executable location and process/timing utilities.
+ENGINE_API std::filesystem::path ExecutablePath();
+ENGINE_API std::filesystem::path ExecutableDirectory();
+ENGINE_API std::uint64_t ProcessId();
+ENGINE_API std::uint64_t MonotonicMilliseconds();
+
+// Desktop / OS integration helpers.
+ENGINE_API void HideConsoleWindow();
+ENGINE_API void ShowErrorDialog(const std::string& title, const std::string& message);
+ENGINE_API bool OpenUrl(const std::string& url);
+ENGINE_API bool OpenFileWithApplication(const std::filesystem::path& file,
+                                        const std::filesystem::path& application = {});
+ENGINE_API bool RevealInFileManager(const std::filesystem::path& path);
+
+// Native file picker dialogs (returns std::nullopt if cancelled; sets outError on failure).
+ENGINE_API std::optional<std::filesystem::path> ShowOpenFileDialog(
+    const std::string& title,
+    const FileDialogFilter& filter,
+    std::string* outError = nullptr);
+
+ENGINE_API std::optional<std::filesystem::path> ShowSaveFileDialog(
+    const std::string& title,
+    const FileDialogFilter& filter,
+    const std::string& defaultExtension = {},
+    std::string* outError = nullptr);
+
+// Portable bounded string copy (replaces MSVC-only strcpy_s / strncpy_s).
+template <std::size_t N>
+inline void CopyString(char (&destination)[N], const char* source) {
+    static_assert(N > 0, "Destination buffer must be non-empty.");
+    if (!source) {
+        destination[0] = '\0';
+        return;
+    }
+    const std::size_t length = std::strlen(source);
+    const std::size_t count = length < (N - 1) ? length : (N - 1);
+    if (count > 0) {
+        std::memcpy(destination, source, count);
+    }
+    destination[count] = '\0';
+}
+
+template <std::size_t N>
+inline void CopyString(char (&destination)[N], const std::string& source) {
+    CopyString(destination, source.c_str());
+}
+
+} // namespace Zeal::Platform

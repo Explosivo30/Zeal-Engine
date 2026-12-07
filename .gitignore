@@ -426,6 +426,8 @@ FodyWeavers.xsd
 #*.lscache
 
 # Zeal build outputs and local editor layout
+/build/
+/out/
 /x64/
 /EngineRuntimeZeal/x64/
 /ZealEditor/x64/

@@ -1,10 +1,12 @@
 #pragma once
+#include "../EngineRuntimeZeal/Platform.h"
 #include <imgui.h>
-#include <windows.h>
+#include <json.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 namespace ZealUI {
@@ -31,6 +33,7 @@ struct EditorPreferences {
     float surfaceLift = 0.0f;                 // -0.025 .. +0.055 background brightness adjustment
     float rounding = 5.0f;                    // 2 .. 8 px
     float thumbnailSize = 96.0f;              // 64 .. 160 px
+    std::string externalCodeEditor;           // Optional custom code editor executable path (UTF-8)
     bool loaded = false;
 
     static ImVec4 PresetAccent(ThemePreset preset) {
@@ -52,63 +55,63 @@ struct EditorPreferences {
         }
     }
 
-    static constexpr const wchar_t* RegPath = L"Software\\ZealEngine\\Preferences";
-
     void Load() {
         loaded = true;
-        auto readDword = [](const wchar_t* name, DWORD fallback) -> DWORD {
-            DWORD value = fallback;
-            DWORD bytes = sizeof(value);
-            if (RegGetValueW(HKEY_CURRENT_USER, RegPath, name, RRF_RT_REG_DWORD, nullptr, &value, &bytes) == ERROR_SUCCESS) {
-                return value;
+        try {
+            const auto path = Zeal::Platform::PreferencesFilePath();
+            if (!std::filesystem::is_regular_file(path)) return;
+            std::ifstream in(path);
+            if (!in) return;
+            const auto data = nlohmann::json::parse(in);
+            if (!data.is_object()) return;
+
+            const std::string lang = data.value("language", std::string("en"));
+            language = (lang == "es") ? EditorLanguage::Spanish : EditorLanguage::English;
+
+            const int preset = data.value("themePreset", 0);
+            if (preset >= 0 && preset <= static_cast<int>(ThemePreset::Custom)) {
+                themePreset = static_cast<ThemePreset>(preset);
             }
-            return fallback;
-        };
 
-        const DWORD lang = readDword(L"UILanguage", 0);
-        language = (lang == 1) ? EditorLanguage::Spanish : EditorLanguage::English;
+            if (themePreset == ThemePreset::Custom && data.contains("accent") &&
+                data["accent"].is_array() && data["accent"].size() >= 3) {
+                accent = {
+                    std::clamp(data["accent"][0].get<float>(), 0.05f, 1.0f),
+                    std::clamp(data["accent"][1].get<float>(), 0.05f, 1.0f),
+                    std::clamp(data["accent"][2].get<float>(), 0.05f, 1.0f),
+                    1.0f
+                };
+            } else {
+                accent = PresetAccent(themePreset);
+            }
 
-        const DWORD preset = readDword(L"ThemePreset", 0);
-        if (preset <= static_cast<DWORD>(ThemePreset::Custom)) {
-            themePreset = static_cast<ThemePreset>(preset);
+            surfaceLift = std::clamp(data.value("surfaceLift", 0.0f), -0.025f, 0.055f);
+            rounding = std::clamp(data.value("rounding", 5.0f), 2.0f, 8.0f);
+            thumbnailSize = std::clamp(data.value("thumbnailSize", 96.0f), 64.0f, 160.0f);
+            externalCodeEditor = data.value("externalCodeEditor", std::string());
+        } catch (...) {
+            // Fall back silently to defaults if the preferences file is corrupt or unreadable.
         }
-
-        if (themePreset == ThemePreset::Custom) {
-            const DWORD r = readDword(L"AccentR", 209);
-            const DWORD g = readDword(L"AccentG", 26);
-            const DWORD b = readDword(L"AccentB", 48);
-            accent = {
-                std::clamp(static_cast<float>(r) / 255.0f, 0.05f, 1.0f),
-                std::clamp(static_cast<float>(g) / 255.0f, 0.05f, 1.0f),
-                std::clamp(static_cast<float>(b) / 255.0f, 0.05f, 1.0f),
-                1.0f
-            };
-        } else {
-            accent = PresetAccent(themePreset);
-        }
-
-        const DWORD liftEncoded = readDword(L"SurfaceLift", 50); // 50 = 0.0f
-        surfaceLift = std::clamp((static_cast<float>(liftEncoded) - 50.0f) * 0.001f, -0.025f, 0.055f);
-
-        const DWORD roundEncoded = readDword(L"Rounding", 5);
-        rounding = std::clamp(static_cast<float>(roundEncoded), 2.0f, 8.0f);
-
-        const DWORD thumbEncoded = readDword(L"ThumbnailSize", 96);
-        thumbnailSize = std::clamp(static_cast<float>(thumbEncoded), 64.0f, 160.0f);
     }
 
-    void Save() const {
-        auto writeDword = [](const wchar_t* name, DWORD value) {
-            RegSetKeyValueW(HKEY_CURRENT_USER, RegPath, name, REG_DWORD, &value, sizeof(value));
-        };
-        writeDword(L"UILanguage", static_cast<DWORD>(language));
-        writeDword(L"ThemePreset", static_cast<DWORD>(themePreset));
-        writeDword(L"AccentR", static_cast<DWORD>(std::clamp(std::lround(accent.x * 255.0f), 0L, 255L)));
-        writeDword(L"AccentG", static_cast<DWORD>(std::clamp(std::lround(accent.y * 255.0f), 0L, 255L)));
-        writeDword(L"AccentB", static_cast<DWORD>(std::clamp(std::lround(accent.z * 255.0f), 0L, 255L)));
-        writeDword(L"SurfaceLift", static_cast<DWORD>(std::clamp(std::lround(surfaceLift * 1000.0f + 50.0f), 0L, 200L)));
-        writeDword(L"Rounding", static_cast<DWORD>(std::clamp(std::lround(rounding), 2L, 8L)));
-        writeDword(L"ThumbnailSize", static_cast<DWORD>(std::clamp(std::lround(thumbnailSize), 64L, 160L)));
+    bool Save() const {
+        try {
+            const nlohmann::json data = {
+                {"format", "zeal-preferences"},
+                {"version", 1},
+                {"language", language == EditorLanguage::Spanish ? "es" : "en"},
+                {"themePreset", static_cast<int>(themePreset)},
+                {"accent", {accent.x, accent.y, accent.z}},
+                {"surfaceLift", surfaceLift},
+                {"rounding", rounding},
+                {"thumbnailSize", thumbnailSize},
+                {"externalCodeEditor", externalCodeEditor}
+            };
+            Zeal::Platform::WriteFileAtomic(Zeal::Platform::PreferencesFilePath(), data.dump(2) + "\n");
+            return true;
+        } catch (...) {
+            return false;
+        }
     }
 };
 

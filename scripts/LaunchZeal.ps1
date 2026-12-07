@@ -13,22 +13,26 @@ Write-Host "=========================================" -ForegroundColor Red
 Write-Host "         ZEAL ENGINE LAUNCHER            " -ForegroundColor White
 Write-Host "=========================================" -ForegroundColor Red
 
-# 3. Localizar el ejecutable del Editor
-$exe = Join-Path $root "x64\$Configuration\ZealEditor.exe"
-
-if (-not (Test-Path $exe)) {
-    # Intentar buscar en Release o Debug alternativo
-    $alt = if ($Configuration -eq "Release") { "Debug" } else { "Release" }
-    $altExe = Join-Path $root "x64\$alt\ZealEditor.exe"
-    if (Test-Path $altExe) {
-        $exe = $altExe
-        $Configuration = $alt
+# 3. Localizar el ejecutable del Editor (CMake build/vs2022/bin o solucion legacy x64)
+$alt = if ($Configuration -eq "Release") { "Debug" } else { "Release" }
+$candidates = @(
+    @{ Path = (Join-Path $root "build\vs2022\bin\$Configuration\ZealEditor.exe"); Config = $Configuration },
+    @{ Path = (Join-Path $root "x64\$Configuration\ZealEditor.exe"); Config = $Configuration },
+    @{ Path = (Join-Path $root "build\vs2022\bin\$alt\ZealEditor.exe"); Config = $alt },
+    @{ Path = (Join-Path $root "x64\$alt\ZealEditor.exe"); Config = $alt }
+)
+$exe = $null
+foreach ($candidate in $candidates) {
+    if (Test-Path $candidate.Path) {
+        $exe = $candidate.Path
+        $Configuration = $candidate.Config
+        break
     }
 }
 
-if (-not (Test-Path $exe)) {
-    Write-Host "[ERROR] No se encontro el ejecutable en: $exe" -ForegroundColor Red
-    Write-Host "Compila la solucion ZealEngine.sln en Visual Studio primero." -ForegroundColor Yellow
+if (-not $exe) {
+    Write-Host "[ERROR] No se encontro ZealEditor.exe en build\vs2022\bin ni en x64." -ForegroundColor Red
+    Write-Host "Compila con: cmake --preset windows-vs2022 && cmake --build --preset windows-vs2022-release" -ForegroundColor Yellow
     exit 1
 }
 

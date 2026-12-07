@@ -1,7 +1,7 @@
 #include "Assets.h"
+#include "../EngineRuntimeZeal/Platform.h"
 #include <stb_image.h>
 #include <json.hpp>
-#include <windows.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -259,15 +259,9 @@ void AssetManager::SetNormalsMode(const std::string& mesh,NormalsMode mode) {
     const auto modelPath=Path(mesh);
     if(Lower(modelPath.extension().string())!=".obj"||!std::filesystem::is_regular_file(modelPath))
         throw std::runtime_error("Select an existing OBJ model.");
-    auto path=modelPath;path+=".import";auto temporary=path;temporary+=".tmp";
+    auto path=modelPath;path+=".import";
     const nlohmann::json data={{"version",1},{"normals",mode==NormalsMode::Smooth?"smooth":"preserve"}};
-    {
-        std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
-        if(!out||!(out<<data.dump(2)<<'\n')||!out.flush())
-            throw std::runtime_error("Could not save model import settings.");
-    }
-    if(!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Could not finish importing the model.");
+    Zeal::Platform::WriteFileAtomic(path, data.dump(2) + "\n");
     meshes.erase(mesh);failedMeshes.erase(mesh);normalsModes[mesh]=mode;
 }
 void AssetManager::Scan() {

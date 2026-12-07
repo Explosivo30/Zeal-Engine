@@ -1,0 +1,347 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(ZealEngine VERSION 0.2.0 LANGUAGES C CXX)
+
+# ------------------------------------------------------------------------------
+# Global C++17 & Toolchain Configuration
+# ------------------------------------------------------------------------------
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Keep Visual Studio / Xcode folder organization tidy
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+# Use dynamic CRT (/MD and /MDd) across all targets on MSVC
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+endif()
+
+# Place executables and shared libraries together so ZealEditor finds EngineRuntimeZeal.dll
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+option(ZEAL_USE_PREBUILT_DEPS "Use vendored prebuilt Windows .lib files for Jolt and GLFW instead of building from source" OFF)
+
+# ------------------------------------------------------------------------------
+# Threads & OpenGL
+# ------------------------------------------------------------------------------
+find_package(Threads REQUIRED)
+find_package(OpenGL REQUIRED)
+
+# ------------------------------------------------------------------------------
+# Third-Party Dependencies
+# ------------------------------------------------------------------------------
+set(ZEAL_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies")
+
+# --- GLFW ---
+if(WIN32 AND ZEAL_USE_PREBUILT_DEPS
+   AND EXISTS "${ZEAL_DEPS_DIR}/GLFW/lib-vc2022/glfw3.lib"
+   AND EXISTS "${ZEAL_DEPS_DIR}/GLFW/lib-vc2022-debug/glfw3.lib")
+    add_library(zeal_glfw STATIC IMPORTED)
+    set_target_properties(zeal_glfw PROPERTIES
+        IMPORTED_LOCATION_DEBUG "${ZEAL_DEPS_DIR}/GLFW/lib-vc2022-debug/glfw3.lib"
+        IMPORTED_LOCATION_RELEASE "${ZEAL_DEPS_DIR}/GLFW/lib-vc2022/glfw3.lib"
+        IMPORTED_LOCATION_RELWITHDEBINFO "${ZEAL_DEPS_DIR}/GLFW/lib-vc2022/glfw3.lib"
+        IMPORTED_LOCATION_MINSIZEREL "${ZEAL_DEPS_DIR}/GLFW/lib-vc2022/glfw3.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${ZEAL_DEPS_DIR}/GLFW/include"
+    )
+else()
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+    set(USE_MSVC_RUNTIME_LIBRARY_DLL ON CACHE BOOL "" FORCE)
+    add_subdirectory("${ZEAL_DEPS_DIR}/GLFW/source/glfw-3.3.9" "${CMAKE_BINARY_DIR}/deps/glfw" EXCLUDE_FROM_ALL)
+    set_target_properties(glfw PROPERTIES FOLDER "Dependencies")
+    add_library(zeal_glfw ALIAS glfw)
+endif()
+
+# --- GLEW ---
+if(WIN32)
+    add_library(zeal_glew UNKNOWN IMPORTED)
+    set_target_properties(zeal_glew PROPERTIES
+        IMPORTED_LOCATION "${ZEAL_DEPS_DIR}/GLEW/lib/glew32.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${ZEAL_DEPS_DIR}/GLEW/include"
+    )
+else()
+    find_package(GLEW REQUIRED)
+    add_library(zeal_glew ALIAS GLEW::GLEW)
+endif()
+
+# --- JoltPhysics ---
+if(WIN32 AND ZEAL_USE_PREBUILT_DEPS
+   AND EXISTS "${ZEAL_DEPS_DIR}/JoltPhysics/lib/Debug/Jolt.lib"
+   AND EXISTS "${ZEAL_DEPS_DIR}/JoltPhysics/lib/Release/Jolt.lib")
+    add_library(zeal_jolt STATIC IMPORTED)
+    set_target_properties(zeal_jolt PROPERTIES
+        IMPORTED_LOCATION_DEBUG "${ZEAL_DEPS_DIR}/JoltPhysics/lib/Debug/Jolt.lib"
+        IMPORTED_LOCATION_RELEASE "${ZEAL_DEPS_DIR}/JoltPhysics/lib/Release/Jolt.lib"
+        IMPORTED_LOCATION_RELWITHDEBINFO "${ZEAL_DEPS_DIR}/JoltPhysics/lib/Release/Jolt.lib"
+        IMPORTED_LOCATION_MINSIZEREL "${ZEAL_DEPS_DIR}/JoltPhysics/lib/Release/Jolt.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${ZEAL_DEPS_DIR}/JoltPhysics"
+        INTERFACE_COMPILE_DEFINITIONS "JPH_CROSS_PLATFORM_DETERMINISTIC"
+    )
+else()
+    set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+    set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+    set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+    set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+    set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+    set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+    set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+    set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+    set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+    set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
+    set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+    set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
+    set(USE_SSE4_1 OFF CACHE BOOL "" FORCE)
+    set(USE_SSE4_2 OFF CACHE BOOL "" FORCE)
+    set(USE_AVX OFF CACHE BOOL "" FORCE)
+    set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+    set(USE_AVX512 OFF CACHE BOOL "" FORCE)
+    set(USE_LZCNT OFF CACHE BOOL "" FORCE)
+    set(USE_TZCNT OFF CACHE BOOL "" FORCE)
+    set(USE_F16C OFF CACHE BOOL "" FORCE)
+    set(USE_FMADD OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${ZEAL_DEPS_DIR}/JoltPhysics/Build" "${CMAKE_BINARY_DIR}/deps/jolt" EXCLUDE_FROM_ALL)
+    set_target_properties(Jolt PROPERTIES FOLDER "Dependencies")
+    add_library(zeal_jolt ALIAS Jolt)
+endif()
+
+# --- ImGui + ImGuizmo ---
+add_library(zeal_imgui STATIC
+    "${ZEAL_DEPS_DIR}/ImGui/imgui.cpp"
+    "${ZEAL_DEPS_DIR}/ImGui/imgui_draw.cpp"
+    "${ZEAL_DEPS_DIR}/ImGui/imgui_tables.cpp"
+    "${ZEAL_DEPS_DIR}/ImGui/imgui_widgets.cpp"
+    "${ZEAL_DEPS_DIR}/ImGui/backends/imgui_impl_glfw.cpp"
+    "${ZEAL_DEPS_DIR}/ImGui/backends/imgui_impl_opengl3.cpp"
+    "${ZEAL_DEPS_DIR}/ImGuizmo/ImGuizmo.cpp"
+)
+target_include_directories(zeal_imgui PUBLIC
+    "${ZEAL_DEPS_DIR}/ImGui"
+    "${ZEAL_DEPS_DIR}/ImGui/backends"
+    "${ZEAL_DEPS_DIR}/ImGuizmo"
+)
+target_link_libraries(zeal_imgui PUBLIC zeal_glfw OpenGL::GL)
+if(MSVC)
+    target_compile_options(zeal_imgui PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(zeal_imgui PRIVATE -w)
+endif()
+set_target_properties(zeal_imgui PROPERTIES FOLDER "Dependencies")
+
+# ------------------------------------------------------------------------------
+# EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
+# ------------------------------------------------------------------------------
+set(ZEAL_RUNTIME_SOURCES
+    EngineRuntimeZeal/EngineAPI.cpp
+    EngineRuntimeZeal/Platform.cpp
+    EngineRuntimeZeal/Transform.cpp
+)
+set(ZEAL_RUNTIME_HEADERS
+    EngineRuntimeZeal/EngineAPI.h
+    EngineRuntimeZeal/EngineExport.h
+    EngineRuntimeZeal/Platform.h
+    EngineRuntimeZeal/Polar.h
+    EngineRuntimeZeal/Quaternion.h
+    EngineRuntimeZeal/Transform.h
+    EngineRuntimeZeal/Vector2.h
+    EngineRuntimeZeal/Vector3.h
+)
+
+add_library(EngineRuntimeZeal SHARED
+    ${ZEAL_RUNTIME_SOURCES}
+    ${ZEAL_RUNTIME_HEADERS}
+)
+target_include_directories(EngineRuntimeZeal PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/EngineRuntimeZeal"
+    "${ZEAL_DEPS_DIR}/GLM/include"
+)
+target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
+
+if(WIN32)
+    target_compile_definitions(EngineRuntimeZeal PRIVATE
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(EngineRuntimeZeal PRIVATE Shell32 Comdlg32 Ole32 User32)
+else()
+    target_link_libraries(EngineRuntimeZeal PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+endif()
+
+if(MSVC)
+    target_compile_options(EngineRuntimeZeal PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(EngineRuntimeZeal PRIVATE -Wall -Wextra)
+    set_target_properties(EngineRuntimeZeal PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+    )
+endif()
+
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/EngineRuntimeZeal" FILES
+    ${ZEAL_RUNTIME_SOURCES}
+    ${ZEAL_RUNTIME_HEADERS}
+)
+
+# ------------------------------------------------------------------------------
+# ZealEditor (Main 3D Editor Application)
+# ------------------------------------------------------------------------------
+file(GLOB ZEAL_EDITOR_SCRIPTS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Scripts/*.cpp"
+)
+
+set(ZEAL_EDITOR_SOURCES
+    ZealEditor/Assets.cpp
+    ZealEditor/CollabClient.cpp
+    ZealEditor/CollabCommand.cpp
+    ZealEditor/CollabFrame.cpp
+    ZealEditor/CollabPeerBridge.cpp
+    ZealEditor/CollabServer.cpp
+    ZealEditor/Component.cpp
+    ZealEditor/Editor.cpp
+    ZealEditor/Input.cpp
+    ZealEditor/LightManager.cpp
+    ZealEditor/LiveScripts.cpp
+    ZealEditor/Model.cpp
+    ZealEditor/Physics.cpp
+    ZealEditor/PhysicsTests.cpp
+    ZealEditor/Project.cpp
+    ZealEditor/Renderer.cpp
+    ZealEditor/Scene.cpp
+    ZealEditor/Source.cpp
+    ZealEditor/Stb.cpp
+    ZealEditor/Validation.cpp
+    ZealEditor/ViewportInput.cpp
+    ${ZEAL_EDITOR_SCRIPTS}
+)
+
+set(ZEAL_EDITOR_HEADERS
+    ZealEditor/Assets.h
+    ZealEditor/CollabClient.h
+    ZealEditor/CollabCommand.h
+    ZealEditor/CollabFrame.h
+    ZealEditor/CollabPeerBridge.h
+    ZealEditor/CollabServer.h
+    ZealEditor/Component.h
+    ZealEditor/Editor.h
+    ZealEditor/EditorPreferences.h
+    ZealEditor/Input.h
+    ZealEditor/InputState.h
+    ZealEditor/LightManager.h
+    ZealEditor/LiveScripts.h
+    ZealEditor/Model.h
+    ZealEditor/Physics.h
+    ZealEditor/Project.h
+    ZealEditor/RebelUI.h
+    ZealEditor/Renderer.h
+    ZealEditor/Scene.h
+    ZealEditor/Validation.h
+    ZealEditor/ViewportInput.h
+)
+
+set(ZEAL_EDITOR_SHADERS
+    ZealEditor/Shaders/Color.glsl
+    ZealEditor/Shaders/Grid.frag
+    ZealEditor/Shaders/Grid.vert
+    ZealEditor/Shaders/Scene.frag
+    ZealEditor/Shaders/Scene.vert
+)
+
+add_executable(ZealEditor
+    ${ZEAL_EDITOR_SOURCES}
+    ${ZEAL_EDITOR_HEADERS}
+    ${ZEAL_EDITOR_SHADERS}
+)
+
+# Export host symbols (generates ZealEditor.lib on Windows and -rdynamic on Linux)
+# and place ZealEditor.lib alongside ZealEditor.exe for LiveScripts::Build.
+set_target_properties(ZealEditor PROPERTIES
+    ENABLE_EXPORTS ON
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ZealEditor>"
+)
+
+target_include_directories(ZealEditor PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor"
+    "${ZEAL_DEPS_DIR}/Asio/include"
+    "${ZEAL_DEPS_DIR}/GLM/include"
+    "${ZEAL_DEPS_DIR}/JSON"
+    "${ZEAL_DEPS_DIR}/STB/include"
+)
+
+target_compile_definitions(ZealEditor PRIVATE
+    JPH_CROSS_PLATFORM_DETERMINISTIC
+)
+
+target_link_libraries(ZealEditor PRIVATE
+    EngineRuntimeZeal
+    zeal_imgui
+    zeal_jolt
+    zeal_glfw
+    zeal_glew
+    OpenGL::GL
+    Threads::Threads
+)
+
+if(WIN32)
+    target_compile_definitions(ZealEditor PRIVATE
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _CONSOLE
+    )
+    target_link_libraries(ZealEditor PRIVATE Ws2_32 User32 Gdi32 Shell32)
+else()
+    target_link_libraries(ZealEditor PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
+if(MSVC)
+    target_compile_options(ZealEditor PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(ZealEditor PRIVATE -Wall -Wextra)
+endif()
+
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor" FILES
+    ${ZEAL_EDITOR_SOURCES}
+    ${ZEAL_EDITOR_HEADERS}
+    ${ZEAL_EDITOR_SHADERS}
+)
+
+# ------------------------------------------------------------------------------
+# Post-Build Runtime Resource Deployment
+# ------------------------------------------------------------------------------
+add_custom_command(TARGET ZealEditor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Shaders"
+        "$<TARGET_FILE_DIR:ZealEditor>/Shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/CollabWeb"
+        "$<TARGET_FILE_DIR:ZealEditor>/CollabWeb"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Assets"
+        "$<TARGET_FILE_DIR:ZealEditor>/Assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ZEAL_DEPS_DIR}/JoltPhysics/LICENSE"
+        "$<TARGET_FILE_DIR:ZealEditor>/JoltPhysics-LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ZEAL_DEPS_DIR}/cgltf/LICENSE"
+        "$<TARGET_FILE_DIR:ZealEditor>/cgltf-LICENSE.txt"
+    COMMENT "Copying ZealEditor shaders, CollabWeb, assets, and licenses..."
+)
+
+if(WIN32)
+    add_custom_command(TARGET ZealEditor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/glew32.dll"
+            "$<TARGET_FILE_DIR:ZealEditor>/glew32.dll"
+        COMMENT "Copying glew32.dll..."
+    )
+endif()
+
+set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT ZealEditor)

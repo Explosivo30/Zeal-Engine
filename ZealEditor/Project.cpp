@@ -1,5 +1,6 @@
 #include "Project.h"
 #include "Scene.h"
+#include "../EngineRuntimeZeal/Platform.h"
 
 #include <fstream>
 #include <json.hpp>
@@ -33,7 +34,8 @@ Project Project::Create(const std::filesystem::path& projectFolder)
     namespace fs = std::filesystem;
     const fs::path root = fs::absolute(projectFolder).lexically_normal();
     const fs::path folderName = root.filename();
-    if (folderName.empty() || folderName.native().back() == L'.' || folderName.native().back() == L' ') {
+    const std::string folderNameUtf8 = folderName.u8string();
+    if (folderNameUtf8.empty() || folderNameUtf8.back() == '.' || folderNameUtf8.back() == ' ') {
         throw std::runtime_error("Choose a valid project name.");
     }
 
@@ -41,7 +43,7 @@ Project Project::Create(const std::filesystem::path& projectFolder)
     const fs::path scenes = assets / "Scenes";
     const fs::path scripts = root / "Scripts";
     const fs::path sceneFile = scenes / "Principal.zealscene";
-    const fs::path projectFile = root / (folderName.wstring() + L".zeal");
+    const fs::path projectFile = root / fs::u8path(folderNameUtf8 + ".zeal");
 
     // Create the project in a new folder so existing files cannot be overwritten.
     if (!fs::create_directory(root)) {
@@ -54,11 +56,8 @@ Project Project::Create(const std::filesystem::path& projectFolder)
         Scene initialScene;
         initialScene.Save(sceneFile);
 
-        const nlohmann::json descriptor = {{"formatVersion", 1}, {"name", folderName.u8string()}};
-        std::ofstream output(projectFile);
-        output.exceptions(std::ios::failbit | std::ios::badbit);
-        output << descriptor.dump(4) << '\n';
-        output.close();
+        const nlohmann::json descriptor = {{"formatVersion", 1}, {"name", folderNameUtf8}};
+        Zeal::Platform::WriteFileAtomic(projectFile, descriptor.dump(4) + "\n");
         return Project::Open(projectFile);
     } catch (...) {
         std::error_code ignored;
