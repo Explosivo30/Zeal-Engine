@@ -1,7 +1,7 @@
 #include "EngineAPI.h"
 int GetRuntimeApiVersion()
 {
-	return 2;
+	return Zeal::kRuntimeApiVersion;
 }
 
 void SetLocalPosition(Transform& transform, const glm::vec3& position)

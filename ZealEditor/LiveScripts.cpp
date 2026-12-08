@@ -1,4 +1,5 @@
 #include "LiveScripts.h"
+#include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
 
 #include <atomic>
@@ -91,20 +92,27 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
     const fs::path log = folder / "build.log";
 
     try {
-#if defined(_WIN32)
-        const fs::path host = Zeal::Platform::ExecutablePath().replace_extension(L".lib");
-        const fs::path builder = FindScriptBuilder();
-        if (!fs::is_regular_file(host)) {
-            throw std::runtime_error("Missing editor import library: " + host.u8string());
+        const fs::path repoRoot = project.parent_path();
+        const fs::path runtimeIncludeDir = repoRoot / "EngineRuntimeZeal";
+        if (!fs::is_directory(runtimeIncludeDir)) {
+            throw std::runtime_error("Missing EngineRuntimeZeal headers directory: " + runtimeIncludeDir.u8string());
         }
-        std::wstring command = L"\"" + builder.wstring() + L"\" \"" + (project / "ScriptModule.vcxproj").wstring() +
+#if defined(_WIN32)
+        const fs::path runtimeLib = Zeal::Platform::ExecutableDirectory() / L"EngineRuntimeZeal.lib";
+        const fs::path builder = FindScriptBuilder();
+        if (!fs::is_regular_file(runtimeLib)) {
+            throw std::runtime_error("Missing EngineRuntimeZeal import library: " + runtimeLib.u8string());
+        }
+        std::wstring command = L"\"" + builder.wstring() + L"\" \"" + (project / "GameModule.vcxproj").wstring() +
             L"\" /nologo /noconsolelogger /nr:false /p:Platform=x64"
 #ifdef _DEBUG
             L" /p:Configuration=Debug"
 #else
             L" /p:Configuration=Release"
 #endif
-            L" \"/p:HostLibrary=" + host.wstring() + L"\" \"/p:ScriptsFolder=" + scripts.wstring() +
+            L" \"/p:RuntimeLibrary=" + runtimeLib.wstring() +
+            L"\" \"/p:RuntimeIncludeDir=" + runtimeIncludeDir.wstring() +
+            L"\" \"/p:ScriptsFolder=" + scripts.wstring() +
             L"\" \"/p:BuildFolder=" + folder.wstring() +
             L"\" \"/flp:logfile=" + log.wstring() + L";verbosity=minimal;encoding=UTF-8\"";
         STARTUPINFOW startup{};
@@ -112,7 +120,7 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
         PROCESS_INFORMATION process{};
         if (!CreateProcessW(builder.c_str(), command.data(), nullptr, nullptr, FALSE,
                             CREATE_NO_WINDOW, nullptr, project.c_str(), &startup, &process)) {
-            throw std::runtime_error("Could not start MSBuild to compile scripts.");
+            throw std::runtime_error("Could not start MSBuild to compile GameModule.");
         }
         CloseHandle(process.hThread);
         WaitForSingleObject(process.hProcess, INFINITE);
@@ -123,19 +131,24 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
             std::ifstream input(log);
             std::ostringstream details;
             details << input.rdbuf();
-            throw std::runtime_error("Script compilation failed:\n" + details.str());
+            throw std::runtime_error("GameModule compilation failed:\n" + details.str());
         }
-        return folder / (std::string("ScriptModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
+        return folder / (std::string("GameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
 #else
         const char* compilerEnv = std::getenv("CXX");
         const std::string compiler = (compilerEnv && *compilerEnv) ? std::string(compilerEnv) : std::string("c++");
-        const fs::path output = folder / (std::string("libScriptModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
+        const fs::path exeDir = Zeal::Platform::ExecutableDirectory();
+        const fs::path runtimeSo = exeDir / (std::string("libEngineRuntimeZeal") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
+        if (!fs::is_regular_file(runtimeSo)) {
+            throw std::runtime_error("Missing EngineRuntimeZeal shared library: " + runtimeSo.string());
+        }
+        const fs::path output = folder / (std::string("libGameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
         std::ostringstream cmd;
         cmd << ShellQuote(compiler)
-            << " -shared -fPIC -std=c++17 -DZEAL_SCRIPT_MODULE"
-            << " -I" << ShellQuote(project.string())
-            << " -I" << ShellQuote((project.parent_path() / "Dependencies/GLM/include").string())
-            << " " << ShellQuote((project / "ScriptModule.cpp").string());
+            << " -shared -fPIC -fvisibility=hidden -std=c++17 -DZEAL_SCRIPT_MODULE"
+            << " -I" << ShellQuote(runtimeIncludeDir.string())
+            << " -I" << ShellQuote((repoRoot / "Dependencies/GLM/include").string())
+            << " " << ShellQuote((project / "GameModule.cpp").string());
         if (fs::is_directory(scripts)) {
             for (const auto& entry : fs::recursive_directory_iterator(scripts)) {
                 if (entry.is_regular_file() && entry.path().extension() == ".cpp") {
@@ -143,14 +156,18 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
                 }
             }
         }
-        cmd << " -o " << ShellQuote(output.string())
+        cmd << " -L" << ShellQuote(exeDir.string())
+            << " -lEngineRuntimeZeal"
+            << " -Wl,-rpath," << ShellQuote(exeDir.string())
+            << " -Wl,--no-undefined"
+            << " -o " << ShellQuote(output.string())
             << " > " << ShellQuote(log.string()) << " 2>&1";
         const int rc = std::system(cmd.str().c_str());
         if (rc != 0) {
             std::ifstream input(log);
             std::ostringstream details;
             details << input.rdbuf();
-            throw std::runtime_error("Script compilation failed:\n" + details.str());
+            throw std::runtime_error("GameModule compilation failed:\n" + details.str());
         }
         return output;
 #endif
@@ -177,13 +194,28 @@ void LiveScripts::Load(const fs::path& libraryPath) {
 
     std::string error;
     if (!loaded->library.Load(libraryPath, &error)) {
-        throw std::runtime_error("Could not load the script library: " + error);
+        throw std::runtime_error("Could not load GameModule: " + error);
+    }
+
+    using GetApiVersion = int (*)();
+    const auto getApiVersion = loaded->library.GetFunction<GetApiVersion>("ZealGameModuleApiVersion");
+    if (!getApiVersion) {
+        throw std::runtime_error("Incompatible GameModule (missing ZealGameModuleApiVersion export).");
+    }
+
+    const int moduleVersion = getApiVersion();
+    const int runtimeVersion = GetRuntimeApiVersion();
+    if (moduleVersion != runtimeVersion) {
+        throw std::runtime_error(
+            "Incompatible GameModule API contract version: module expects v" +
+            std::to_string(moduleVersion) + ", EngineRuntimeZeal provides v" +
+            std::to_string(runtimeVersion) + ".");
     }
 
     using GetTypes = const std::map<std::string, ScriptFactory>* (*)();
     const auto getTypes = loaded->library.GetFunction<GetTypes>("ZealScriptTypes");
     if (!getTypes) {
-        throw std::runtime_error("Incompatible script library (missing ZealScriptTypes export).");
+        throw std::runtime_error("Incompatible GameModule (missing ZealScriptTypes export).");
     }
 
     factories = getTypes();

@@ -1,4 +1,4 @@
-#include "../Component.h"
+#include "Component.h"
 
 class Rotator : public Component {
 public:

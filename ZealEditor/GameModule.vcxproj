@@ -15,6 +15,8 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
     <OutDir>$(BuildFolder)\</OutDir><IntDir>$(BuildFolder)\obj\</IntDir>
+    <TargetName>GameModule</TargetName>
+    <RuntimeIncludeDir Condition="'$(RuntimeIncludeDir)'==''">$(MSBuildProjectDirectory)\..\EngineRuntimeZeal</RuntimeIncludeDir>
     <ScriptsFolder Condition="'$(ScriptsFolder)'==''">$(MSBuildProjectDirectory)\Scripts</ScriptsFolder>
   </PropertyGroup>
   <ItemDefinitionGroup>
@@ -22,15 +24,15 @@
       <LanguageStandard>stdcpp17</LanguageStandard><DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebugDLL</RuntimeLibrary>
       <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreadedDLL</RuntimeLibrary>
-      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory);$(MSBuildProjectDirectory)\..\Dependencies\GLM\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(RuntimeIncludeDir);$(MSBuildProjectDirectory)\..\Dependencies\GLM\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>ZEAL_SCRIPT_MODULE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>$(HostLibrary);%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(RuntimeLibrary);%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="ScriptModule.cpp" /><ClCompile Include="$(ScriptsFolder)\**\*.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="GameModule.cpp" /><ClCompile Include="$(ScriptsFolder)\**\*.cpp" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

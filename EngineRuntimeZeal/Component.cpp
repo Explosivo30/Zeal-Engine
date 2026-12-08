@@ -2,8 +2,8 @@
 #include "Scene.h"
 #include <cstdio>
 #include <stdexcept>
-#include "../EngineRuntimeZeal/EngineAPI.h"
-#include "../EngineRuntimeZeal/Platform.h"
+#include "EngineAPI.h"
+#include "Platform.h"
 
 std::map<std::string, ScriptFactory>& ScriptTypes() {
     static std::map<std::string, ScriptFactory> types;

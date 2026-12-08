@@ -1,0 +1,1277 @@
+#include "Scene.h"
+#include "EngineAPI.h"
+#include "Platform.h"
+
+#include <json.hpp>
+#include <gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <stdexcept>
+#include <unordered_set>
+
+using Json = nlohmann::json;
+
+namespace {
+
+constexpr uint32_t kIdLocalMask = 0x000FFFFFu; // 20 bits (~1M objects per peer namespace)
+constexpr uint32_t kIdNamespaceShift = 20u;
+constexpr uint32_t kMaxIdNamespace = 0x0FFEu;  // 4094 distinct collab peer namespaces
+
+Json Vec(const glm::vec3& v)
+{
+    return Json::array({ v.x, v.y, v.z });
+}
+
+glm::vec3 ReadVec(const Json& j)
+{
+    if (!j.is_array() || j.size() != 3)
+    {
+        throw std::runtime_error("Invalid vector.");
+    }
+
+    const glm::vec3 v(
+        j.at(0).get<float>(),
+        j.at(1).get<float>(),
+        j.at(2).get<float>()
+    );
+
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!std::isfinite(v[i]))
+        {
+            throw std::runtime_error("Value must be finite.");
+        }
+    }
+
+    return v;
+}
+
+float Number(const Json& j, const char* key, float fallback, float minimum, float maximum)
+{
+    const float value = j.value(key, fallback);
+    if (!std::isfinite(value) || value < minimum || value > maximum)
+    {
+        throw std::runtime_error(std::string("Value out of range: ") + key);
+    }
+
+    return value;
+}
+
+uint32_t Id(const Json& j, const char* key)
+{
+    if (!j.contains(key))
+    {
+        return 0;
+    }
+
+    const Json& value = j.at(key);
+    if (!value.is_number_integer() || (!value.is_number_unsigned() && value.get<int64_t>() < 0))
+    {
+        throw std::runtime_error("Invalid ID.");
+    }
+
+    const uint64_t id = value.get<uint64_t>();
+    if (id >= std::numeric_limits<uint32_t>::max())
+    {
+        throw std::runtime_error("ID out of range.");
+    }
+
+    return static_cast<uint32_t>(id);
+}
+
+Json Encode(const GameObject& o)
+{
+    Json data = {
+        { "id", o.id },
+        { "parent", o.parent },
+        { "name", o.name },
+        { "tag", o.tag },
+        { "mesh", o.mesh },
+        { "texture", o.texture },
+        { "visible", o.visible },
+        { "meshVisible", o.meshVisible },
+        { "doubleSided", o.doubleSided },
+        { "alphaCutoff", o.alphaCutoff },
+        { "emission", o.emission },
+        { "color", { o.color.r, o.color.g, o.color.b, o.color.a } },
+        { "transform", {
+            { "position", Vec(o.transform.position) },
+            { "rotation", Vec(o.transform.rotation) },
+            { "scale", Vec(o.transform.scale) }
+        }}
+    };
+
+    if (!o.scripts.empty())
+    {
+        data["scripts"] = o.scripts;
+    }
+
+    if (!o.scriptFloats.empty())
+    {
+        data["scriptFloats"] = o.scriptFloats;
+    }
+
+    if (!o.scriptObjects.empty())
+    {
+        data["scriptObjects"] = o.scriptObjects;
+    }
+
+    if (o.light)
+    {
+        const LightComponent& l = *o.light;
+        const char* type = "point";
+        if (l.type == LightType::Directional)
+        {
+            type = "directional";
+        }
+        else if (l.type == LightType::Spot)
+        {
+            type = "spot";
+        }
+
+        data["light"] = {
+            { "type", type },
+            { "color", Vec(l.color) },
+            { "intensity", l.intensity },
+            { "range", l.range },
+            { "innerAngle", l.innerAngle },
+            { "outerAngle", l.outerAngle },
+            { "enabled", l.enabled },
+            { "followCamera", l.followCamera }
+        };
+    }
+
+    if (o.camera)
+    {
+        const CameraComponent& c = *o.camera;
+        data["camera"] = {
+            { "enabled", c.enabled },
+            { "main", c.main },
+            { "fov", c.fov },
+            { "near", c.nearPlane },
+            { "far", c.farPlane },
+            { "moveSpeed", c.moveSpeed }
+        };
+    }
+
+    if (o.collider)
+    {
+        const ColliderComponent& c = *o.collider;
+        const char* type = (c.type == ColliderType::Box) ? "box" : "mesh";
+
+        data["collider"] = {
+            { "type", type },
+            { "enabled", c.enabled },
+            { "useMeshBounds", c.useMeshBounds },
+            { "center", Vec(c.center) },
+            { "size", Vec(c.size) }
+        };
+    }
+
+    if (o.player)
+    {
+        const PlayerComponent& p = *o.player;
+        data["player"] = {
+            { "enabled", p.enabled },
+            { "radius", p.radius },
+            { "height", p.height },
+            { "crouchHeight", p.crouchHeight },
+            { "eyeHeight", p.eyeHeight },
+            { "crouchEyeHeight", p.crouchEyeHeight },
+            { "speed", p.speed },
+            { "walkSpeed", p.walkSpeed },
+            { "crouchSpeed", p.crouchSpeed },
+            { "groundAcceleration", p.groundAcceleration },
+            { "airAcceleration", p.airAcceleration },
+            { "airSpeedCap", p.airSpeedCap },
+            { "friction", p.friction },
+            { "stopSpeed", p.stopSpeed },
+            { "gravity", p.gravity },
+            { "jumpSpeed", p.jumpSpeed },
+            { "stepHeight", p.stepHeight },
+            { "maxSlope", p.maxSlope },
+            { "sensitivity", p.sensitivity }
+        };
+    }
+
+    return data;
+}
+
+GameObject Decode(const Json& j)
+{
+    GameObject o;
+    o.id = Id(j, "id");
+    o.parent = Id(j, "parent");
+
+    if (j.contains("scripts"))
+    {
+        o.scripts = j.at("scripts").get<std::vector<std::string>>();
+    }
+
+    if (j.contains("scriptFloats"))
+    {
+        j.at("scriptFloats").get_to(o.scriptFloats);
+    }
+
+    if (j.contains("scriptObjects"))
+    {
+        j.at("scriptObjects").get_to(o.scriptObjects);
+    }
+
+    o.name = j.at("name").get<std::string>();
+    o.tag = j.value("tag", std::string());
+    o.mesh = j.value("mesh", std::string("builtin:cube"));
+    o.texture = j.value("texture", std::string());
+    o.visible = j.value("visible", true);
+    o.meshVisible = j.value("meshVisible", true);
+    o.doubleSided = j.value("doubleSided", true);
+    o.alphaCutoff = Number(j, "alphaCutoff", 0.0f, 0.0f, 1.0f);
+    o.emission = Number(j, "emission", 0.0f, 0.0f, 100.0f);
+
+    if (o.name.size() > 127 || o.tag.size() > 127 || o.mesh.size() > 1024 || o.texture.size() > 1024)
+    {
+        throw std::runtime_error("Name or path is too long.");
+    }
+
+    const Json& t = j.at("transform");
+    o.transform.position = ReadVec(t.at("position"));
+    o.transform.rotation = ReadVec(t.at("rotation"));
+    o.transform.scale = ReadVec(t.at("scale"));
+
+    for (int i = 0; i < 3; ++i)
+    {
+        if (o.transform.scale[i] < MinimumScale || o.transform.scale[i] > 10000.0f)
+        {
+            throw std::runtime_error("Scale is outside the allowed range.");
+        }
+    }
+
+    const Json color = j.value("color", Json::array({ 1.0f, 1.0f, 1.0f, 1.0f }));
+    if (!color.is_array() || color.size() != 4)
+    {
+        throw std::runtime_error("Invalid color.");
+    }
+
+    for (int i = 0; i < 4; ++i)
+    {
+        o.color[i] = color.at(i).get<float>();
+        if (!std::isfinite(o.color[i]))
+        {
+            throw std::runtime_error("Color values must be finite.");
+        }
+        o.color[i] = std::clamp(o.color[i], 0.0f, 1.0f);
+    }
+
+    if (j.contains("light"))
+    {
+        const Json& data = j.at("light");
+        LightComponent light;
+        const std::string type = data.value("type", std::string("directional"));
+
+        if (type == "point")
+        {
+            light.type = LightType::Point;
+        }
+        else if (type == "spot")
+        {
+            light.type = LightType::Spot;
+        }
+        else if (type != "directional")
+        {
+            throw std::runtime_error("Unknown light type.");
+        }
+
+        if (data.contains("color"))
+        {
+            light.color = ReadVec(data.at("color"));
+        }
+
+        for (int i = 0; i < 3; ++i)
+        {
+            if (light.color[i] < 0.0f || light.color[i] > 1.0f)
+            {
+                throw std::runtime_error("Invalid light color.");
+            }
+        }
+
+        light.intensity = Number(data, "intensity", 1.0f, 0.0f, 1000.0f);
+        light.range = Number(data, "range", 15.0f, 0.01f, 100000.0f);
+        light.innerAngle = Number(data, "innerAngle", 10.0f, 0.1f, 89.8f);
+        light.outerAngle = Number(data, "outerAngle", 15.0f, light.innerAngle, 89.9f);
+        light.enabled = data.value("enabled", true);
+        light.followCamera = data.value("followCamera", false);
+        o.light = light;
+    }
+
+    if (j.contains("camera"))
+    {
+        const Json& data = j.at("camera");
+        CameraComponent camera;
+        camera.enabled = data.value("enabled", true);
+        camera.main = data.value("main", true);
+        camera.fov = Number(data, "fov", 60.0f, 10.0f, 120.0f);
+        camera.nearPlane = Number(data, "near", 0.1f, 0.00001f, 1000.0f);
+        camera.farPlane = Number(data, "far", 100.0f, camera.nearPlane + 0.00001f, 100000.0f);
+        camera.moveSpeed = Number(data, "moveSpeed", 3.0f, 0.01f, 1000.0f);
+        o.camera = camera;
+    }
+
+    if (j.contains("collider"))
+    {
+        const Json& d = j.at("collider");
+        ColliderComponent c;
+        const std::string type = d.value("type", std::string("box"));
+
+        if (type == "mesh")
+        {
+            c.type = ColliderType::Mesh;
+        }
+        else if (type != "box")
+        {
+            throw std::runtime_error("Unknown collider type.");
+        }
+
+        c.enabled = d.value("enabled", true);
+        c.useMeshBounds = d.value("useMeshBounds", true);
+
+        if (d.contains("center"))
+        {
+            c.center = ReadVec(d.at("center"));
+        }
+
+        if (d.contains("size"))
+        {
+            c.size = ReadVec(d.at("size"));
+        }
+
+        for (int i = 0; i < 3; ++i)
+        {
+            if (c.size[i] < 0.001f || c.size[i] > 10000.0f)
+            {
+                throw std::runtime_error("Invalid collider size.");
+            }
+        }
+
+        o.collider = c;
+    }
+
+    if (j.contains("player"))
+    {
+        const Json& d = j.at("player");
+        PlayerComponent p;
+        p.enabled = d.value("enabled", true);
+        p.radius = Number(d, "radius", p.radius, 0.1f, 1.0f);
+        p.height = Number(d, "height", p.height, 2.0f * p.radius + 0.02f, 4.0f);
+        p.crouchHeight = Number(d, "crouchHeight", p.crouchHeight, 2.0f * p.radius + 0.02f, p.height);
+        p.eyeHeight = Number(d, "eyeHeight", p.eyeHeight, 0.1f, p.height);
+        p.crouchEyeHeight = Number(d, "crouchEyeHeight", p.crouchEyeHeight, 0.1f, p.crouchHeight);
+        p.speed = Number(d, "speed", p.speed, 0.1f, 30.0f);
+        p.walkSpeed = Number(d, "walkSpeed", p.walkSpeed, 0.1f, p.speed);
+        p.crouchSpeed = Number(d, "crouchSpeed", p.crouchSpeed, 0.1f, p.speed);
+        p.groundAcceleration = Number(d, "groundAcceleration", p.groundAcceleration, 0.1f, 100.0f);
+        p.airAcceleration = Number(d, "airAcceleration", p.airAcceleration, 0.0f, 100.0f);
+        p.airSpeedCap = Number(d, "airSpeedCap", p.airSpeedCap, 0.0f, 30.0f);
+        p.friction = Number(d, "friction", p.friction, 0.0f, 30.0f);
+        p.stopSpeed = Number(d, "stopSpeed", p.stopSpeed, 0.0f, 10.0f);
+        p.gravity = Number(d, "gravity", p.gravity, 1.0f, 60.0f);
+        p.jumpSpeed = Number(d, "jumpSpeed", p.jumpSpeed, 0.0f, 20.0f);
+        p.stepHeight = Number(d, "stepHeight", p.stepHeight, 0.0f, 0.7f);
+        p.maxSlope = Number(d, "maxSlope", p.maxSlope, 0.0f, 80.0f);
+        p.sensitivity = Number(d, "sensitivity", p.sensitivity, 0.01f, 2.0f);
+        o.player = p;
+    }
+
+    return o;
+}
+
+Json Read(const std::filesystem::path& path, const char* type, const char* legacyType = nullptr)
+{
+    std::ifstream in(path);
+    if (!in)
+    {
+        throw std::runtime_error("Could not open: " + path.string());
+    }
+
+    const Json data = Json::parse(in);
+    const std::string format = data.value("format", std::string{});
+    const bool validType = (format == type) || (legacyType && format == legacyType);
+
+    if (!validType || data.at("version") != 1)
+    {
+        throw std::runtime_error("Unsupported format.");
+    }
+
+    return data;
+}
+
+void Write(const std::filesystem::path& path, const Json& data)
+{
+    Zeal::Platform::WriteFileAtomic(path, data.dump(2) + "\n");
+}
+
+void UpdateOrbitBody(
+    Scene& scene,
+    float radius,
+    uint32_t lightId,
+    uint32_t visualId,
+    float degrees,
+    float elevation,
+    const glm::vec3& color,
+    float intensity)
+{
+    GameObject* object = scene.Find(lightId);
+    if (!object || !object->light)
+    {
+        return;
+    }
+
+    const float radians = glm::radians(degrees);
+    const glm::vec3 position(
+        std::sin(radians) * radius,
+        std::cos(radians) * radius,
+        0.0f
+    );
+
+    Transform world;
+    world.position = position;
+    world.rotation = DirectionToRotation(-position);
+    scene.SetWorldMatrix(lightId, world.Matrix());
+
+    object->light->color = color;
+    object->light->intensity = intensity;
+    object->light->enabled = (elevation > 0.0f) && (intensity > 0.00001f);
+
+    GameObject* visual = scene.Find(visualId);
+    if (visual)
+    {
+        glm::mat4 matrix = scene.WorldMatrix(visualId);
+        matrix[3] = glm::vec4(position, 1.0f);
+        scene.SetWorldMatrix(visualId, matrix);
+    }
+}
+
+Json EncodeSceneData(const Scene& scene)
+{
+    scene.ValidateHierarchy();
+
+    Json list = Json::array();
+    for (const GameObject& o : scene.objects)
+    {
+        list.push_back(Encode(o));
+    }
+
+    Json data = {
+        { "format", "zeal-scene" },
+        { "version", 1 },
+        { "objects", list },
+        { "lighting", {
+            { "mode", "editor" },
+            { "position", Vec(scene.lighting.position) },
+            { "background", Vec(scene.lighting.background) },
+            { "ambientColor", Vec(scene.lighting.ambientColor) },
+            { "ambientIntensity", scene.lighting.ambientIntensity }
+        }},
+        { "editorView", {
+            { "showGrid", scene.view.showGrid },
+            { "highlightSelection", scene.view.highlightSelection },
+            { "showHelpers", scene.view.showHelpers }
+        }},
+        { "dayNight", {
+            { "enabled", scene.dayNight.enabled },
+            { "angle", scene.dayNight.angle },
+            { "duration", scene.dayNight.duration },
+            { "radius", scene.dayNight.radius },
+            { "sun", scene.dayNight.sun },
+            { "moon", scene.dayNight.moon },
+            { "sunVisual", scene.dayNight.sunVisual },
+            { "moonVisual", scene.dayNight.moonVisual }
+        }}
+    };
+
+    if (scene.view.hasCamera)
+    {
+        data["editorView"]["camera"] = {
+            { "position", Vec(scene.view.position) },
+            { "yaw", scene.view.yaw },
+            { "pitch", scene.view.pitch },
+            { "fov", scene.view.fov },
+            { "near", scene.view.nearPlane },
+            { "far", scene.view.farPlane }
+        };
+    }
+
+    return data;
+}
+
+} // namespace
+
+glm::vec3 DirectionToRotation(const glm::vec3& direction)
+{
+    if (glm::length(direction) < 0.00001f)
+    {
+        return glm::vec3(0.0f);
+    }
+
+    const glm::vec3 d = glm::normalize(direction);
+    const float pitch = std::asin(std::clamp(d.y, -1.0f, 1.0f));
+    const float yaw = (std::abs(std::cos(pitch)) < 0.0001f)
+        ? 0.0f
+        : std::atan2(-d.x, -d.z);
+
+    return glm::degrees(glm::vec3(pitch, yaw, 0.0f));
+}
+
+void Scene::SetIdNamespace(uint32_t peerNamespace)
+{
+    idNamespace = (peerNamespace <= kMaxIdNamespace)
+        ? peerNamespace
+        : (peerNamespace % kMaxIdNamespace) + 1u;
+    nextScopedCounter = 1;
+
+    if (idNamespace != 0)
+    {
+        for (const GameObject& o : objects)
+        {
+            if ((o.id >> kIdNamespaceShift) == idNamespace)
+            {
+                const uint32_t local = o.id & kIdLocalMask;
+                if (local >= nextScopedCounter && local < kIdLocalMask)
+                {
+                    nextScopedCounter = local + 1;
+                }
+            }
+        }
+    }
+}
+
+uint32_t Scene::Add(GameObject object)
+{
+    if (objects.size() >= 10000)
+    {
+        throw std::runtime_error("Object limit reached.");
+    }
+
+    if (object.parent && !Find(object.parent))
+    {
+        throw std::runtime_error("Parent object not found.");
+    }
+
+    uint32_t allocatedId = 0;
+
+    if (idNamespace == 0)
+    {
+        while (nextId == 0 || Find(nextId) != nullptr)
+        {
+            if (nextId >= kIdLocalMask)
+            {
+                throw std::runtime_error("Object ID limit reached.");
+            }
+            ++nextId;
+        }
+        allocatedId = nextId++;
+    }
+    else
+    {
+        while (nextScopedCounter < kIdLocalMask)
+        {
+            const uint32_t candidate = (idNamespace << kIdNamespaceShift) | nextScopedCounter++;
+            if (candidate != 0 && Find(candidate) == nullptr)
+            {
+                allocatedId = candidate;
+                break;
+            }
+        }
+
+        if (allocatedId == 0)
+        {
+            throw std::runtime_error("Object ID limit reached for this peer.");
+        }
+    }
+
+    object.id = allocatedId;
+    if (object.name.empty())
+    {
+        object.name = "Object";
+    }
+
+    objects.push_back(std::move(object));
+    idToIndex[allocatedId] = objects.size() - 1;
+    return objects.back().id;
+}
+
+bool Scene::Upsert(GameObject object)
+{
+    if (object.id == 0 || object.id == std::numeric_limits<uint32_t>::max())
+    {
+        return false;
+    }
+
+    if (object.parent && object.parent == object.id)
+    {
+        return false;
+    }
+
+    if (object.parent)
+    {
+        const GameObject* ancestor = Find(object.parent);
+        if (!ancestor)
+        {
+            return false;
+        }
+
+        int depth = 0;
+        while (ancestor)
+        {
+            if (ancestor->id == object.id || ++depth >= 128)
+            {
+                return false;
+            }
+            ancestor = Find(ancestor->parent);
+        }
+    }
+
+    if (object.name.empty())
+    {
+        object.name = "Object";
+    }
+
+    GameObject* existing = Find(object.id);
+    if (existing)
+    {
+        *existing = std::move(object);
+        MarkTransformDirty(existing->id);
+
+        return true;
+    }
+
+    if (objects.size() >= 10000)
+    {
+        return false;
+    }
+
+    const uint32_t ns = object.id >> kIdNamespaceShift;
+    const uint32_t local = object.id & kIdLocalMask;
+
+    if (ns == 0 && local < kIdLocalMask)
+    {
+        nextId = std::max(nextId, local + 1);
+    }
+    else if (idNamespace != 0 && ns == idNamespace && local < kIdLocalMask)
+    {
+        nextScopedCounter = std::max(nextScopedCounter, local + 1);
+    }
+
+    objects.push_back(std::move(object));
+    idToIndex[objects.back().id] = objects.size() - 1;
+    return true;
+}
+
+GameObject* Scene::Find(uint32_t id)
+{
+    const std::unordered_map<uint32_t, std::size_t>::iterator it = idToIndex.find(id);
+    if (it == idToIndex.end())
+    {
+        return nullptr;
+    }
+
+    const std::size_t index = it->second;
+    return &objects[index];
+}
+
+const GameObject* Scene::Find(uint32_t id) const
+{
+    const std::unordered_map<uint32_t, std::size_t>::const_iterator it = idToIndex.find(id);
+    if (it == idToIndex.end())
+    {
+        return nullptr;
+    }
+
+    const std::size_t index = it->second;
+    return &objects[index];
+}
+
+glm::mat4 Scene::WorldMatrix(uint32_t id) const
+{
+    if (!Find(id))
+    {
+        return glm::mat4(1.0f);
+    }
+
+    return ResolveWorldMatrix(id, 0).matrix;
+    
+}
+
+bool Scene::IsVisible(uint32_t id) const
+{
+    const GameObject* object = Find(id);
+    int depth = 0;
+
+    while (object)
+    {
+        if (++depth > 128)
+        {
+            return false;
+        }
+
+        if (!object->visible)
+        {
+            return false;
+        }
+
+        if (!object->parent)
+        {
+            return true;
+        }
+
+        object = Find(object->parent);
+    }
+
+    return false;
+}
+
+std::optional<Transform> Scene::LocalTransformFromWorld(
+    const GameObject& object,
+    const glm::mat4& world) const
+{
+    if (object.parent == 0)
+    {
+        return Transform::FromMatrix(world);
+    }
+
+    const glm::mat4 parentWorld = WorldMatrix(object.parent);
+    const glm::mat4 local = glm::inverse(parentWorld) * world;
+    return Transform::FromMatrix(local);
+}
+
+bool Scene::SetWorldMatrix(uint32_t id, const glm::mat4& world)
+{
+    GameObject* object = Find(id);
+    if (!object)
+    {
+        return false;
+    }
+
+    const std::optional<Transform> transform = LocalTransformFromWorld(*object, world);
+    if (!transform)
+    {
+        return false;
+    }
+
+    SetLocalPosition(object->transform, transform->position);
+    SetLocalRotation(object->transform, transform->rotation);
+    SetLocalScale(object->transform, transform->scale);
+    MarkTransformDirty(id);
+    return true;
+}
+
+bool Scene::SetParent(uint32_t id, uint32_t parent)
+{
+    GameObject* object = Find(id);
+    if (!object || id == parent || (parent && !Find(parent)))
+    {
+        return false;
+    }
+
+    const GameObject* ancestor = Find(parent);
+    int depth = 0;
+    while (ancestor)
+    {
+        if (ancestor->id == id || ++depth >= 128)
+        {
+            return false;
+        }
+        ancestor = Find(ancestor->parent);
+    }
+
+    const glm::mat4 world = WorldMatrix(id);
+    const glm::mat4 local = parent ? (glm::inverse(WorldMatrix(parent)) * world) : world;
+    const std::optional<Transform> transform = Transform::FromMatrix(local);
+    if (!transform)
+    {
+        return false;
+    }
+
+    object->parent = parent;
+    object->transform = *transform;
+
+    MarkTransformDirty(id);
+
+    return true;
+}
+
+bool Scene::Remove(uint32_t id)
+{
+    if (!Find(id))
+    {
+        return false;
+    }
+
+    std::unordered_set<uint32_t> removed{ id };
+    bool changed = true;
+
+    while (changed)
+    {
+        changed = false;
+        for (const GameObject& o : objects)
+        {
+            if (removed.count(o.parent) && removed.insert(o.id).second)
+            {
+                changed = true;
+            }
+        }
+    }
+
+    const std::vector<GameObject>::iterator newEnd = std::remove_if(
+        objects.begin(),
+        objects.end(),
+        [&](const GameObject& o)
+        {
+            return removed.count(o.id) > 0;
+        }
+    );
+    objects.erase(newEnd, objects.end());
+
+    RebuildIndex();
+
+    for (GameObject& remaining : objects)
+    {
+        std::map<std::string, ObjectFields>::iterator scriptIt = remaining.scriptObjects.begin();
+        while (scriptIt != remaining.scriptObjects.end())
+        {
+            ObjectFields& fields = scriptIt->second;
+            ObjectFields::iterator fieldIt = fields.begin();
+
+            while (fieldIt != fields.end())
+            {
+                if (removed.count(fieldIt->second))
+                {
+                    fieldIt = fields.erase(fieldIt);
+                }
+                else
+                {
+                    ++fieldIt;
+                }
+            }
+
+            if (fields.empty())
+            {
+                scriptIt = remaining.scriptObjects.erase(scriptIt);
+            }
+            else
+            {
+                ++scriptIt;
+            }
+        }
+    }
+
+    if (removed.count(dayNight.sun) || removed.count(dayNight.moon))
+    {
+        dayNight.enabled = false;
+    }
+
+    uint32_t* dayNightRefs[] = {
+        &dayNight.sun,
+        &dayNight.moon,
+        &dayNight.sunVisual,
+        &dayNight.moonVisual
+    };
+    for (uint32_t* reference : dayNightRefs)
+    {
+        if (removed.count(*reference))
+        {
+            *reference = 0;
+        }
+    }
+
+    return true;
+}
+
+void Scene::ValidateHierarchy() const
+{
+    std::unordered_set<uint32_t> ids;
+
+    for (const GameObject& object : objects)
+    {
+        if (!object.id ||
+            object.id == std::numeric_limits<uint32_t>::max() ||
+            !ids.insert(object.id).second)
+        {
+            throw std::runtime_error("Duplicate or invalid ID.");
+        }
+    }
+
+    for (const GameObject& o : objects)
+    {
+        if (o.parent && !Find(o.parent))
+        {
+            throw std::runtime_error("Parent object not found.");
+        }
+        WorldMatrix(o.id);
+    }
+
+    if (dayNight.enabled)
+    {
+        const GameObject* sun = Find(dayNight.sun);
+        const GameObject* moon = Find(dayNight.moon);
+
+        if (!sun || !moon ||
+            !sun->light || !moon->light ||
+            sun->light->type != LightType::Directional ||
+            moon->light->type != LightType::Directional)
+        {
+            throw std::runtime_error("Invalid day/night cycle lights.");
+        }
+
+        if ((dayNight.sunVisual && !Find(dayNight.sunVisual)) ||
+            (dayNight.moonVisual && !Find(dayNight.moonVisual)))
+        {
+            throw std::runtime_error("Day/night cycle model not found.");
+        }
+    }
+}
+
+void Scene::UpdateDayNight(float dt)
+{
+    if (!dayNight.enabled)
+    {
+        return;
+    }
+
+    if (!std::isfinite(dt) || dt < 0.0f ||
+        !std::isfinite(dayNight.duration) || dayNight.duration < 0.1f)
+    {
+        return;
+    }
+
+    const double nextAngle = std::fmod(
+        static_cast<double>(dayNight.angle) + (360.0 / static_cast<double>(dayNight.duration)) * dt,
+        360.0
+    );
+    dayNight.angle = static_cast<float>(nextAngle);
+
+    if (dayNight.angle < 0.0f)
+    {
+        dayNight.angle += 360.0f;
+    }
+
+    const float height = std::cos(glm::radians(dayNight.angle));
+    const float daylight = glm::smoothstep(-0.16f, 0.25f, height);
+    const float twilight = (1.0f - glm::smoothstep(0.045f, 0.4f, std::abs(height)))
+        * glm::smoothstep(-0.28f, -0.065f, height);
+
+    const glm::vec3 sunColor = glm::mix(
+        glm::vec3(1.0f, 0.76f, 0.52f),
+        glm::vec3(1.0f, 0.98f, 0.94f),
+        glm::smoothstep(0.025f, 0.5f, height)
+    );
+    const float sunIntensity = glm::smoothstep(0.0f, 0.14f, height)
+        * glm::mix(0.35f, 1.0f, glm::smoothstep(0.0f, 0.85f, height));
+
+    const float moonHeight = -height;
+    const float moonIntensity = 0.14f
+        * glm::smoothstep(0.0f, 0.2f, moonHeight)
+        * glm::mix(0.35f, 1.0f, glm::smoothstep(0.0f, 0.8f, moonHeight));
+
+    UpdateOrbitBody(
+        *this,
+        dayNight.radius,
+        dayNight.sun,
+        dayNight.sunVisual,
+        dayNight.angle,
+        height,
+        sunColor,
+        sunIntensity
+    );
+    UpdateOrbitBody(
+        *this,
+        dayNight.radius,
+        dayNight.moon,
+        dayNight.moonVisual,
+        dayNight.angle + 180.0f,
+        moonHeight,
+        glm::vec3(0.78f, 0.85f, 1.0f),
+        moonIntensity
+    );
+
+    lighting.ambientColor = glm::mix(
+        glm::vec3(0.65f, 0.72f, 0.86f),
+        glm::vec3(0.93f, 0.97f, 1.0f),
+        daylight
+    );
+    lighting.ambientColor = glm::mix(
+        lighting.ambientColor,
+        glm::vec3(1.0f, 0.91f, 0.79f),
+        twilight * 0.8f
+    );
+    lighting.ambientIntensity = glm::mix(0.025f, 0.18f, daylight) + 0.07f * twilight;
+
+    lighting.background = glm::mix(
+        glm::vec3(0.012f, 0.018f, 0.038f),
+        glm::vec3(0.42f, 0.62f, 0.83f),
+        daylight
+    );
+    lighting.background = glm::mix(
+        lighting.background,
+        glm::vec3(0.82f, 0.5f, 0.3f),
+        twilight * 0.9f
+    );
+}
+
+void Scene::Save(const std::filesystem::path& path) const
+{
+    Write(path, EncodeSceneData(*this));
+}
+
+Scene Scene::Load(const std::filesystem::path& path)
+{
+    std::ifstream in(path);
+    if (!in)
+    {
+        throw std::runtime_error("Could not open: " + path.string());
+    }
+
+    const std::string text(
+        (std::istreambuf_iterator<char>(in)),
+        std::istreambuf_iterator<char>()
+    );
+    return FromJsonString(text);
+}
+
+std::string Scene::ToJsonString() const
+{
+    return EncodeSceneData(*this).dump();
+}
+
+Scene Scene::FromJsonString(const std::string& text)
+{
+    const Json data = Json::parse(text);
+    const std::string format = data.value("format", std::string{});
+
+    if ((format != "zeal-scene" && format != "myengine-scene") || data.at("version") != 1)
+    {
+        throw std::runtime_error("Unsupported format.");
+    }
+
+    const Json& list = data.at("objects");
+    if (!list.is_array() || list.size() > 10000)
+    {
+        throw std::runtime_error("Invalid object list.");
+    }
+
+    Scene scene;
+
+    if (data.contains("lighting"))
+    {
+        const Json& l = data.at("lighting");
+        if (l.contains("position"))
+        {
+            scene.lighting.position = ReadVec(l.at("position"));
+        }
+        if (l.contains("background"))
+        {
+            scene.lighting.background = ReadVec(l.at("background"));
+        }
+        if (l.contains("ambientColor"))
+        {
+            scene.lighting.ambientColor = ReadVec(l.at("ambientColor"));
+        }
+
+        scene.lighting.ambientIntensity = Number(
+            l,
+            "ambientIntensity",
+            scene.lighting.ambientIntensity,
+            0.0f,
+            1000.0f
+        );
+
+        for (int i = 0; i < 3; ++i)
+        {
+            if (scene.lighting.background[i] < 0.0f || scene.lighting.background[i] > 1.0f ||
+                scene.lighting.ambientColor[i] < 0.0f || scene.lighting.ambientColor[i] > 1.0f)
+            {
+                throw std::runtime_error("Invalid scene color.");
+            }
+        }
+    }
+
+    if (data.contains("editorView"))
+    {
+        const Json& v = data.at("editorView");
+        scene.view.showGrid = v.value("showGrid", true);
+        scene.view.highlightSelection = v.value("highlightSelection", true);
+        scene.view.showHelpers = v.value("showHelpers", true);
+
+        if (v.contains("camera"))
+        {
+            const Json& c = v.at("camera");
+            scene.view.position = ReadVec(c.at("position"));
+            scene.view.yaw = Number(c, "yaw", -125.0f, -100000.0f, 100000.0f);
+            scene.view.pitch = Number(c, "pitch", -22.0f, -89.0f, 89.0f);
+            scene.view.fov = Number(c, "fov", 55.0f, 10.0f, 120.0f);
+            scene.view.nearPlane = Number(c, "near", 0.05f, 0.00001f, 1000.0f);
+            scene.view.farPlane = Number(
+                c,
+                "far",
+                1000.0f,
+                scene.view.nearPlane + 0.00001f,
+                100000.0f
+            );
+            scene.view.hasCamera = true;
+        }
+    }
+
+    if (data.contains("dayNight"))
+    {
+        const Json& c = data.at("dayNight");
+        scene.dayNight.enabled = c.value("enabled", false);
+        scene.dayNight.angle = Number(c, "angle", 0.0f, 0.0f, 360.0f);
+        scene.dayNight.duration = Number(c, "duration", 60.0f, 0.1f, 100000.0f);
+        scene.dayNight.radius = Number(c, "radius", 40.0f, 0.01f, 100000.0f);
+        scene.dayNight.sun = Id(c, "sun");
+        scene.dayNight.moon = Id(c, "moon");
+        scene.dayNight.sunVisual = Id(c, "sunVisual");
+        scene.dayNight.moonVisual = Id(c, "moonVisual");
+    }
+
+    std::unordered_set<uint32_t> ids;
+    for (const Json& item : list)
+    {
+        GameObject object = Decode(item);
+        if (!object.id || !ids.insert(object.id).second)
+        {
+            throw std::runtime_error("Duplicate or invalid ID.");
+        }
+
+        const uint32_t ns = object.id >> kIdNamespaceShift;
+        const uint32_t local = object.id & kIdLocalMask;
+        if (ns == 0 && local < kIdLocalMask)
+        {
+            scene.nextId = std::max(scene.nextId, local + 1);
+        }
+
+        scene.objects.push_back(std::move(object));
+    }
+
+    scene.RebuildIndex();
+    scene.ValidateHierarchy();
+    scene.UpdateDayNight(0.0f);
+    return scene;
+}
+
+std::string Scene::EncodeObjectJson(const GameObject& object)
+{
+    return Encode(object).dump();
+}
+
+GameObject Scene::DecodeObjectJson(const std::string& text)
+{
+    return Decode(Json::parse(text));
+}
+
+void Scene::SavePrefab(const GameObject& object, const std::filesystem::path& path)
+{
+    Json data = Encode(object);
+    data.erase("id");
+    data["parent"] = 0;
+    data.erase("scriptObjects");
+
+    Write(path, 
+    {
+        { "format", "zeal-prefab" },
+        { "version", 1 },
+        { "object", data }
+    });
+}
+
+GameObject Scene::LoadPrefab(const std::filesystem::path& path)
+{
+    GameObject object = Decode(Read(path, "zeal-prefab", "myengine-prefab").at("object"));
+    object.parent = 0;
+    return object;
+}
+
+void Scene::RebuildIndex()
+{
+    idToIndex.clear();
+    idToIndex.reserve(objects.size());
+
+    for (std::size_t i = 0; i < objects.size(); i++)
+    {
+        idToIndex[objects[i].id] = i;
+    }
+    InvalidateWorldCache();
+}
+
+const  Scene::WorldMatrixCache& Scene::ResolveWorldMatrix(uint32_t id, int depth) const
+{
+    //A max cicle depth too long and this shiit will take decades to find something
+    if (depth > 128)
+    {
+       throw std::runtime_error("Hierarchy contains a cycle or is nested too deeply");
+    }
+
+    const GameObject* object = Find(id);
+
+    if (object == nullptr)
+    {
+       throw std::runtime_error("Parent reference does not exist.");
+    }
+
+    //If it has a parent we go to parent first, we get the matrix y version
+    glm::mat4 parentMatrix(1.f);
+    uint64_t parentVersion = 0;
+
+    if (object->parent != 0)
+    {
+        const WorldMatrixCache& parentEntry = ResolveWorldMatrix(object->parent, depth + 1);
+        parentMatrix = parentEntry.matrix;
+        parentVersion = parentEntry.version;
+    }
+
+    // cache for not recalculating everything if it does not move
+
+    WorldMatrixCache& entry = worldCache[id];
+
+    
+    const bool needsRecalc = entry.dirty ||
+        entry.cachedParent != object->parent ||
+        entry.cachePosition != object->transform.position ||
+        entry.cacheRotation != object->transform.rotation ||
+        entry.cacheScale != object->transform.scale ||
+        (object->parent != 0 && entry.parentVersion != parentVersion);
+
+
+    //If something chaged multiply matrix and up the verwsion
+    if (needsRecalc)
+    {
+        entry.matrix = parentMatrix * object->transform.Matrix();
+        entry.cachePosition = object->transform.position;
+        entry.cacheRotation = object->transform.rotation;
+        entry.cacheScale = object->transform.scale;
+        entry.cachedParent = object->parent;
+        entry.parentVersion = parentVersion;
+        entry.version = nextWorldVersion++;
+        entry.dirty = false;
+    }
+
+    return entry;
+
+}
+
+void Scene::MarkTransformDirty(uint32_t id) 
+{
+    const std::unordered_map<uint32_t, WorldMatrixCache>::iterator it = worldCache.find(id);
+    if (it != worldCache.end())
+    {
+        it->second.dirty = true;
+    };
+
+}
+
+void Scene::InvalidateWorldCache()
+{
+    worldCache.clear();
+}

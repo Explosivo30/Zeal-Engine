@@ -138,37 +138,56 @@ set_target_properties(zeal_imgui PROPERTIES FOLDER "Dependencies")
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
 set(ZEAL_RUNTIME_SOURCES
+    EngineRuntimeZeal/Assets.cpp
+    EngineRuntimeZeal/Component.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
     EngineRuntimeZeal/Input.cpp
+    EngineRuntimeZeal/Model.cpp
     EngineRuntimeZeal/Platform.cpp
-    EngineRuntimeZeal/ZealTime.cpp
+    EngineRuntimeZeal/Scene.cpp
+    EngineRuntimeZeal/Stb.cpp
     EngineRuntimeZeal/Transform.cpp
+    EngineRuntimeZeal/ZealTime.cpp
 )
 set(ZEAL_RUNTIME_HEADERS
+    EngineRuntimeZeal/Assets.h
+    EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
     EngineRuntimeZeal/Input.h
     EngineRuntimeZeal/InputState.h
+    EngineRuntimeZeal/Model.h
     EngineRuntimeZeal/Platform.h
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/Quaternion.h
-    EngineRuntimeZeal/ZealTime.h
+    EngineRuntimeZeal/Scene.h
     EngineRuntimeZeal/Transform.h
     EngineRuntimeZeal/Vector2.h
     EngineRuntimeZeal/Vector3.h
+    EngineRuntimeZeal/ZealTime.h
 )
 
 add_library(EngineRuntimeZeal SHARED
     ${ZEAL_RUNTIME_SOURCES}
     ${ZEAL_RUNTIME_HEADERS}
 )
+# Place EngineRuntimeZeal.lib alongside EngineRuntimeZeal.dll / ZealEditor.exe so GameModule links only against it.
+set_target_properties(EngineRuntimeZeal PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
 target_include_directories(EngineRuntimeZeal PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/EngineRuntimeZeal"
     "${ZEAL_DEPS_DIR}/GLM/include"
 )
+target_include_directories(EngineRuntimeZeal PRIVATE
+    "${ZEAL_DEPS_DIR}/JSON"
+    "${ZEAL_DEPS_DIR}/STB/include"
+)
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
+target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
+target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads)
 
 if(WIN32)
     target_compile_definitions(EngineRuntimeZeal PRIVATE
@@ -178,7 +197,7 @@ if(WIN32)
     )
     target_link_libraries(EngineRuntimeZeal PRIVATE Shell32 Comdlg32 Ole32 User32)
 else()
-    target_link_libraries(EngineRuntimeZeal PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+    target_link_libraries(EngineRuntimeZeal PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 if(MSVC)
@@ -204,45 +223,36 @@ file(GLOB_RECURSE ZEAL_EDITOR_SCRIPTS CONFIGURE_DEPENDS
 )
 
 set(ZEAL_EDITOR_SOURCES
-    ZealEditor/Assets.cpp
     ZealEditor/CollabClient.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp
     ZealEditor/CollabServer.cpp
-    ZealEditor/Component.cpp
     ZealEditor/Editor.cpp
     ZealEditor/LightManager.cpp
     ZealEditor/LiveScripts.cpp
-    ZealEditor/Model.cpp
     ZealEditor/Physics.cpp
     ZealEditor/Project.cpp
     ZealEditor/Renderer.cpp
-    ZealEditor/Scene.cpp
     ZealEditor/Source.cpp
-    ZealEditor/Stb.cpp
     ZealEditor/ViewportInput.cpp
     ${ZEAL_EDITOR_SCRIPTS}
 )
 
 set(ZEAL_EDITOR_HEADERS
-    ZealEditor/Assets.h
     ZealEditor/CollabClient.h
     ZealEditor/CollabCommand.h
     ZealEditor/CollabFrame.h
     ZealEditor/CollabPeerBridge.h
     ZealEditor/CollabServer.h
-    ZealEditor/Component.h
     ZealEditor/Editor.h
     ZealEditor/EditorPreferences.h
     ZealEditor/LightManager.h
     ZealEditor/LiveScripts.h
-    ZealEditor/Model.h
     ZealEditor/Physics.h
     ZealEditor/Project.h
     ZealEditor/RebelUI.h
     ZealEditor/Renderer.h
-    ZealEditor/Scene.h
     ZealEditor/ViewportInput.h
 )
 
@@ -260,11 +270,7 @@ add_executable(ZealEditor
     ${ZEAL_EDITOR_SHADERS}
 )
 
-# Export host symbols (generates ZealEditor.lib on Windows and -rdynamic on Linux)
-# and place ZealEditor.lib alongside ZealEditor.exe for LiveScripts::Build.
 set_target_properties(ZealEditor PROPERTIES
-    ENABLE_EXPORTS ON
-    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ZealEditor>"
 )
 
@@ -355,17 +361,12 @@ enable_testing()
 set(ZEAL_TESTS_SOURCES
     ZealTests/Main.cpp
     ZealTests/PhysicsTests.cpp
-    ZealEditor/Assets.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp
-    ZealEditor/Component.cpp
     ZealEditor/LiveScripts.cpp
-    ZealEditor/Model.cpp
     ZealEditor/Physics.cpp
     ZealEditor/Project.cpp
-    ZealEditor/Scene.cpp
-    ZealEditor/Stb.cpp
 )
 
 add_executable(ZealTests ${ZEAL_TESTS_SOURCES})

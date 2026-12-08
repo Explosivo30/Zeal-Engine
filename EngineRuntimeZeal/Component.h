@@ -1,7 +1,8 @@
 #pragma once
+#include "EngineExport.h"
 #include "Input.h"
-#include "../EngineRuntimeZeal/Polar.h"
-#include "../EngineRuntimeZeal/Quaternion.h"
+#include "Polar.h"
+#include "Quaternion.h"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -18,35 +19,24 @@ struct GameObjectReference
 };
 
 // Resolve by ID: adding another GameObject can relocate the scene's object array.
-#if defined(_WIN32) || defined(__CYGWIN__)
-    #ifdef ZEAL_SCRIPT_MODULE
-        #define ZEAL_SCRIPT_HOST __declspec(dllimport)
-    #else
-        #define ZEAL_SCRIPT_HOST __declspec(dllexport)
-    #endif
-#elif defined(__GNUC__) || defined(__clang__)
-    #define ZEAL_SCRIPT_HOST __attribute__((visibility("default")))
-#else
-    #define ZEAL_SCRIPT_HOST
-#endif
 class ScriptTransform {
 public:
-    ZEAL_SCRIPT_HOST std::optional<ScriptTransform> FindTransform(GameObjectReference target) const;
+    ENGINE_API std::optional<ScriptTransform> FindTransform(GameObjectReference target) const;
     ScriptTransform(Scene& scene, uint32_t owner) : scene(scene), owner(owner) {}
-    ZEAL_SCRIPT_HOST ScriptGameObject GetGameObject() const;
+    ENGINE_API ScriptGameObject GetGameObject() const;
 
-    ZEAL_SCRIPT_HOST Vector3 GetPosition() const;
-    ZEAL_SCRIPT_HOST void SetPosition(const Vector3& value);
-    ZEAL_SCRIPT_HOST Vector3 GetLocalPosition() const;
-    ZEAL_SCRIPT_HOST void SetLocalPosition(const Vector3& value);
+    ENGINE_API Vector3 GetPosition() const;
+    ENGINE_API void SetPosition(const Vector3& value);
+    ENGINE_API Vector3 GetLocalPosition() const;
+    ENGINE_API void SetLocalPosition(const Vector3& value);
 
-    ZEAL_SCRIPT_HOST Vector3 GetLocalRotation() const;
-    ZEAL_SCRIPT_HOST void SetLocalRotation(const Vector3& value);
+    ENGINE_API Vector3 GetLocalRotation() const;
+    ENGINE_API void SetLocalRotation(const Vector3& value);
 
-    ZEAL_SCRIPT_HOST Vector3 GetLocalScale() const;
-    ZEAL_SCRIPT_HOST void SetLocalScale(const Vector3& value);
+    ENGINE_API Vector3 GetLocalScale() const;
+    ENGINE_API void SetLocalScale(const Vector3& value);
 
-    ZEAL_SCRIPT_HOST void Rotate(float xDegrees, float yDegrees, float zDegrees);
+    ENGINE_API void Rotate(float xDegrees, float yDegrees, float zDegrees);
 private:
     Scene& scene;
     uint32_t owner;
@@ -58,22 +48,22 @@ public:
 
     uint32_t Id() const { return owner; }
 
-    ZEAL_SCRIPT_HOST bool IsValid() const;
+    ENGINE_API bool IsValid() const;
 
-    ZEAL_SCRIPT_HOST std::string GetName() const;
-    ZEAL_SCRIPT_HOST void SetName(const std::string& value);
+    ENGINE_API std::string GetName() const;
+    ENGINE_API void SetName(const std::string& value);
 
-    ZEAL_SCRIPT_HOST std::string GetTag() const;
-    ZEAL_SCRIPT_HOST void SetTag(const std::string& value);
+    ENGINE_API std::string GetTag() const;
+    ENGINE_API void SetTag(const std::string& value);
 
-    ZEAL_SCRIPT_HOST bool CompareTag(const std::string& value) const;
+    ENGINE_API bool CompareTag(const std::string& value) const;
 
-    ZEAL_SCRIPT_HOST bool IsActiveSelf() const;
-    ZEAL_SCRIPT_HOST bool IsActiveInHierarchy() const;
+    ENGINE_API bool IsActiveSelf() const;
+    ENGINE_API bool IsActiveInHierarchy() const;
 
-    ZEAL_SCRIPT_HOST void SetActive(bool value);
+    ENGINE_API void SetActive(bool value);
 
-    ZEAL_SCRIPT_HOST ScriptTransform GetTransform() const;
+    ENGINE_API ScriptTransform GetTransform() const;
 
 private:
     Scene& scene;
@@ -115,8 +105,12 @@ protected:
 
 
 using ScriptFactory = std::unique_ptr<Component>(*)(ScriptGameObject);
+#ifdef ZEAL_SCRIPT_MODULE
 std::map<std::string, ScriptFactory>& ScriptTypes();
-void CreateScriptSource(const std::filesystem::path& project,const std::string& name);
+#else
+ENGINE_API std::map<std::string, ScriptFactory>& ScriptTypes();
+#endif
+ENGINE_API void CreateScriptSource(const std::filesystem::path& project,const std::string& name);
 
 template<class Script>
 bool RegisterScript(const char* name) {

@@ -1,4 +1,4 @@
-#include "../Component.h"
+#include "Component.h"
 
 namespace {
 class Script_Interruptor : public Component {

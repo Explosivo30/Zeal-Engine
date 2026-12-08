@@ -3,9 +3,11 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <glm.hpp>
-#include "../EngineRuntimeZeal/Transform.h"
+#include "EngineExport.h"
+#include "Transform.h"
 #include <map>
 
 
@@ -18,18 +20,23 @@ struct Transform {
     static std::optional<Transform> FromMatrix(const glm::mat4& matrix);
 };
 */
+
 enum class LightType { Directional, Point, Spot };
+
 struct LightComponent {
     LightType type=LightType::Directional;
     glm::vec3 color{1.f};
     float intensity=1.f,range=15.f,innerAngle=10.f,outerAngle=15.f;
     bool enabled=true,followCamera=false;
 };
+
 struct CameraComponent {
     bool enabled=true,main=true;
     float fov=60.f,nearPlane=.1f,farPlane=100.f,moveSpeed=3.f;
 };
+
 enum class ColliderType { Box, Mesh };
+
 struct ColliderComponent {
     ColliderType type=ColliderType::Box;
     bool enabled=true,useMeshBounds=true;
@@ -91,32 +98,56 @@ public:
     SceneView view;
     DayNightCycle dayNight;
 
-    uint32_t Add(GameObject object);
-    bool Upsert(GameObject object);
-    void SetIdNamespace(uint32_t peerNamespace);
+    ENGINE_API uint32_t Add(GameObject object);
+    ENGINE_API bool Upsert(GameObject object);
+    ENGINE_API void SetIdNamespace(uint32_t peerNamespace);
     uint32_t IdNamespace() const { return idNamespace; }
-    bool Remove(uint32_t id);
-    GameObject* Find(uint32_t id);
-    const GameObject* Find(uint32_t id) const;
-    glm::mat4 WorldMatrix(uint32_t id) const;
-    bool IsVisible(uint32_t id) const;
-    bool SetParent(uint32_t id,uint32_t parent);
-    std::optional<Transform> LocalTransformFromWorld(const GameObject& object, const glm::mat4& world) const;
-    bool SetWorldMatrix(uint32_t id,const glm::mat4& matrix);
-    void UpdateDayNight(float deltaTime);
-    void ValidateHierarchy() const;
-    void Save(const std::filesystem::path& path) const;
-    static Scene Load(const std::filesystem::path& path);
-    std::string ToJsonString() const;
-    static Scene FromJsonString(const std::string& text);
-    static std::string EncodeObjectJson(const GameObject& object);
-    static GameObject DecodeObjectJson(const std::string& text);
-    static void SavePrefab(const GameObject& object,const std::filesystem::path& path);
-    static GameObject LoadPrefab(const std::filesystem::path& path);
+    ENGINE_API bool Remove(uint32_t id);
+    ENGINE_API GameObject* Find(uint32_t id);
+    ENGINE_API const GameObject* Find(uint32_t id) const;
+    ENGINE_API glm::mat4 WorldMatrix(uint32_t id) const;
+    ENGINE_API bool IsVisible(uint32_t id) const;
+    ENGINE_API bool SetParent(uint32_t id,uint32_t parent);
+    ENGINE_API std::optional<Transform> LocalTransformFromWorld(const GameObject& object, const glm::mat4& world) const;
+    ENGINE_API bool SetWorldMatrix(uint32_t id,const glm::mat4& matrix);
+    ENGINE_API void UpdateDayNight(float deltaTime);
+    ENGINE_API void ValidateHierarchy() const;
+    ENGINE_API void Save(const std::filesystem::path& path) const;
+    ENGINE_API static Scene Load(const std::filesystem::path& path);
+    ENGINE_API std::string ToJsonString() const;
+    ENGINE_API static Scene FromJsonString(const std::string& text);
+    ENGINE_API static std::string EncodeObjectJson(const GameObject& object);
+    ENGINE_API static GameObject DecodeObjectJson(const std::string& text);
+    ENGINE_API static void SavePrefab(const GameObject& object,const std::filesystem::path& path);
+    ENGINE_API static GameObject LoadPrefab(const std::filesystem::path& path);
+    ENGINE_API void RebuildIndex();
+    ENGINE_API void MarkTransformDirty(uint32_t id);
+    ENGINE_API void InvalidateWorldCache();
 
 private:
     uint32_t nextId=1;
+    std::unordered_map<uint32_t, std::size_t> idToIndex;
     uint32_t idNamespace=0;
     uint32_t nextScopedCounter=1;
+
+    struct WorldMatrixCache
+    {
+        glm::mat4 matrix { 1.0f };
+        glm::vec3 cachePosition { 0.0f };
+        glm::vec3 cacheRotation { 0.0f };
+        glm::vec3 cacheScale { 1.0f };
+        uint32_t cachedParent = 0;
+        uint64_t parentVersion = 0;
+        uint64_t version = 0;
+        bool dirty = true;
+
+    };
+
+    const WorldMatrixCache& ResolveWorldMatrix(uint32_t id, int depth) const;
+
+    mutable std::unordered_map<uint32_t, WorldMatrixCache> worldCache;
+    mutable uint64_t nextWorldVersion = 1;
+
 };
-glm::vec3 DirectionToRotation(const glm::vec3& direction);
+
+ENGINE_API glm::vec3 DirectionToRotation(const glm::vec3& direction);

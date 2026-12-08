@@ -1,5 +1,5 @@
 #include "Assets.h"
-#include "../EngineRuntimeZeal/Platform.h"
+#include "Platform.h"
 #include <stb_image.h>
 #include <json.hpp>
 #include <algorithm>

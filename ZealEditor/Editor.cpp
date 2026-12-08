@@ -1545,7 +1545,7 @@ void Editor::StartPlay() {
         return;
     }
 
-    if (interactiveLoading && std::filesystem::exists(engineRoot / "ScriptModule.vcxproj")) {
+    if (interactiveLoading && std::filesystem::exists(engineRoot / "GameModule.cpp")) {
         const std::filesystem::path scriptsFolder = assets.Root() / "Scripts";
 
         try {

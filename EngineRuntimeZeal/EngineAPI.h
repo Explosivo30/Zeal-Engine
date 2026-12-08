@@ -2,6 +2,9 @@
 #include "EngineExport.h"
 #include "Transform.h"
 
+namespace Zeal {
+inline constexpr int kRuntimeApiVersion = 3;
+}
 
 ENGINE_API int GetRuntimeApiVersion();
 

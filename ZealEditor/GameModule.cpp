@@ -1,4 +1,5 @@
 #include "Component.h"
+#include "EngineAPI.h"
 
 #if defined(_WIN32) || defined(__CYGWIN__)
     #define ZEAL_SCRIPT_EXPORT __declspec(dllexport)
@@ -11,6 +12,10 @@
 std::map<std::string, ScriptFactory>& ScriptTypes() {
     static std::map<std::string, ScriptFactory> types;
     return types;
+}
+
+extern "C" ZEAL_SCRIPT_EXPORT int ZealGameModuleApiVersion() {
+    return Zeal::kRuntimeApiVersion;
 }
 
 extern "C" ZEAL_SCRIPT_EXPORT const std::map<std::string, ScriptFactory>* ZealScriptTypes() {

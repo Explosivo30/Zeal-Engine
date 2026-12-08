@@ -1,4 +1,4 @@
-#include "../Component.h"
+#include "Component.h"
 #include <cmath>
 namespace {
 class Script_PlataformaMovil : public Component {

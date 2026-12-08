@@ -441,6 +441,109 @@ void TestTimeAndDebug() {
     Time::Reset();
 }
 
+// -----------------------------------------------------------------------------
+// 8. GameModule linkage (EngineRuntimeZeal-only) & API contract verification
+// -----------------------------------------------------------------------------
+void TestGameModuleContractAndLinkage(const std::filesystem::path& folder) {
+    Require(GetRuntimeApiVersion() == Zeal::kRuntimeApiVersion,
+            "GetRuntimeApiVersion matches Zeal::kRuntimeApiVersion");
+    Require(GetRuntimeApiVersion() >= 3, "Runtime API version bumped for runtime extraction");
+
+    // 1. Negative contract check: loading a DLL/SO that lacks ZealGameModuleApiVersion must fail.
+    const std::filesystem::path exeDir = Zeal::Platform::ExecutableDirectory();
+#if defined(_WIN32)
+    const std::filesystem::path runtimeSharedLib = exeDir / "EngineRuntimeZeal.dll";
+#else
+    const std::filesystem::path runtimeSharedLib =
+        exeDir / (std::string("libEngineRuntimeZeal") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
+#endif
+    Require(std::filesystem::is_regular_file(runtimeSharedLib), "EngineRuntimeZeal shared library exists next to test binary");
+
+    const std::filesystem::path badModuleDir = folder / "bad_module";
+    std::filesystem::create_directories(badModuleDir);
+    const std::filesystem::path badModuleCopy = badModuleDir / runtimeSharedLib.filename();
+    std::filesystem::copy_file(runtimeSharedLib, badModuleCopy, std::filesystem::copy_options::overwrite_existing);
+
+    bool rejectedMissingContract = false;
+    try {
+        LiveScripts badLoader;
+        badLoader.Load(badModuleCopy);
+    } catch (const std::exception& error) {
+        rejectedMissingContract = std::string(error.what()).find("ZealGameModuleApiVersion") != std::string::npos;
+    }
+    Require(rejectedMissingContract, "LiveScripts::Load rejects module missing ZealGameModuleApiVersion");
+
+    // 2. End-to-end build & load of a GameModule linked solely against EngineRuntimeZeal.
+    std::filesystem::path editorDir;
+    std::filesystem::path probe = exeDir;
+    for (int depth = 0; depth < 6; ++depth) {
+        if (std::filesystem::is_regular_file(probe / "ZealEditor/GameModule.cpp")) {
+            editorDir = probe / "ZealEditor";
+            break;
+        }
+        if (!probe.has_parent_path() || probe.parent_path() == probe) break;
+        probe = probe.parent_path();
+    }
+    Require(!editorDir.empty(), "Located ZealEditor/GameModule.cpp for GameModule build test");
+
+    const std::filesystem::path scriptsDir = folder / "scripts";
+    WriteText(scriptsDir / "Script_ContractProbe.cpp", R"cpp(
+#include "Component.h"
+#include "Debug.h"
+#include "ZealTime.h"
+
+namespace {
+class ContractProbe : public Component {
+public:
+    using Component::Component;
+
+    void Start() override {
+        Debug::Log("ContractProbe::Start");
+    }
+
+    void Update(float deltaTime) override {
+        const Vector3 pos = transform.GetLocalPosition();
+        const float scaled = Time::DeltaTimeFor(TimeChannels::World);
+        transform.SetLocalPosition(pos + Vector3(deltaTime + scaled, 0.0f, 0.0f));
+    }
+};
+
+const bool registered = RegisterScript<ContractProbe>("ContractProbe");
+}
+)cpp");
+
+    const std::filesystem::path builtModule = LiveScripts::Build(editorDir, scriptsDir);
+    Require(std::filesystem::is_regular_file(builtModule), "LiveScripts::Build produced GameModule binary");
+
+    LiveScripts live;
+    live.Load(builtModule);
+
+    const auto& types = live.Types();
+    const auto it = types.find("ContractProbe");
+    Require(it != types.end(), "GameModule registered ContractProbe script");
+
+    Time::Reset();
+    Time::BeginFrame(0.05f);
+    Scene scene;
+    GameObject obj;
+    obj.name = "ProbeObj";
+    const uint32_t id = scene.Add(obj);
+
+    auto instance = it->second(ScriptGameObject(scene, id));
+    Require(instance != nullptr, "GameModule factory created Component instance");
+    instance->Start();
+    instance->Update(0.5f);
+
+    const GameObject* updated = scene.Find(id);
+    Require(updated != nullptr, "Scene object still valid after script update");
+    Require(std::abs(updated->transform.position.x - 0.55f) < 1e-4f,
+            "GameModule script mutated Scene transform using EngineRuntimeZeal APIs");
+
+    // Release script instance before LiveScripts unloads the module DLL.
+    instance.reset();
+    Time::Reset();
+}
+
 } // namespace
 
 int main() {
@@ -469,6 +572,7 @@ int main() {
         {"PAL & Project Lifecycle", [&] { TestPalAndProjects(tempRoot / "pal"); }},
         {"Collab Protocol & Session Codes", [&] { TestCollabProtocol(); }},
         {"Runtime Time Channels & Debug", [&] { TestTimeAndDebug(); }},
+        {"GameModule Contract & Runtime Linkage", [&] { TestGameModuleContractAndLinkage(tempRoot / "gamemodule"); }},
         {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }}
     };
 

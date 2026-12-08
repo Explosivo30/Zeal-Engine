@@ -1,4 +1,5 @@
 #pragma once
+#include "EngineExport.h"
 #include <vector>
 #include <GL/glew.h>
 #include <glm.hpp>
@@ -18,15 +19,15 @@ struct SkinnedVertex {
 // One owner for each VAO/VBO. Scene instances refer to the asset by its key.
 class Model {
 public:
-    explicit Model(const std::vector<Vertex>& vertices);
-    explicit Model(const std::vector<SkinnedVertex>& vertices);
-    Model(const std::vector<float>& positions, const std::vector<float>& uvs, const std::vector<float>& normals);
-    ~Model();
+    ENGINE_API explicit Model(const std::vector<Vertex>& vertices);
+    ENGINE_API explicit Model(const std::vector<SkinnedVertex>& vertices);
+    ENGINE_API Model(const std::vector<float>& positions, const std::vector<float>& uvs, const std::vector<float>& normals);
+    ENGINE_API ~Model();
     Model(const Model&) = delete;
     Model& operator=(const Model&) = delete;
-    Model(Model&& other) noexcept;
-    Model& operator=(Model&& other) noexcept;
-    void Render() const;
+    ENGINE_API Model(Model&& other) noexcept;
+    ENGINE_API Model& operator=(Model&& other) noexcept;
+    ENGINE_API void Render() const;
     glm::vec3 Min() const { return boundsMin; }
     glm::vec3 Max() const { return boundsMax; }
     unsigned int VertexCount() const { return count; }
