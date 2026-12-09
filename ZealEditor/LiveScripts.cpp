@@ -189,7 +189,7 @@ void LiveScripts::Load(const fs::path& libraryPath) {
         }
     };
 
-    auto loaded = std::make_shared<LoadedModule>();
+    std::shared_ptr<LoadedModule> loaded = std::make_shared<LoadedModule>();
     loaded->tempFolder = libraryPath.parent_path();
 
     std::string error;
@@ -219,9 +219,19 @@ void LiveScripts::Load(const fs::path& libraryPath) {
     }
 
     factories = getTypes();
+    //GetRegistry type: pointer to a function with no parameters and return const ComponentRegistry*
+    using GetRegistry = const ComponentRegistry* (*)();
+    const GetRegistry getRegistry = loaded->library.GetFunction<GetRegistry>("ZealComponentRegistry");
+    registry = getRegistry ? getRegistry() : nullptr;
     module = std::move(loaded);
 }
 
 const std::map<std::string, ScriptFactory>& LiveScripts::Types() const {
     return factories ? *factories : ScriptTypes();
 }
+
+const ComponentRegistry& LiveScripts::Registry() const
+{
+    return registry ? *registry : DefaultComponentRegistry();
+}
+

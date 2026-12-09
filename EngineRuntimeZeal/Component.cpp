@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include "EngineAPI.h"
 #include "Platform.h"
+#include "ScriptRunner.h"
 
 std::map<std::string, ScriptFactory>& ScriptTypes() {
     static std::map<std::string, ScriptFactory> types;
@@ -61,6 +62,85 @@ void ScriptTransform::Rotate(float xDegrees, float yDegrees, float zDegrees) {
     if (GameObject* object = scene.Find(owner)) object->transform.Rotate(xDegrees, yDegrees, zDegrees);
 }
 
+Quaternion ScriptTransform::GetRotation() const
+{
+    const glm::mat4 world = scene.WorldMatrix(owner);
+    const std::optional<Transform> worldTransform = Transform::FromMatrix(world);
+
+    if (!worldTransform.has_value())
+    {
+        return Quaternion{};
+    }
+    else
+    {
+        return Quaternion::Euler(worldTransform->rotation);
+    }
+
+}
+
+void ScriptTransform::SetRotation(const Quaternion& value)
+{
+    const GameObject* object = scene.Find(owner);
+    if (object == nullptr) return;
+
+    if (object->parent == 0)
+    {
+        SetLocalRotation(value.Normalized().ToEuler());
+    }
+    else
+    {
+        const Quaternion parentWorld = ScriptTransform(scene, object->parent).GetRotation();
+        const Quaternion local = parentWorld.Inverse() * value.Normalized();
+        SetLocalRotation(local.ToEuler());
+    }
+}
+
+Vector3 ScriptTransform::Forward() const
+{
+    return GetRotation().Rotate(Vector3(0.0f, 0.0f, -1.0f)).Normalized();
+}
+
+Vector3 ScriptTransform::Right() const
+{
+    return GetRotation().Rotate(Vector3(1.0f, 0.0f, 0.0f)).Normalized();
+}
+
+Vector3 ScriptTransform::Up() const
+{
+    return GetRotation().Rotate(Vector3(0.0f, 1.0f, 0.0f)).Normalized();
+}
+
+void ScriptTransform::LookAt(const Vector3& worldTarget)
+{
+    const Vector3 direction = worldTarget - GetPosition();
+    if (direction.Magnitude() < 0.00001f)
+    {
+        return; //Do not look to my own pos
+    }
+
+    const glm::vec3 euler = DirectionToRotation(glm::vec3(direction));
+    SetRotation(Quaternion::Euler(euler));
+}
+
+bool ScriptTransform::SetParent(GameObjectReference parent)
+{
+    return scene.SetParent(owner, parent.id);
+}
+
+std::optional<ScriptTransform> ScriptTransform::GetParent() const
+{
+    const GameObject* object = scene.Find(owner);
+
+    if (object == nullptr || object->parent == 0 || scene.Find(object->parent) == nullptr)
+    {
+        return std::nullopt;
+    }
+    else
+    {
+        return ScriptTransform(scene, object->parent);
+    }
+}
+
 std::optional<ScriptTransform> ScriptTransform::FindTransform(GameObjectReference target) const
 {
     if (target.id == 0 || scene.Find(target.id) == nullptr)
@@ -115,6 +195,70 @@ void ScriptGameObject::SetActive(bool value) {
 
 ScriptTransform ScriptGameObject::GetTransform() const {
     return ScriptTransform(scene, owner);
+}
+
+std::optional<ScriptGameObject> ScriptGameObject::Find(const std::string& name) const
+{
+    for (std::size_t i = 0; i < scene.objects.size(); i++)
+    {
+        if (scene.objects[i].name == name)
+        {
+            return ScriptGameObject(scene, scene.objects[i].id);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ScriptGameObject> ScriptGameObject::FindWithTag(const std::string& tag) const
+{
+    for (std::size_t i = 0; i < scene.objects.size(); i++)
+    {
+        if (scene.objects[i].tag == tag)
+        {
+            return ScriptGameObject(scene, scene.objects[i].id);
+        }
+       
+    }
+    return std::nullopt;
+}
+
+ScriptGameObject ScriptGameObject::Instantiate(const std::string& name, const Vector3& position) const
+{
+    GameObject object;
+    object.name = name;
+    object.transform.position = glm::vec3(position);
+    const uint32_t newId = scene.Add(std::move(object));
+    return ScriptGameObject(scene, newId);
+}
+
+std::optional<ScriptGameObject> ScriptGameObject::InstantiateClone(const Vector3& position) const
+{
+    const GameObject* source = scene.Find(owner);
+    if (source == nullptr)
+    {
+        return std::nullopt;
+    }
+    GameObject copy= *source;
+    copy.id = 0;
+    copy.parent = 0;
+    copy.transform.position = glm::vec3(position);
+    const uint32_t newId = scene.Add(std::move(copy));
+    return ScriptGameObject(scene, newId);
+}
+
+bool ScriptGameObject::Destroy()
+{
+    return scene.Remove(owner);
+}
+
+std::vector<Component*> ScriptGameObject::GetRawComponents() const
+{
+    ScriptRunner* runner = ScriptRunner::Active();
+    if (runner == nullptr)
+    {
+        return {};
+    }
+    return runner->GetComponents(owner);
 }
 
 void CreateScriptSource(const std::filesystem::path& project,const std::string& name) {

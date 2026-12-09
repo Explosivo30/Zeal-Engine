@@ -3,7 +3,7 @@
 #include "Transform.h"
 
 namespace Zeal {
-inline constexpr int kRuntimeApiVersion = 3;
+inline constexpr int kRuntimeApiVersion = 4;
 }
 
 ENGINE_API int GetRuntimeApiVersion();

@@ -9,9 +9,11 @@
 #include <memory>
 #include <string>
 #include <optional>
+#include <vector>
 
 class Scene;
 class ScriptGameObject;
+class Component;
 
 struct GameObjectReference
 {
@@ -37,6 +39,15 @@ public:
     ENGINE_API void SetLocalScale(const Vector3& value);
 
     ENGINE_API void Rotate(float xDegrees, float yDegrees, float zDegrees);
+
+    ENGINE_API Quaternion GetRotation() const;
+    ENGINE_API void SetRotation(const Quaternion& value);
+    ENGINE_API Vector3 Forward() const;
+    ENGINE_API Vector3 Right() const;
+    ENGINE_API Vector3 Up() const;
+    ENGINE_API void LookAt(const Vector3& worldTarget);
+    ENGINE_API bool SetParent(GameObjectReference parent);
+    ENGINE_API std::optional<ScriptTransform> GetParent() const;
 private:
     Scene& scene;
     uint32_t owner;
@@ -64,6 +75,35 @@ public:
     ENGINE_API void SetActive(bool value);
 
     ENGINE_API ScriptTransform GetTransform() const;
+
+    ENGINE_API std::optional<ScriptGameObject> Find(const std::string& name) const;
+
+    ENGINE_API std::optional<ScriptGameObject> FindWithTag(const std::string& tag) const;
+
+    ENGINE_API ScriptGameObject Instantiate(const std::string& name, const Vector3& position = {}) const;
+
+    ENGINE_API std::optional<ScriptGameObject> InstantiateClone(const Vector3& position) const;
+
+    ENGINE_API bool Destroy();
+
+    ENGINE_API std::vector<Component*> GetRawComponents() const;
+
+
+
+    template <class TComponent>
+    TComponent* GetComponent() const
+    {
+        const std::vector<Component*> list = GetRawComponents();
+        for (std::size_t i = 0; i < list.size(); i++)
+        {
+            TComponent* typed = dynamic_cast<TComponent*>(list[i]);
+            if (typed != nullptr)
+            {
+                return typed;
+            }
+        }
+        return nullptr;
+    }
 
 private:
     Scene& scene;
@@ -95,11 +135,26 @@ public:
     virtual ~Component() = default;
     const ScriptGameObject& GetGameObject() const { return gameObject; }
     virtual void SerializeFields(FieldVisual&) {}
+    virtual void Awake () {}
+    virtual void OnEnable() {}
     virtual void Start() {}
+    virtual void FixedUpdate(float) {}
     virtual void Update(float) {}
+    virtual void LateUpdate(float) {}
+    virtual void OnDisable() {}
+    virtual void OnDestroy() {}
+    bool IsEnabled() const { return enabled; }
+    void SetEnabled(bool value) { enabled = value; }
+
+    //True Rotation
+
+
 protected:
     ScriptGameObject gameObject;
     ScriptTransform transform;
+
+private:
+    bool enabled = true;
 };
 
 

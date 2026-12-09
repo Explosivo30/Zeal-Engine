@@ -146,9 +146,11 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Model.cpp
     EngineRuntimeZeal/Platform.cpp
     EngineRuntimeZeal/Scene.cpp
+    EngineRuntimeZeal/ScriptRunner.cpp
     EngineRuntimeZeal/Stb.cpp
     EngineRuntimeZeal/Transform.cpp
     EngineRuntimeZeal/ZealTime.cpp
+    EngineRuntimeZeal/ComponentRegistry.cpp
 )
 set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Assets.h
@@ -163,10 +165,12 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/Quaternion.h
     EngineRuntimeZeal/Scene.h
+    EngineRuntimeZeal/ScriptRunner.h
     EngineRuntimeZeal/Transform.h
     EngineRuntimeZeal/Vector2.h
     EngineRuntimeZeal/Vector3.h
     EngineRuntimeZeal/ZealTime.h
+    EngineRuntimeZeal/ComponentRegistry.h
 )
 
 add_library(EngineRuntimeZeal SHARED

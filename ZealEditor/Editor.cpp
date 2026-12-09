@@ -19,6 +19,7 @@
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
 #include "CollabCommand.h"
+#include "Debug.h"
 
 #pragma comment(lib, "Comdlg32.lib")
 #pragma comment(lib, "Advapi32.lib")
@@ -301,10 +302,36 @@ void ApplyEditorTheme() {
     c[ImGuiCol_InputTextCursor]          = pal.accentHover;
     c[ImGuiCol_UnsavedMarker]            = pal.warnAmber;
 }
+
+static void EditorDebugLogHandler(LogSeverity severity, const char* message, void* userData)
+{
+    Editor* editor = static_cast<Editor*>(userData);
+
+    if (editor == nullptr || message == nullptr)
+    {
+        return;
+    }
+
+    std::string prefix;
+
+    if (severity == LogSeverity::Warning)
+    {
+        prefix = "[Warning] ";
+    }
+    else if(severity == LogSeverity::Error)
+    {
+        prefix = "[Error] ";
+    }
+
+    editor->Log(prefix + message);
+}
+
 Editor::Editor(AssetManager& a, Renderer& r,
                const std::filesystem::path& engineFolder,
                const std::filesystem::path& initial)
     : assets(a), renderer(r), engineRoot(engineFolder) {
+
+    Debug::SetLogHandler(EditorDebugLogHandler, this);
     scenePath=initial.empty()?assets.Root()/"Assets/Scenes/Principal.zealscene":initial;
     if(!initial.empty()&&!std::filesystem::exists(scenePath))throw std::runtime_error("Scene not found: "+initial.string());
     if(std::filesystem::exists(scenePath)) {
@@ -1163,7 +1190,9 @@ void Editor::CollabPopUp()
     ImGui::EndPopup();
 }
 
-Editor::~Editor(){
+Editor::~Editor()
+{
+    Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
     ClearThumbnails();
     CancelPlayerBuild();
@@ -1551,7 +1580,7 @@ void Editor::StartPlay() {
         try {
             buildingSources = LiveScripts::Sources(scriptsFolder);
             if (!loadedSources || *loadedSources != buildingSources) {
-                playScripts.clear();
+                scriptRunner.Clear();
 
                 scriptBuild = std::async(std::launch::async, [engineFolder = engineRoot, scriptsFolder] {
                     return LiveScripts::Build(engineFolder, scriptsFolder);
@@ -1587,7 +1616,7 @@ void Editor::PollScriptBuild() {
 }
 void Editor::EnterPlay() {
     playScene=scene;editCamera=camera;playing=true;paused=false;
-    playScripts.clear();
+    scriptRunner.Clear();
     scriptInput.Reset();
     for(const GameObject& object : playScene.objects) {
         for(const std::string& name : object.scripts) {
@@ -1600,7 +1629,7 @@ void Editor::EnterPlay() {
             ApplyFields fields(object,name);
             instance->SerializeFields(fields);
             
-            playScripts.push_back({std::move(instance), false});
+            scriptRunner.Add(std::move(instance));
         }
     }
     const GameObject* chosen=nullptr;
@@ -1636,7 +1665,7 @@ void Editor::StopPlay() {
     scriptInput.Reset();
     playRequested=false;
     CancelPlayerBuild();
-    playScripts.clear();
+    scriptRunner.Clear();
     if(!playing)return;
     ReleasePlayerInput();playerController.reset();playerInput=PlayerInput{};
     playing=false;paused=false;camera=editCamera;playScene=Scene{};
@@ -1645,17 +1674,7 @@ void Editor::TickPlay(float dt) {
     if(!playing||paused||pendingPlayer.valid())return;
     {
         const ScopedScriptInput input(scriptInput);
-        for (PlayScriptEntry& entry : playScripts) {
-            if (!entry.started && entry.component->GetGameObject().IsActiveInHierarchy()) {
-                entry.started = true;
-                entry.component->Start();
-            }
-        }
-        for (PlayScriptEntry& entry : playScripts) {
-            if (entry.started && entry.component->GetGameObject().IsActiveInHierarchy()) {
-                entry.component->Update(dt);
-            }
-        }
+        scriptRunner.Step(dt);
     }
     playScene.UpdateDayNight(dt);
     if(playerController){playerController->Update(dt,playerInput);playerInput.jumpPressed=false;camera.position=playerController->Eye();}

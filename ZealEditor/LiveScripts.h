@@ -1,5 +1,6 @@
 #pragma once
 #include "Component.h"
+#include "ComponentRegistry.h"
 #include <future>
 
 class LiveScripts {
@@ -10,7 +11,13 @@ public:
     static std::filesystem::path Build(const std::filesystem::path& project,const std::filesystem::path& scripts);
     void Load(const std::filesystem::path& dll);
     const std::map<std::string,ScriptFactory>& Types() const;
+
+    const ComponentRegistry& Registry() const;
+
+    
 private:
     std::shared_ptr<void> module;
     const std::map<std::string,ScriptFactory>* factories=nullptr;
+
+    const ComponentRegistry* registry = nullptr;
 };

@@ -18,6 +18,7 @@ struct GLFWwindow;
 #include <vector>
 #include <imgui.h>
 #include <ImGuizmo.h>
+#include "ScriptRunner.h"
 
 class Editor {
 public:
@@ -90,11 +91,8 @@ private:
     bool playRequested=false;
     void EnterPlay();
     void PollScriptBuild();
-    struct PlayScriptEntry {
-        std::unique_ptr<Component> component;
-        bool started = false;
-    };
-    std::vector<PlayScriptEntry> playScripts;
+  
+    ScriptRunner scriptRunner;
     InputState scriptInput;
     char newScriptName[64]{};
     EditorCamera editCamera;
