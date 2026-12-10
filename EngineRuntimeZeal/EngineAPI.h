@@ -3,9 +3,16 @@
 #include "Transform.h"
 
 namespace Zeal {
-inline constexpr int kRuntimeApiVersion = 4;
+
+    //MAJOR MINOR PATCH
+    inline constexpr int kEngineVersionMajor = 0;
+    inline constexpr int kEngineVersionMinor = 0;
+    inline constexpr int kEngineVersionPatch = 5;
+
+inline constexpr int kRuntimeApiVersion = 5;
 }
 
+ENGINE_API const char* GetEngineVersionString();
 ENGINE_API int GetRuntimeApiVersion();
 
 ENGINE_API void SetLocalPosition(Transform& transform, const glm::vec3& position);

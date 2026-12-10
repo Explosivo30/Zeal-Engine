@@ -10,15 +10,11 @@
 #include <string>
 #include <optional>
 #include <vector>
+#include "ScriptFields.h"
 
 class Scene;
 class ScriptGameObject;
 class Component;
-
-struct GameObjectReference
-{
-    std::uint32_t id = 0;
-};
 
 // Resolve by ID: adding another GameObject can relocate the scene's object array.
 class ScriptTransform {
@@ -110,23 +106,6 @@ private:
     uint32_t owner;
 };
 
-class FieldVisual
-{
-public:
-    virtual ~FieldVisual() = default;
-    virtual void Float(const char* key, const char* label, float& value) = 0;
-    virtual void Object(const char*, const char*, GameObjectReference&) {}
-
-    void Vector(const std::string& key, const std::string& label, Vector3& value)
-    {
-        Float((key + ".x").c_str(), (label + " X").c_str(), value.x);
-        Float((key + ".y").c_str(), (label + " Y").c_str(), value.y);
-        Float((key + ".z").c_str(), (label + " Z").c_str(), value.z);
-    }
-
-private:
-
-};
 
 
 class Component {
