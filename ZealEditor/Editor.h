@@ -91,6 +91,10 @@ private:
     bool playRequested=false;
     void EnterPlay();
     void PollScriptBuild();
+    std::optional<LiveScripts::Stamp> failedSources;
+    float scriptWatchTimer = 0.0f;
+    void StartScriptBuild(bool enterPlay);
+    void PollScriptWatch(float dt);
   
     ScriptRunner scriptRunner;
     InputState scriptInput;

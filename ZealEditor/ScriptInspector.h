@@ -8,11 +8,6 @@
 #include <string>
 
 // Draws ImGui widgets for FieldVisual types and writes edits to GameObject::scriptFields
-// TODO (Block C):
-// 1. Implement all 11 FieldVisual overrides in ScriptInspector.cpp
-// 2. Replace old InspectorFields in Editor.cpp with ScriptInspectorFields
-// 3. Erase object->scriptFields[scriptName] when removing a script in Editor.cpp
-// 4. Switch FieldVisual methods in ScriptFields.h from {} to = 0
 class ScriptInspectorFields final : public FieldVisual
 {
 public:

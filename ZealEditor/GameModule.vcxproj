@@ -27,6 +27,7 @@
       <AdditionalIncludeDirectories>$(RuntimeIncludeDir);$(MSBuildProjectDirectory)\..\Dependencies\GLM\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>ZEAL_SCRIPT_MODULE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <GenerateDebugInformation>true</GenerateDebugInformation>

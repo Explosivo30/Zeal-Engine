@@ -70,17 +70,17 @@ public:
 	//FieldVisual();
 	virtual ~FieldVisual() = default;
 
-	virtual void Int(const char*, const char*, int&) {}
+	virtual void Int(const char* key, const char* label, int& value) = 0;
 	virtual void Float(const char* key, const char* label, float& value) = 0;
-	virtual void FloatRange(const char*, const char*, float&, float, float) {}
-	virtual void Bool(const char*, const char*, bool&) {}
-	virtual void String(const char*, const char*, std::string&) {}
-	virtual void Vector2Field(const char*, const char*, Vector2&) {}
-	virtual void Vector3Field(const char*, const char*, Vector3&) {}
-	virtual void ColorField(const char*, const char*, Color&) {}
-	virtual void EnumField(const char*, const char*, int&, const char* const*, int) {}
-	virtual void Object(const char*, const char*, GameObjectReference&) {}
-	virtual void Asset(const char*, const char*, AssetReference&) {}
+	virtual void FloatRange(const char* key, const char* label, float& value, float minValue, float maxValue) = 0;
+	virtual void Bool(const char* key, const char* label, bool& value) = 0;
+	virtual void String(const char* key, const char* label, std::string& value) = 0;
+	virtual void Vector2Field(const char* key, const char* label, Vector2& value) = 0;
+	virtual void Vector3Field(const char* key, const char* label, Vector3& value) = 0;
+	virtual void ColorField(const char* key, const char* label, Color& value) = 0;
+	virtual void EnumField(const char* key, const char* label, int& value, const char* const* options, int optionCount) = 0;
+	virtual void Object(const char* key, const char* label, GameObjectReference& value) = 0;
+	virtual void Asset(const char* key, const char* label, AssetReference& value) = 0;
 
 	//backwards compatible helper for existing scripts and assets calling fields vector
 	void Vector(const std::string& key, const std::string& label, Vector3& value)

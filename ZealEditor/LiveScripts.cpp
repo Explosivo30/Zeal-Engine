@@ -83,13 +83,22 @@ std::string ShellQuote(const std::string& text) {
 } // namespace
 
 fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
-    static std::atomic<unsigned> revision{0};
-    const fs::path folder = fs::temp_directory_path() /
+    static std::atomic<unsigned> revision{ 0 };
+    const std::size_t projectHash = std::hash<std::string>{}(scripts.u8string());
+#ifdef _DEBUG
+    const std::string configTag = "Debug";
+#else
+    const std::string configTag = "Release";
+#endif
+    const fs::path cacheFolder = fs::temp_directory_path() /
+        ("ZealScriptsCache-" + configTag + "-" + std::to_string(projectHash));
+    const fs::path loadFolder = fs::temp_directory_path() /
         ("ZealScripts-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
-         std::to_string(Zeal::Platform::MonotonicMilliseconds()) + "-" +
-         std::to_string(++revision));
-    fs::create_directories(folder);
-    const fs::path log = folder / "build.log";
+            std::to_string(Zeal::Platform::MonotonicMilliseconds()) + "-" +
+            std::to_string(++revision));
+
+    fs::create_directories(cacheFolder);
+    const fs::path log = cacheFolder / "build.log";
 
     try {
         const fs::path repoRoot = project.parent_path();
@@ -113,7 +122,7 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
             L" \"/p:RuntimeLibrary=" + runtimeLib.wstring() +
             L"\" \"/p:RuntimeIncludeDir=" + runtimeIncludeDir.wstring() +
             L"\" \"/p:ScriptsFolder=" + scripts.wstring() +
-            L"\" \"/p:BuildFolder=" + folder.wstring() +
+            L"\" \"/p:BuildFolder=" + cacheFolder.wstring() +
             L"\" \"/flp:logfile=" + log.wstring() + L";verbosity=minimal;encoding=UTF-8\"";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -133,7 +142,12 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
             details << input.rdbuf();
             throw std::runtime_error("GameModule compilation failed:\n" + details.str());
         }
-        return folder / (std::string("GameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
+        const std::string dllName = std::string("GameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension();
+        const fs::path builtDll = cacheFolder / dllName;
+        fs::create_directories(loadFolder);
+        const fs::path loadedDll = loadFolder / dllName;
+        fs::copy_file(builtDll, loadedDll, fs::copy_options::overwrite_existing);
+        return loadedDll;
 #else
         const char* compilerEnv = std::getenv("CXX");
         const std::string compiler = (compilerEnv && *compilerEnv) ? std::string(compilerEnv) : std::string("c++");
@@ -142,7 +156,8 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
         if (!fs::is_regular_file(runtimeSo)) {
             throw std::runtime_error("Missing EngineRuntimeZeal shared library: " + runtimeSo.string());
         }
-        const fs::path output = folder / (std::string("libGameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
+        fs::create_directories(loadFolder);
+        const fs::path output = loadFolder / (std::string("libGameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
         std::ostringstream cmd;
         cmd << ShellQuote(compiler)
             << " -shared -fPIC -fvisibility=hidden -std=c++17 -DZEAL_SCRIPT_MODULE"
@@ -173,7 +188,7 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
 #endif
     } catch (...) {
         std::error_code ignored;
-        fs::remove_all(folder, ignored);
+        fs::remove_all(loadFolder, ignored);
         throw;
     }
 }

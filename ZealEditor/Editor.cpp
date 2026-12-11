@@ -20,84 +20,12 @@
 #include "../EngineRuntimeZeal/Platform.h"
 #include "CollabCommand.h"
 #include "Debug.h"
+#include "ScriptInspector.h"
 
 #pragma comment(lib, "Comdlg32.lib")
 #pragma comment(lib, "Advapi32.lib")
 
 namespace {
-    class InspectorFields final : public FieldVisual {
-    public:
-        InspectorFields(Editor& editor, GameObject& object, const std::string& scriptName)
-            : editor(editor), object(object), scriptName(scriptName) {
-        }
-
-        void Float(const char* key, const char* label, float& value) override {
-            const auto script = object.scriptFloats.find(scriptName);
-            if (script != object.scriptFloats.end()) {
-                const auto field = script->second.find(key);
-                if (field != script->second.end())
-                    value = field->second;
-            }
-
-            ImGui::PushID(key);
-            const bool changed = ImGui::DragFloat(label, &value, 0.1f);
-            if (ImGui::IsItemActivated())
-                editor.Remember();
-            if (changed)
-                object.scriptFloats[scriptName][key] = value;
-            ImGui::PopID();
-        }
-
-        void Object(const char* key, const char* label, GameObjectReference& value) override
-        {
-            const std::map<std::string, ObjectFields>::const_iterator script =
-                object.scriptObjects.find(scriptName);
-
-            if (script != object.scriptObjects.end()) {
-                const ObjectFields::const_iterator field = script->second.find(key);
-                if (field != script->second.end())
-                    value.id = field->second;
-            }
-
-            const GameObject* selected = editor.scene.Find(value.id);
-            const char* preview = "None";
-            if (selected)
-                preview = selected->name.c_str();
-            else if (value.id != 0)
-                preview = "Deleted object";
-
-            ImGui::PushID(key);
-            if (ImGui::BeginCombo(label, preview)) {
-                std::uint32_t chosenId = value.id;
-
-                if (ImGui::Selectable("None", value.id == 0))
-                    chosenId = 0;
-
-                for (const GameObject& candidate : editor.scene.objects) {
-                    ImGui::PushID(&candidate);
-                    if (ImGui::Selectable(candidate.name.c_str(), candidate.id == value.id))
-                        chosenId = candidate.id;
-                    ImGui::PopID();
-                }
-
-                if (chosenId != value.id) {
-                    editor.Remember();
-                    object.scriptObjects[scriptName][key] = chosenId;
-                    value.id = chosenId;
-                }
-
-                ImGui::EndCombo();
-            }
-            ImGui::PopID();
-        }
-
-    private:
-        Editor& editor;
-        GameObject& object;
-        const std::string& scriptName;
-    };
-
-
 std::string SafeName(const char* name) {
     std::string result;
     for(const unsigned char c : std::string(name))
@@ -1539,6 +1467,47 @@ void Editor::FocusSelection() {
     camera.position=center-camera.Forward()*distance;camera.LookAt(center);
 }
 void Editor::StartPlay() {
+    if (playing || IsLoading()) {
+        return;
+    }
+
+    if (scriptBuild.valid()) {
+        playRequested = true;
+        return;
+    }
+
+    StartScriptBuild(true);
+}
+void Editor::PollScriptBuild() {
+    if(!scriptBuild.valid()||scriptBuild.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    try {
+        const auto file=scriptBuild.get();
+
+        const bool shouldEnterPlay = playRequested;
+        playRequested = false;
+        if(LiveScripts::Sources(assets.Root()/"Scripts")!=buildingSources) {
+            std::filesystem::remove_all(file.parent_path());
+            StartScriptBuild(shouldEnterPlay);
+            return;
+        }
+        liveScripts.Load(file);
+        loadedSources=buildingSources;
+        failedSources.reset();
+        Log("Scripts reloaded.");
+        if (shouldEnterPlay)
+        {
+            EnterPlay();
+        }
+        
+    }catch(const std::exception& e)
+    {
+        playRequested = false;
+        failedSources = buildingSources;
+        Log(e.what());
+        ImGui::SetWindowFocus("###Console");
+    }
+}
+void Editor::StartScriptBuild(bool enterPlay) {
     if (playing || IsLoading() || scriptBuild.valid()) {
         return;
     }
@@ -1555,33 +1524,44 @@ void Editor::StartPlay() {
                     return LiveScripts::Build(engineFolder, scriptsFolder);
                 });
 
-                playRequested = true;
-                Log("Compiling scripts before Play...");
+                playRequested = enterPlay;
+                Log(enterPlay ? "Compiling scripts before Play..." : "Compiling scripts...");
                 return;
             }
         } catch (const std::exception& error) {
+            failedSources = buildingSources;
             Log(error.what());
             return;
         }
     }
 
-    EnterPlay();
-}
-void Editor::PollScriptBuild() {
-    if(!scriptBuild.valid()||scriptBuild.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-    try {
-        const auto file=scriptBuild.get();
-        if(!playRequested){std::filesystem::remove_all(file.parent_path());return;}
-        playRequested=false;
-        if(LiveScripts::Sources(assets.Root()/"Scripts")!=buildingSources) {
-            std::filesystem::remove_all(file.parent_path());
-            StartPlay();return;
-        }
-        liveScripts.Load(file);
-        loadedSources=buildingSources;
-        Log("Scripts reloaded.");
+    if (enterPlay) {
         EnterPlay();
-    }catch(const std::exception& e){Log(e.what());ImGui::SetWindowFocus("###Console");}
+    }
+}
+void Editor::PollScriptWatch(float dt)
+{
+    if (playing || IsLoading() || scriptBuild.valid() || !interactiveLoading) return;
+
+    if (!loadedSources && !failedSources) {
+        StartScriptBuild(false);
+        return;
+    }
+    scriptWatchTimer += dt;
+    if (scriptWatchTimer < 0.75f) {
+        return;
+    }
+    scriptWatchTimer = 0.0f;
+
+    try {
+        const LiveScripts::Stamp current = LiveScripts::Sources(assets.Root() / "Scripts");
+        if ((!loadedSources || *loadedSources != current) &&
+            (!failedSources || *failedSources != current)) {
+            StartScriptBuild(false);
+        }
+    }
+    catch (const std::exception&) {
+    }
 }
 void Editor::EnterPlay() {
     playScene=scene;editCamera=camera;playing=true;paused=false;
@@ -2802,7 +2782,7 @@ void Editor::Inspector() {
                 if (type != types.end()) {
                     ImGui::Spacing();
                     auto preview = type->second(ScriptGameObject(scene, object->id));
-                    InspectorFields inspector(*this, *object, scriptName);
+                    ScriptInspectorFields inspector(scene, assets, *object, scriptName, [this]() { Remember(); });
                     preview->SerializeFields(inspector);
                 }
             }
@@ -2810,6 +2790,7 @@ void Editor::Inspector() {
         }
         if (card.removeClicked) {
             Remember();
+            object->scriptFields.erase(scriptName);
             object->scriptObjects.erase(scriptName);
             object->scriptFloats.erase(scriptName);
             object->scripts.erase(object->scripts.begin() + index);
@@ -3589,6 +3570,7 @@ void Editor::Shortcuts() {
 void Editor::Frame(float dt) {
     PollCollab();
     PollScriptBuild();
+    PollScriptWatch(dt);
     PrepareResources();
     ImGuizmo::BeginFrame();Shell();
     if(LoadingFrame())return;
