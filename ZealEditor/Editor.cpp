@@ -97,37 +97,6 @@ namespace {
         const std::string& scriptName;
     };
 
-    class ApplyFields final : public FieldVisual {
-    public:
-        ApplyFields(const GameObject& owner, const std::string& scriptName)
-            : owner(owner), scriptName(scriptName) {
-        }
-
-        void Float(const char* key, const char*, float& value) override {
-            const std::map<std::string, FloatFields>::const_iterator script =
-                owner.scriptFloats.find(scriptName);
-            if (script == owner.scriptFloats.end()) return;
-
-            const FloatFields::const_iterator field = script->second.find(key);
-            if (field != script->second.end())
-                value = field->second;
-        }
-
-        void Object(const char* key, const char*, GameObjectReference& value) override {
-            const std::map<std::string, ObjectFields>::const_iterator script =
-                owner.scriptObjects.find(scriptName);
-            if (script == owner.scriptObjects.end()) return;
-
-            const ObjectFields::const_iterator field = script->second.find(key);
-            if (field != script->second.end())
-                value.id = field->second;
-        }
-
-    private:
-        const GameObject& owner;
-        const std::string& scriptName;
-      
-    };
 
 std::string SafeName(const char* name) {
     std::string result;
@@ -1626,12 +1595,15 @@ void Editor::EnterPlay() {
             if(type==types.end()) { Log("Script not compiled: "+name); continue; }
              std::unique_ptr instance = type->second(ScriptGameObject(playScene, object.id));
 
-            ApplyFields fields(object,name);
-            instance->SerializeFields(fields);
+             const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(name);
+             const ScriptFieldMap* storedFields = (fieldIt != object.scriptFields.end()) ? &fieldIt->second : nullptr;
+             ScriptFieldApplier applier(storedFields);
+             instance->SerializeFields(applier);
             
             scriptRunner.Add(std::move(instance));
         }
     }
+
     const GameObject* chosen=nullptr;
     for(const auto& object:playScene.objects)
         if(object.camera&&object.camera->enabled&&playScene.IsVisible(object.id)&&(!chosen||object.camera->main)){chosen=&object;if(object.camera->main)break;}

@@ -240,6 +240,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Physics.cpp
     ZealEditor/Project.cpp
     ZealEditor/Renderer.cpp
+    ZealEditor/ScriptInspector.cpp
     ZealEditor/Source.cpp
     ZealEditor/ViewportInput.cpp
     ${ZEAL_EDITOR_SCRIPTS}
@@ -259,6 +260,7 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/Project.h
     ZealEditor/RebelUI.h
     ZealEditor/Renderer.h
+    ZealEditor/ScriptInspector.h
     ZealEditor/ViewportInput.h
 )
 

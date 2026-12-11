@@ -7,6 +7,7 @@
 #include <vector>
 #include <glm.hpp>
 #include "EngineExport.h"
+#include "ScriptFields.h"
 #include "Transform.h"
 #include <map>
 
@@ -62,6 +63,7 @@ struct GameObject {
     std::vector<std::string> scripts;
     std::map<std::string, FloatFields> scriptFloats;
     std::map<std::string, ObjectFields> scriptObjects;
+    std::map<std::string, ScriptFieldMap> scriptFields;
     glm::vec4 color{1.f};
     float emission=0.f;
     bool visible=true;

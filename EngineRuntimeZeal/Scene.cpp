@@ -82,6 +82,98 @@ uint32_t Id(const Json& j, const char* key)
     return static_cast<uint32_t>(id);
 }
 
+// Pack a script field value into tagged JSON
+Json EncodeFieldValue(const ScriptFieldValue& value)
+{
+    if (std::holds_alternative<int>(value))
+    {
+        return { { "type", "int" }, { "value", std::get<int>(value) } };
+    }
+    if (std::holds_alternative<float>(value))
+    {
+        return { { "type", "float" }, { "value", std::get<float>(value) } };
+    }
+    if (std::holds_alternative<bool>(value))
+    {
+        return { { "type", "bool" }, { "value", std::get<bool>(value) } };
+    }
+    if (std::holds_alternative<std::string>(value))
+    {
+        return { { "type", "string" }, { "value", std::get<std::string>(value) } };
+    }
+    if (std::holds_alternative<Vector2>(value))
+    {
+        const Vector2& v = std::get<Vector2>(value);
+        return { { "type", "vec2" }, { "value", Json::array({ v.x, v.y }) } };
+    }
+    if (std::holds_alternative<Vector3>(value))
+    {
+        const Vector3& v = std::get<Vector3>(value);
+        return { { "type", "vec3" }, { "value", Json::array({ v.x, v.y, v.z }) } };
+    }
+    if (std::holds_alternative<Color>(value))
+    {
+        const Color& c = std::get<Color>(value);
+        return { { "type", "color" }, { "value", Json::array({ c.r, c.g, c.b, c.a }) } };
+    }
+    if (std::holds_alternative<GameObjectReference>(value))
+    {
+        const GameObjectReference& ref = std::get<GameObjectReference>(value);
+        return { { "type", "object" }, { "value", ref.id } };
+    }
+
+    const AssetReference& asset = std::get<AssetReference>(value);
+    return {
+        { "type", "asset" },
+        { "value", asset.key },
+        { "kind", static_cast<int>(asset.kind) }
+    };
+}
+
+// Unpack a tagged JSON object into a ScriptFieldValue
+ScriptFieldValue DecodeFieldValue(const Json& item)
+{
+    const std::string type = item.at("type").get<std::string>();
+    const Json& raw = item.at("value");
+
+    if (type == "int") return raw.get<int>();
+    if (type == "float") return raw.get<float>();
+    if (type == "bool") return raw.get<bool>();
+    if (type == "string") return raw.get<std::string>();
+    if (type == "vec2")
+    {
+        return Vector2(raw.at(0).get<float>(), raw.at(1).get<float>());
+    }
+    if (type == "vec3")
+    {
+        return Vector3(raw.at(0).get<float>(), raw.at(1).get<float>(), raw.at(2).get<float>());
+    }
+    if (type == "color")
+    {
+        Color c;
+        c.r = raw.at(0).get<float>();
+        c.g = raw.at(1).get<float>();
+        c.b = raw.at(2).get<float>();
+        c.a = raw.at(3).get<float>();
+        return c;
+    }
+    if (type == "object")
+    {
+        GameObjectReference ref;
+        ref.id = raw.get<uint32_t>();
+        return ref;
+    }
+    if (type == "asset")
+    {
+        AssetReference asset;
+        asset.key = raw.get<std::string>();
+        asset.kind = static_cast<AssetRefKind>(item.value("kind", 0));
+        return asset;
+    }
+
+    throw std::runtime_error("Unknown script field type: " + type);
+}
+
 Json Encode(const GameObject& o)
 {
     Json data = {
@@ -117,6 +209,27 @@ Json Encode(const GameObject& o)
     if (!o.scriptObjects.empty())
     {
         data["scriptObjects"] = o.scriptObjects;
+    }
+
+    if (!o.scriptFields.empty())
+    {
+        Json scriptsJson = Json::object();
+        for (const std::pair<const std::string, ScriptFieldMap>& scriptEntry : o.scriptFields)
+        {
+            Json fieldsJson = Json::object();
+            for (const std::pair<const std::string, ScriptFieldValue>& fieldEntry : scriptEntry.second)
+            {
+                fieldsJson[fieldEntry.first] = EncodeFieldValue(fieldEntry.second);
+            }
+            if (!fieldsJson.empty())
+            {
+                scriptsJson[scriptEntry.first] = fieldsJson;
+            }
+        }
+        if (!scriptsJson.empty())
+        {
+            data["scriptFields"] = scriptsJson;
+        }
     }
 
     if (o.light)
@@ -219,6 +332,46 @@ GameObject Decode(const Json& j)
     if (j.contains("scriptObjects"))
     {
         j.at("scriptObjects").get_to(o.scriptObjects);
+    }
+
+    if (j.contains("scriptFields"))
+    {
+        const Json& scriptsJson = j.at("scriptFields");
+        for (Json::const_iterator scriptIt = scriptsJson.begin(); scriptIt != scriptsJson.end(); ++scriptIt)
+        {
+            ScriptFieldMap& fieldMap = o.scriptFields[scriptIt.key()];
+            const Json& fieldsJson = scriptIt.value();
+            for (Json::const_iterator fieldIt = fieldsJson.begin(); fieldIt != fieldsJson.end(); ++fieldIt)
+            {
+                fieldMap[fieldIt.key()] = DecodeFieldValue(fieldIt.value());
+            }
+        }
+    }
+
+    // Legacy fallback: copy old scriptFloats/scriptObjects into scriptFields
+    for (const std::pair<const std::string, FloatFields>& scriptEntry : o.scriptFloats)
+    {
+        ScriptFieldMap& fieldMap = o.scriptFields[scriptEntry.first];
+        for (const std::pair<const std::string, float>& fieldEntry : scriptEntry.second)
+        {
+            if (fieldMap.find(fieldEntry.first) == fieldMap.end())
+            {
+                fieldMap[fieldEntry.first] = fieldEntry.second;
+            }
+        }
+    }
+    for (const std::pair<const std::string, ObjectFields>& scriptEntry : o.scriptObjects)
+    {
+        ScriptFieldMap& fieldMap = o.scriptFields[scriptEntry.first];
+        for (const std::pair<const std::string, std::uint32_t>& fieldEntry : scriptEntry.second)
+        {
+            if (fieldMap.find(fieldEntry.first) == fieldMap.end())
+            {
+                GameObjectReference ref;
+                ref.id = fieldEntry.second;
+                fieldMap[fieldEntry.first] = ref;
+            }
+        }
     }
 
     o.name = j.at("name").get<std::string>();
@@ -863,6 +1016,36 @@ bool Scene::Remove(uint32_t id)
             else
             {
                 ++scriptIt;
+            }
+        }
+
+        // Clear dangling object refs inside scriptFields
+        std::map<std::string, ScriptFieldMap>::iterator typedScriptIt = remaining.scriptFields.begin();
+        while (typedScriptIt != remaining.scriptFields.end())
+        {
+            ScriptFieldMap& fields = typedScriptIt->second;
+            ScriptFieldMap::iterator fieldIt = fields.begin();
+
+            while (fieldIt != fields.end())
+            {
+                if (std::holds_alternative<GameObjectReference>(fieldIt->second) &&
+                    removed.count(std::get<GameObjectReference>(fieldIt->second).id) > 0)
+                {
+                    fieldIt = fields.erase(fieldIt);
+                }
+                else
+                {
+                    ++fieldIt;
+                }
+            }
+
+            if (fields.empty())
+            {
+                typedScriptIt = remaining.scriptFields.erase(typedScriptIt);
+            }
+            else
+            {
+                ++typedScriptIt;
             }
         }
     }

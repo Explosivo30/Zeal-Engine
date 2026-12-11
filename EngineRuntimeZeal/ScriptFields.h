@@ -2,7 +2,7 @@
 
 #include "Vector2.h"
 #include "Vector3.h"
-
+#include "EngineExport.h"
 #include <cstdint>
 #include <map>
 #include <string>
@@ -88,7 +88,29 @@ public:
 		Vector3Field(key.c_str(), label.c_str(), value);
 	}
 
+};
 
+
+// Applies saved scriptFields onto a live Component instance
+class ScriptFieldApplier final : public FieldVisual
+{
+public:
+	ENGINE_API explicit ScriptFieldApplier(const ScriptFieldMap* fields);
+
+	ENGINE_API void Int(const char* key, const char* label, int& value) override;
+	ENGINE_API void Float(const char* key, const char* label, float& value) override;
+	ENGINE_API void FloatRange(const char* key, const char* label, float& value, float minValue, float maxValue) override;
+	ENGINE_API void Bool(const char* key, const char* label, bool& value) override;
+	ENGINE_API void String(const char* key, const char* label, std::string& value) override;
+	ENGINE_API void Vector2Field(const char* key, const char* label, Vector2& value) override;
+	ENGINE_API void Vector3Field(const char* key, const char* label, Vector3& value) override;
+	ENGINE_API void ColorField(const char* key, const char* label, Color& value) override;
+	ENGINE_API void EnumField(const char* key, const char* label, int& value, const char* const* options, int optionCount) override;
+	ENGINE_API void Object(const char* key, const char* label, GameObjectReference& value) override;
+	ENGINE_API void Asset(const char* key, const char* label, AssetReference& value) override;
+
+private:
+	const ScriptFieldMap* fields = nullptr;
 };
 
 
