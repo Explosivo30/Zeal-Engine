@@ -1780,31 +1780,64 @@ void Editor::SavePrefab() {
     const auto* o=scene.Find(selected);if(!o)return;
     try {
         const auto path=assets.Root()/"Assets/Prefabs"/(SafeName(prefabName)+".prefab");
-        Scene::SavePrefab(*o,path);assets.Scan();Log("Prefab saved: "+path.filename().string());
+        scene.SavePrefabSubtree(o->id, path);
+        assets.Scan();Log("Prefab saved: "+path.filename().string());
     } catch(const std::exception& e){Log(e.what());}
 }
 
 void Editor::AddPrefab(const std::string& key,const glm::vec3& point) {
-    try {
-        auto object=Scene::LoadPrefab(assets.Path(key));
-        if(object.mesh.empty())object.transform.position=point;
-        else {
-        const auto& mesh=assets.GetModel(object.mesh);
-        auto shape=object.transform;shape.position=glm::vec3(0);
-        const auto matrix=shape.Matrix();
-        glm::vec3 minimum(1e30f),maximum(-1e30f);
-        for(int corner=0;corner<8;++corner) {
-            const glm::vec3 p((corner&1)?mesh.Max().x:mesh.Min().x,
-                (corner&2)?mesh.Max().y:mesh.Min().y,(corner&4)?mesh.Max().z:mesh.Min().z);
-            const auto transformed=glm::vec3(matrix*glm::vec4(p,1));
-            minimum=glm::min(minimum,transformed);maximum=glm::max(maximum,transformed);
+    try
+    {
+        const PrefabAsset prefab = Scene::LoadPrefabAsset(assets.Path(key));
+        if (prefab.objects.empty())
+        {
+            return;
         }
-        const auto center=(minimum+maximum)*.5f;
-        object.transform.position=point-glm::vec3(center.x,minimum.y,center.z);
+
+        const GameObject& root = prefab.objects[0];
+        glm::vec3 spawnPos = point;
+
+        if (!root.mesh.empty())
+        {
+            const Model& mesh = assets.GetModel(root.mesh);
+            Transform shape = root.transform;
+            shape.position = glm::vec3(0.0f);
+            const glm::mat4 matrix = shape.Matrix();
+
+            glm::vec3 minimum(1e30f);
+            glm::vec3 maximum(-1e30f);
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                const glm::vec3 p(
+                    (corner & 1) ? mesh.Max().x : mesh.Min().x,
+                    (corner & 2) ? mesh.Max().y : mesh.Min().y,
+                    (corner & 4) ? mesh.Max().z : mesh.Min().z);
+                const glm::vec3 transformed = glm::vec3(matrix * glm::vec4(p, 1.0f));
+                minimum = glm::min(minimum, transformed);
+                maximum = glm::max(maximum, transformed);
+            }
+
+            const glm::vec3 center = (minimum + maximum) * 0.5f;
+            spawnPos = point - glm::vec3(center.x, minimum.y, center.z);
         }
-        Remember();selected=scene.Add(std::move(object));
-        SendObjectToCollab(selected);
-    }catch(const std::exception& e){Log(e.what());}
+
+        Remember();
+
+        selected = scene.InstantiatePrefab(prefab, spawnPos);
+
+        if (prefab.objects.size() > 1)
+        {
+            SendSceneSnapshotToCollab();
+        }
+        else
+        {
+            SendObjectToCollab(selected);
+        }
+    }
+    catch (const std::exception& e)
+    {
+        Log(e.what());
+    }
 }
 void Editor::Shell() {
     using namespace ZealUI;

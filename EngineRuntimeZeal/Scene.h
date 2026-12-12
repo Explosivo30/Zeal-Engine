@@ -93,6 +93,12 @@ struct SceneView {
     float yaw=-125.f,pitch=-22.f,fov=55.f,nearPlane=.05f,farPlane=1000.f;
 };
 
+// Prefab data holding a root object and all its descendants
+struct PrefabAsset
+{
+    std::vector<GameObject> objects;
+};
+
 class Scene {
 public:
     std::vector<GameObject> objects;
@@ -122,6 +128,9 @@ public:
     ENGINE_API static GameObject DecodeObjectJson(const std::string& text);
     ENGINE_API static void SavePrefab(const GameObject& object,const std::filesystem::path& path);
     ENGINE_API static GameObject LoadPrefab(const std::filesystem::path& path);
+    ENGINE_API void SavePrefabSubtree(uint32_t rootId, const std::filesystem::path& path) const;
+    ENGINE_API static PrefabAsset LoadPrefabAsset(const std::filesystem::path& path);
+    ENGINE_API uint32_t InstantiatePrefab(const PrefabAsset& prefab, const glm::vec3& position);
     ENGINE_API void RebuildIndex();
     ENGINE_API void MarkTransformDirty(uint32_t id);
     ENGINE_API void InvalidateWorldCache();

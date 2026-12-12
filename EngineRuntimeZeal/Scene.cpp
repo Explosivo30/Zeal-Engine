@@ -1376,6 +1376,231 @@ GameObject Scene::LoadPrefab(const std::filesystem::path& path)
     return object;
 }
 
+void Scene::SavePrefabSubtree(uint32_t rootId, const std::filesystem::path& path) const
+{
+    if (!Find(rootId))
+    {
+        throw std::runtime_error("Prefab root not found.");
+    }
+
+    // Collect root and descendants in parent-before-child order
+    std::vector<uint32_t> order;
+    std::unordered_set<uint32_t> subtreeIds;
+    order.push_back(rootId);
+    subtreeIds.insert(rootId);
+
+    for (std::size_t i = 0; i < order.size(); i++)
+    {
+        const uint32_t currentId = order[i];
+        for (const GameObject& o : objects)
+        {
+            if (o.parent == currentId && subtreeIds.insert(o.id).second)
+            {
+                order.push_back(o.id);
+            }
+        }
+    }
+
+    Json list = Json::array();
+    for (std::size_t i = 0; i < order.size(); i++)
+    {
+        GameObject copy = *Find(order[i]);
+        if (copy.id == rootId)
+        {
+            copy.parent = 0;
+        }
+
+        // Strip object refs that point outside this prefab subtree
+        std::map<std::string, ObjectFields>::iterator objScriptIt = copy.scriptObjects.begin();
+        while (objScriptIt != copy.scriptObjects.end())
+        {
+            ObjectFields& fields = objScriptIt->second;
+            ObjectFields::iterator fieldIt = fields.begin();
+            while (fieldIt != fields.end())
+            {
+                if (subtreeIds.count(fieldIt->second) == 0)
+                {
+                    fieldIt = fields.erase(fieldIt);
+                }
+                else
+                {
+                    ++fieldIt;
+                }
+            }
+
+            if (fields.empty())
+            {
+                objScriptIt = copy.scriptObjects.erase(objScriptIt);
+            }
+            else
+            {
+                ++objScriptIt;
+            }
+        }
+
+        std::map<std::string, ScriptFieldMap>::iterator typedScriptIt = copy.scriptFields.begin();
+        while (typedScriptIt != copy.scriptFields.end())
+        {
+            ScriptFieldMap& fields = typedScriptIt->second;
+            ScriptFieldMap::iterator fieldIt = fields.begin();
+            while (fieldIt != fields.end())
+            {
+                if (std::holds_alternative<GameObjectReference>(fieldIt->second) &&
+                    subtreeIds.count(std::get<GameObjectReference>(fieldIt->second).id) == 0)
+                {
+                    fieldIt = fields.erase(fieldIt);
+                }
+                else
+                {
+                    ++fieldIt;
+                }
+            }
+
+            if (fields.empty())
+            {
+                typedScriptIt = copy.scriptFields.erase(typedScriptIt);
+            }
+            else
+            {
+                ++typedScriptIt;
+            }
+        }
+
+        list.push_back(Encode(copy));
+    }
+
+    Write(path, {
+        { "format", "zeal-prefab" },
+        { "version", 2 },
+        { "objects", list }
+    });
+}
+
+PrefabAsset Scene::LoadPrefabAsset(const std::filesystem::path& path)
+{
+    std::ifstream in(path);
+    if (!in)
+    {
+        throw std::runtime_error("Could not open: " + path.string());
+    }
+
+    const Json data = Json::parse(in);
+    const std::string format = data.value("format", std::string());
+    const int version = data.at("version").get<int>();
+
+    if ((format != "zeal-prefab" && format != "myengine-prefab") || (version != 1 && version != 2))
+    {
+        throw std::runtime_error("Unsupported prefab format.");
+    }
+
+    PrefabAsset asset;
+    if (version == 1)
+    {
+        GameObject obj = Decode(data.at("object"));
+        obj.parent = 0;
+        asset.objects.push_back(std::move(obj));
+        return asset;
+    }
+
+    const Json& list = data.at("objects");
+    if (!list.is_array() || list.empty())
+    {
+        throw std::runtime_error("Invalid prefab object list.");
+    }
+
+    for (const Json& item : list)
+    {
+        asset.objects.push_back(Decode(item));
+    }
+
+    return asset;
+}
+
+uint32_t Scene::InstantiatePrefab(const PrefabAsset& prefab, const glm::vec3& position)
+{
+    if (prefab.objects.empty())
+    {
+        return 0;
+    }
+
+    std::unordered_map<uint32_t, uint32_t> idRemap;
+    std::vector<uint32_t> createdIds;
+    createdIds.reserve(prefab.objects.size());
+    uint32_t newRootId = 0;
+
+    // Pass 1: spawn all objects and build oldId -> newId map
+    for (std::size_t i = 0; i < prefab.objects.size(); i++)
+    {
+        GameObject obj = prefab.objects[i];
+        const uint32_t oldId = obj.id;
+        const uint32_t oldParent = obj.parent;
+
+        if (i == 0)
+        {
+            obj.parent = 0;
+            obj.transform.position = position;
+        }
+        else
+        {
+            const std::unordered_map<uint32_t, uint32_t>::const_iterator parentIt = idRemap.find(oldParent);
+            obj.parent = (parentIt != idRemap.end()) ? parentIt->second : newRootId;
+        }
+
+        obj.id = 0;
+        const uint32_t newId = Add(std::move(obj));
+        createdIds.push_back(newId);
+
+        if (oldId != 0)
+        {
+            idRemap[oldId] = newId;
+        }
+        if (i == 0)
+        {
+            newRootId = newId;
+        }
+    }
+
+    // Pass 2: remap internal GameObject references inside scripts
+    for (std::size_t i = 0; i < createdIds.size(); i++)
+    {
+        GameObject* created = Find(createdIds[i]);
+        if (created == nullptr)
+        {
+            continue;
+        }
+
+        for (std::pair<const std::string, ObjectFields>& scriptEntry : created->scriptObjects)
+        {
+            for (std::pair<const std::string, std::uint32_t>& fieldEntry : scriptEntry.second)
+            {
+                const std::unordered_map<uint32_t, uint32_t>::const_iterator targetIt = idRemap.find(fieldEntry.second);
+                if (targetIt != idRemap.end())
+                {
+                    fieldEntry.second = targetIt->second;
+                }
+            }
+        }
+
+        for (std::pair<const std::string, ScriptFieldMap>& scriptEntry : created->scriptFields)
+        {
+            for (std::pair<const std::string, ScriptFieldValue>& fieldEntry : scriptEntry.second)
+            {
+                if (std::holds_alternative<GameObjectReference>(fieldEntry.second))
+                {
+                    GameObjectReference& ref = std::get<GameObjectReference>(fieldEntry.second);
+                    const std::unordered_map<uint32_t, uint32_t>::const_iterator targetIt = idRemap.find(ref.id);
+                    if (targetIt != idRemap.end())
+                    {
+                        ref.id = targetIt->second;
+                    }
+                }
+            }
+        }
+    }
+
+    return newRootId;
+}
+
 void Scene::RebuildIndex()
 {
     idToIndex.clear();

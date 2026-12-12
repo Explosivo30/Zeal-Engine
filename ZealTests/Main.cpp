@@ -5,6 +5,7 @@
 #include "../EngineRuntimeZeal/ZealTime.h"
 #include "../EngineRuntimeZeal/Transform.h"
 #include "../EngineRuntimeZeal/Vector3.h"
+#include "../EngineRuntimeZeal/AssetRegistry.h"
 
 #include "Assets.h"
 #include "CollabCommand.h"
@@ -55,9 +56,9 @@ std::string ReadText(const std::filesystem::path& path) {
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
-// -----------------------------------------------------------------------------
-// 1. Math: Vector3, Transform, and Quaternion ZYX roundtrip
-// -----------------------------------------------------------------------------
+
+//  Vector3, Transform, and Quaternion
+
 void TestMathAndQuaternionZYX() {
     Require(GetRuntimeApiVersion() >= 2, "runtime API version");
 
@@ -113,9 +114,8 @@ void TestMathAndQuaternionZYX() {
     Require(glm::length(recovered->scale - src.scale) < 1e-4f, "Transform scale roundtrip");
 }
 
-// -----------------------------------------------------------------------------
-// 2. Scene serialization (zeal-scene & legacy), Upsert cycles, Remove cleanup
-// -----------------------------------------------------------------------------
+// Scene serialization (zeal-scene & legacy), Upsert cycles Remove cleanup
+
 void TestSceneSerializationAndBugFixes(const std::filesystem::path& folder) {
     static_assert(!std::is_copy_constructible_v<Model>, "GPU resources cannot be copied.");
     static_assert(std::is_nothrow_move_constructible_v<Model>, "GPU resources must be movable.");
@@ -228,9 +228,8 @@ void TestSceneSerializationAndBugFixes(const std::filesystem::path& folder) {
             "host preserves both host and guest concurrently created objects");
 }
 
-// -----------------------------------------------------------------------------
-// 3. OBJ Importer (pure CPU ReadOBJ)
-// -----------------------------------------------------------------------------
+// OBJ Importer pure CPU ReadOBJ
+
 void TestObjImporter(const std::filesystem::path& folder) {
     WriteText(folder / "quad.obj", "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1\n");
     const auto quad = ReadOBJ(folder / "quad.obj");
@@ -257,9 +256,9 @@ void TestObjImporter(const std::filesystem::path& folder) {
     Require(rejected, "out-of-range OBJ indices rejected");
 }
 
-// -----------------------------------------------------------------------------
-// 4. Component, ScriptTransform, Inactive hierarchy, Script templates & subfolders
-// -----------------------------------------------------------------------------
+
+// Component, ScriptTransform, Inactive hierarchy, Script templates & subfolders
+
 void TestComponentsAndScripts(const std::filesystem::path& folder) {
     Scene scene;
     GameObject parent;
@@ -307,9 +306,7 @@ void TestComponentsAndScripts(const std::filesystem::path& folder) {
             "LiveScripts::Sources discovers scripts in subfolders");
 }
 
-// -----------------------------------------------------------------------------
-// 5. Platform Abstraction Layer (PAL) & Project lifecycle
-// -----------------------------------------------------------------------------
+// Platform Abstraction Layer (PAL) & Project lifecycle
 void TestPalAndProjects(const std::filesystem::path& folder) {
     Require(!Zeal::Platform::ExecutableDirectory().empty(), "PAL ExecutableDirectory");
     Require(!Zeal::Platform::UserConfigDirectory().empty(), "PAL UserConfigDirectory");
@@ -351,9 +348,9 @@ void TestPalAndProjects(const std::filesystem::path& folder) {
     Require(duplicateRejected, "Project::Create refuses existing folder");
 }
 
-// -----------------------------------------------------------------------------
-// 6. Collab framing, commands, and session codes
-// -----------------------------------------------------------------------------
+
+// Collab framing, commands, and session codes
+
 void TestCollabProtocol() {
     std::string stream = MakeCollabFrame("{\"type\":\"hello\",\"name\":\"Alice\"}") +
                          MakeCollabFrame("{\"type\":\"lock_request\",\"objectId\":7}");
@@ -380,9 +377,8 @@ void TestCollabProtocol() {
     Require(!CollabPeerBridge::NormalizeCode("TOO-SHORT").has_value(), "CollabPeerBridge rejects short code");
 }
 
-// -----------------------------------------------------------------------------
-// 7. Runtime Time (global + dynamic channels) & Debug log handler
-// -----------------------------------------------------------------------------
+// Runtime Time (global + dynamic channels) & Debug log handler
+
 void TestTimeAndDebug() {
     Time::Reset();
     Require(Time::FrameCount() == 0, "Time::Reset clears frameCount");
@@ -441,15 +437,14 @@ void TestTimeAndDebug() {
     Time::Reset();
 }
 
-// -----------------------------------------------------------------------------
-// 8. GameModule linkage (EngineRuntimeZeal-only) & API contract verification
-// -----------------------------------------------------------------------------
+// GameModule linkage (EngineRuntimeZeal-only) & API contract verification
+
 void TestGameModuleContractAndLinkage(const std::filesystem::path& folder) {
     Require(GetRuntimeApiVersion() == Zeal::kRuntimeApiVersion,
             "GetRuntimeApiVersion matches Zeal::kRuntimeApiVersion");
     Require(GetRuntimeApiVersion() >= 3, "Runtime API version bumped for runtime extraction");
 
-    // 1. Negative contract check: loading a DLL/SO that lacks ZealGameModuleApiVersion must fail.
+    // Negative contract check: loading a DLL/SO that lacks ZealGameModuleApiVersion must fail.
     const std::filesystem::path exeDir = Zeal::Platform::ExecutableDirectory();
 #if defined(_WIN32)
     const std::filesystem::path runtimeSharedLib = exeDir / "EngineRuntimeZeal.dll";
@@ -473,7 +468,7 @@ void TestGameModuleContractAndLinkage(const std::filesystem::path& folder) {
     }
     Require(rejectedMissingContract, "LiveScripts::Load rejects module missing ZealGameModuleApiVersion");
 
-    // 2. End-to-end build & load of a GameModule linked solely against EngineRuntimeZeal.
+    //End-to-end build & load of a GameModule linked solely against EngineRuntimeZeal.
     std::filesystem::path editorDir;
     std::filesystem::path probe = exeDir;
     for (int depth = 0; depth < 6; ++depth) {
@@ -544,8 +539,109 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
     Time::Reset();
 }
 
-} // namespace
+    void TestAssetGuidAndSubTreePrefabs(const std::filesystem::path& folder) 
+    {
+        //Asset guid (.zref) for when moving or renaming asset
+        
+        // Create a temporary project folder so the test never touches real project files
+        const std::filesystem::path projRoot = folder / "proj";
 
+        // Path for a dummy 3D model inside the temporary project
+        const std::filesystem::path oldObj = projRoot / "Assets/Models/Rock.obj";
+
+        // Write a minimal valid OBJ mesh (3 vertices + 1 triangle face) to test GUID tracking
+        WriteText(oldObj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+
+        AssetRegistry registry;
+        const std::string guid = registry.EnsureMetaAndRegister("Assets/Models/Rock.obj", oldObj);
+        const std::filesystem::path oldZref = AssetRegistry::MetaPathFor(oldObj);
+        Require(std::filesystem::is_regular_file(oldZref), ".zref sidecar created");
+        Require(AssetRegistry::IsValidGuid(guid), "Generated GUID is valid 128-bit hex");
+
+        // Simulate git mv to another folder and filename
+        const std::filesystem::path newObj = projRoot / "Assets/Environment/Boulder.obj";
+        std::filesystem::create_directories(newObj.parent_path());
+        std::filesystem::rename(oldObj, newObj);
+        std::filesystem::rename(oldZref, AssetRegistry::MetaPathFor(newObj));
+
+        registry.Clear();
+        const std::string movedGuid = registry.EnsureMetaAndRegister("Assets/Environment/Boulder.obj", newObj);
+        Require(movedGuid == guid, "Moved asset kept the exact same GUID");
+        Require(registry.ResolveKey(guid) == "Assets/Environment/Boulder.obj",
+            "GUID resolves to moved/renamed asset");
+        Require(registry.ResolveKey("guid:" + guid) == "Assets/Environment/Boulder.obj",
+            "Prefixed guid: resolves to moved/renamed asset");
+
+        // 2. Hierarchical subtree prefab + internal reference remapping
+        Scene src;
+        GameObject parent;
+        parent.name = "Parent";
+        const uint32_t parentId = src.Add(parent);
+
+        GameObject child;
+        child.name = "Child";
+        child.parent = parentId;
+        const uint32_t childId = src.Add(child);
+
+        GameObject grand;
+        grand.name = "GrandChild";
+        grand.parent = childId;
+        const uint32_t grandId = src.Add(grand);
+
+        GameObject outside;
+        outside.name = "Outside";
+        const uint32_t outsideId = src.Add(outside);
+
+        GameObject* childPtr = src.Find(childId);
+        GameObjectReference internalRef;
+        internalRef.id = grandId;
+        GameObjectReference externalRef;
+        externalRef.id = outsideId;
+        childPtr->scriptFields["Switch"]["target"] = internalRef;
+        childPtr->scriptFields["Switch"]["external"] = externalRef;
+
+        const std::filesystem::path prefabPath = folder / "Tree.prefab";
+        src.SavePrefabSubtree(parentId, prefabPath);
+
+        const PrefabAsset prefab = Scene::LoadPrefabAsset(prefabPath);
+        Require(prefab.objects.size() == 3, "Subtree prefab saved all 3 objects");
+
+        // Instantiate twice in a fresh scene and verify independent IDs & internal refs
+        Scene dst;
+        const uint32_t rootA = dst.InstantiatePrefab(prefab, glm::vec3(1.0f, 0.0f, 0.0f));
+        const uint32_t rootB = dst.InstantiatePrefab(prefab, glm::vec3(5.0f, 0.0f, 0.0f));
+        Require(dst.objects.size() == 6, "Two prefab instances created 6 objects");
+        Require(rootA != rootB, "Each instance gets distinct IDs");
+
+        // Find each instance's Child and GrandChild
+        uint32_t childA = 0, childB = 0, grandA = 0, grandB = 0;
+        for (const GameObject& o : dst.objects)
+        {
+            if (o.parent == rootA) childA = o.id;
+            else if (o.parent == rootB) childB = o.id;
+        }
+        for (const GameObject& o : dst.objects)
+        {
+            if (o.parent == childA) grandA = o.id;
+            else if (o.parent == childB) grandB = o.id;
+        }
+
+        Require(childA != 0 && childB != 0 && grandA != 0 && grandB != 0,
+            "Both instances preserved Parent -> Child -> GrandChild hierarchy");
+
+        const ScriptFieldMap& fieldsA = dst.Find(childA)->scriptFields.at("Switch");
+        const ScriptFieldMap& fieldsB = dst.Find(childB)->scriptFields.at("Switch");
+
+        Require(fieldsA.find("external") == fieldsA.end(), "External ref stripped on save");
+        Require(std::get<GameObjectReference>(fieldsA.at("target")).id == grandA,
+            "Instance A remapped internal ref to grandA");
+        Require(std::get<GameObjectReference>(fieldsB.at("target")).id == grandB,
+            "Instance B remapped internal ref to grandB");
+
+    }
+    
+}
+//End of namespace
 int main() {
     const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() /
         ("ZealTests-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
@@ -573,6 +669,7 @@ int main() {
         {"Collab Protocol & Session Codes", [&] { TestCollabProtocol(); }},
         {"Runtime Time Channels & Debug", [&] { TestTimeAndDebug(); }},
         {"GameModule Contract & Runtime Linkage", [&] { TestGameModuleContractAndLinkage(tempRoot / "gamemodule"); }},
+        {"Asset GUIDs (.zref) & Subtree Prefabs", [&] { TestAssetGuidAndSubTreePrefabs(tempRoot / "guids_prefabs"); }},
         {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }}
     };
 

@@ -8,9 +8,15 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "AssetRegistry.h"
 
 enum class AssetKind { Mesh, Texture, Prefab, Scene, Script };
-struct AssetEntry { std::string key, label; AssetKind kind; };
+struct AssetEntry 
+{
+    std::string key, label; 
+    AssetKind kind;
+    std::string guid;
+};
 enum class NormalsMode { Preserve, Smooth };
 ENGINE_API std::vector<Vertex> ReadOBJ(const std::filesystem::path& path,NormalsMode mode=NormalsMode::Preserve,
                           const std::atomic_bool* cancel=nullptr);
@@ -38,6 +44,12 @@ public:
     const std::filesystem::path& Root() const { return root; }
     const std::vector<AssetEntry>& Entries() const { return entries; }
     std::vector<std::string> messages;
+
+    ENGINE_API std::string ResolveKey(const std::string& keyOrGuid) const;
+    ENGINE_API std::string GuidFor(const std::string& key) const;
+
+    
+
 private:
     struct Loader;
     std::unique_ptr<Loader> loader;
@@ -47,4 +59,5 @@ private:
     std::unordered_map<std::string,GLuint> textures;
     std::unordered_map<std::string,NormalsMode> normalsModes;
     std::unordered_set<std::string> failedMeshes, failedTextures;
+    AssetRegistry registry;
 };

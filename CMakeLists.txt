@@ -138,6 +138,7 @@ set_target_properties(zeal_imgui PROPERTIES FOLDER "Dependencies")
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
 set(ZEAL_RUNTIME_SOURCES
+    EngineRuntimeZeal/AssetRegistry.cpp
     EngineRuntimeZeal/Assets.cpp
     EngineRuntimeZeal/Component.cpp
     EngineRuntimeZeal/Debug.cpp
@@ -154,6 +155,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ComponentRegistry.cpp
 )
 set(ZEAL_RUNTIME_HEADERS
+    EngineRuntimeZeal/AssetRegistry.h
     EngineRuntimeZeal/Assets.h
     EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/Debug.h

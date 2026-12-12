@@ -212,7 +212,9 @@ AssetManager::~AssetManager() {
     CancelLoading();
     for (const auto& pair : textures) glDeleteTextures(1,&pair.second);
 }
+
 std::filesystem::path AssetManager::Path(const std::string& key) const {
+    const std::string resolvedKey = registry.ResolveKey(key);
     const std::filesystem::path relative(key);
     if (relative.is_absolute() || relative.has_root_name()) throw std::runtime_error("The path must be relative to the project folder.");
     for (const auto& part : relative) if (part=="..") throw std::runtime_error("Path is outside the project folder.");
@@ -273,13 +275,18 @@ void AssetManager::SetNormalsMode(const std::string& mesh,NormalsMode mode) {
 }
 void AssetManager::Scan() {
     entries={{"builtin:cube","Cube",AssetKind::Mesh}};
+    registry.Clear();
     const auto scripts=root/"Scripts";
     if(std::filesystem::is_directory(scripts)) {
         for(const auto& entry:std::filesystem::recursive_directory_iterator(scripts)) {
+
             if(!entry.is_regular_file()||Lower(entry.path().extension().string())!=".cpp")continue;
             std::string name=entry.path().stem().string();
             if(name.rfind("Script_",0)==0)name.erase(0,7);
             entries.push_back({std::filesystem::relative(entry.path(),root).generic_string(),name,AssetKind::Script});
+            const std::string key = std::filesystem::relative(entry.path(), root).generic_string();
+            const std::string guid = registry.EnsureMetaAndRegister(key, entry.path());
+            entries.push_back({ key, name, AssetKind::Script, guid });
         }
     }
     const auto folder=root/"Assets";
@@ -294,13 +301,28 @@ void AssetManager::Scan() {
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
         else continue;
         entries.push_back({std::filesystem::relative(entry.path(),root).generic_string(),entry.path().stem().string(),kind});
+
+        const std::string key = std::filesystem::relative(entry.path(), root).generic_string();
+        const std::string guid = registry.EnsureMetaAndRegister(key, entry.path());
+        entries.push_back({ key, entry.path().stem().string(), kind, guid });
     }
     std::sort(entries.begin()+1,entries.end(),[](const auto& a,const auto& b){ return a.key<b.key; });
     failedMeshes.clear(); failedTextures.clear();
 }
+
 std::string AssetManager::MatchingTexture(const std::string& mesh) const {
     const auto stem=Lower(std::filesystem::path(mesh).stem().string());
     for (const auto& e : entries)
         if (e.kind==AssetKind::Texture && Lower(std::filesystem::path(e.key).stem().string())==stem) return e.key;
     return "";
+}
+
+std::string AssetManager::ResolveKey(const std::string& keyOrGuid) const
+{
+    return registry.ResolveKey(keyOrGuid);
+}
+
+std::string AssetManager::GuidFor(const std::string& key) const
+{
+    return registry.FindGuid(key);
 }
