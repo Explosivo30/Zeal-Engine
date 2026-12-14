@@ -1,6 +1,7 @@
 #pragma once
 #include "Renderer.h"
 #include "Component.h"
+#include "ViewportInput.h"
 #include "InputState.h"
 #include "LiveScripts.h"
 #include "Physics.h"
@@ -8,6 +9,10 @@
 #include "CollabClient.h"
 #include "CollabPeerBridge.h"
 #include "CollabServer.h"
+
+#include "ScriptRunner.h"
+
+
 #include <optional>
 #include <memory>
 #include <future>
@@ -18,7 +23,7 @@ struct GLFWwindow;
 #include <vector>
 #include <imgui.h>
 #include <ImGuizmo.h>
-#include "ScriptRunner.h"
+
 
 class Editor {
 public:
@@ -38,7 +43,13 @@ public:
     bool IsPlaying() const { return playing; }
     const Scene& RenderScene() const { return playing?playScene:scene; }
     void TickPlay(float deltaTime);
-    void AttachWindow(GLFWwindow* window) { nativeWindow=window; }
+
+    void AttachWindow(GLFWwindow* window) 
+    { 
+        nativeWindow=window;
+        inputReader.Attach(window);
+    }
+
     bool HasPlayer() const { return playerController!=nullptr; }
     const PlayerController* Player() const { return playerController.get(); }
     void Remember();
@@ -46,6 +57,8 @@ public:
     uint32_t AddMesh(const std::string& key,const glm::vec3& point);
     void DuplicateSelection();
     void DeleteSelection();
+    void CopySelection();
+    void PasteSelection();
     void SaveScene();
     void OpenScene(const std::filesystem::path& path);
     void SavePrefab();
@@ -98,9 +111,11 @@ private:
   
     ScriptRunner scriptRunner;
     InputState scriptInput;
+    GlfwInputReader inputReader;
+    bool scriptCursorLocked = false;
     char newScriptName[64]{};
     EditorCamera editCamera;
-    bool playing=false,paused=false;
+    bool playing = false, paused = false, stepOneFrame = false;
     bool interactiveLoading=false,preloadNeeded=false,loadCancelled=false;
     std::shared_ptr<PhysicsBuildProgress> physicsProgress;
     std::future<std::unique_ptr<PlayerController>> pendingPlayer;
@@ -123,7 +138,18 @@ private:
     char addComponentFilter[64]{};
     char assetPickerFilter[64]{};
     bool dirty=false,snap=false,local=false,resetLayout=false,gizmoWasUsing=false,navigating=false,showColliders=true;
-    bool showPreferences=false,sceneThumbCaptured=false;
+    bool showPreferences=false, sceneThumbCaptured=false;
+    bool consoleShowInfo = true;
+    bool consoleShowWarn = true;
+    bool consoleShowError = true;
+    std::vector<uint32_t> multiSelection;
+    std::vector<GameObject> clipboard;
+
+
+    void SelectSingle(uint32_t id);
+    void ToggleSelection(uint32_t id);
+    bool IsSelected(uint32_t id) const;
+    std::vector<uint32_t> ActiveSelection() const;
     float snapValue=1.f;
     int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Prefabs, 4: Scenes, 5: Scripts
     std::string selectedAssetKey;
@@ -196,6 +222,9 @@ private:
     void DrawCollisionHelpers();
     void CapturePlayerInput();
     void ReleasePlayerInput();
+    void SyncCursorLock();
+    void SetupPlaySceneObjects();
+    static void OnPlaySceneLoaded(void* userData);
     uint32_t CreateLight(LightType type);
     void ToggleFlashlight();
     void Assets();

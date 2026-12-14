@@ -251,6 +251,20 @@ bool ScriptGameObject::Destroy()
     return scene.Remove(owner);
 }
 
+void ScriptGameObject::DontDestroyOnLoad()
+{
+    if (GameObject* object = scene.Find(owner))
+    {
+        object->dontDestroyOnLoad = true;
+    }
+}
+
+bool ScriptGameObject::IsDontDestroyOnLoad() const
+{
+    const GameObject* object = scene.Find(owner);
+    return object != nullptr && object->dontDestroyOnLoad;
+}
+
 std::vector<Component*> ScriptGameObject::GetRawComponents() const
 {
     ScriptRunner* runner = ScriptRunner::Active();

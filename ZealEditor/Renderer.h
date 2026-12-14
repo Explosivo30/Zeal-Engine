@@ -54,7 +54,7 @@ private:
     };
     GraphicsCapabilities capabilities;
     Pipeline modern;
-    GLuint gridProgram=0,fbo=0,color=0,ids=0,depth=0,gridVao=0,gridVbo=0;
+    GLuint gridProgram=0,fbo=0,color=0,ids=0,depth=0,gridVao=0,gridVbo=0, debugLineVao=0, debugLineVbo=0;
     GLuint thumbFbo=0,thumbDepth=0;
     int width=0,height=0,gridCount=0,thumbSize=0;
 };

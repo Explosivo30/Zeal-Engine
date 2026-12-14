@@ -1,4 +1,6 @@
 #include "Renderer.h"
+#include "../EngineRuntimeZeal/Debug.h"
+
 #include <gtc/matrix_transform.hpp>
 #include <gtc/type_ptr.hpp>
 #include <algorithm>
@@ -110,19 +112,42 @@ Renderer::Renderer(const std::filesystem::path& root) {
         vertices.push_back({{-50,.002f,p},x}); vertices.push_back({{50,.002f,p},x});
         vertices.push_back({{p,.002f,-50},z}); vertices.push_back({{p,.002f,50},z});
     }
+
     gridCount=static_cast<int>(vertices.size());
     glGenVertexArrays(1,&gridVao); glGenBuffers(1,&gridVbo); glBindVertexArray(gridVao); glBindBuffer(GL_ARRAY_BUFFER,gridVbo);
     glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(GridVertex),vertices.data(),GL_STATIC_DRAW);
     glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(GridVertex),nullptr);
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(GridVertex),reinterpret_cast<void*>(sizeof(glm::vec3)));
-    glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glBindVertexArray(0);
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1); 
+    glBindVertexArray(0);
+
+    // Dynamic VAO/VBO for Debug::DrawLine / DrawRay / DrawBox / DrawSphere
+    glGenVertexArrays(1, &debugLineVao);
+    glGenBuffers(1, &debugLineVbo);
+    glBindVertexArray(debugLineVao);
+    glBindBuffer(GL_ARRAY_BUFFER, debugLineVbo);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(GridVertex), nullptr);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GridVertex), reinterpret_cast<void*>(sizeof(glm::vec3)));
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    glBindVertexArray(0);
+
     glGenFramebuffers(1,&fbo); glGenTextures(1,&color); glGenTextures(1,&ids); glGenRenderbuffers(1,&depth);
 }
 Renderer::~Renderer() {
     if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
     if(thumbFbo) glDeleteFramebuffers(1,&thumbFbo);
-    glDeleteRenderbuffers(1,&depth); glDeleteTextures(1,&color); glDeleteTextures(1,&ids); glDeleteFramebuffers(1,&fbo);
-    glDeleteBuffers(1,&gridVbo); glDeleteVertexArrays(1,&gridVao); glDeleteProgram(gridProgram);glDeleteProgram(modern.program);
+    glDeleteRenderbuffers(1,&depth); 
+    glDeleteTextures(1,&color);
+    glDeleteTextures(1,&ids);
+    glDeleteFramebuffers(1,&fbo);
+    glDeleteBuffers(1,&gridVbo);
+    glDeleteVertexArrays(1,&gridVao); 
+    glDeleteBuffers(1, &debugLineVbo);
+    glDeleteVertexArrays(1, &debugLineVao);
+    glDeleteProgram(gridProgram);
+    glDeleteProgram(modern.program);
 }
 void Renderer::Resize(int w,int h) {
     GLint limit=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
@@ -182,6 +207,49 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
             glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); mesh.Render();
             glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         }
+        // Render queued Debug::Draw* lines (Pass 1: depth-tested, Pass 2: always on top)
+        const std::vector<DebugLine>& debugLines = Debug::GetDrawLines();
+        if (!debugLines.empty())
+        {
+            std::vector<GridVertex> depthVerts;
+            std::vector<GridVertex> overlayVerts;
+            depthVerts.reserve(debugLines.size() * 2);
+
+            for (std::size_t i = 0; i < debugLines.size(); i++)
+            {
+                const DebugLine& line = debugLines[i];
+                const glm::vec3 col(line.color.r, line.color.g, line.color.b);
+                const GridVertex a{ glm::vec3(line.start.x, line.start.y, line.start.z), col };
+                const GridVertex b{ glm::vec3(line.end.x, line.end.y, line.end.z), col };
+                std::vector<GridVertex>& target = line.depthTest ? depthVerts : overlayVerts;
+                target.push_back(a);
+                target.push_back(b);
+            }
+
+            const glm::mat4 vp = projection * view;
+            glUseProgram(gridProgram);
+            glUniformMatrix4fv(glGetUniformLocation(gridProgram, "viewProjection"), 1, GL_FALSE, glm::value_ptr(vp));
+            glBindVertexArray(debugLineVao);
+            glBindBuffer(GL_ARRAY_BUFFER, debugLineVbo);
+
+            if (!depthVerts.empty())
+            {
+                glEnable(GL_DEPTH_TEST);
+                glBufferData(GL_ARRAY_BUFFER, depthVerts.size() * sizeof(GridVertex), depthVerts.data(), GL_STREAM_DRAW);
+                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(depthVerts.size()));
+            }
+            if (!overlayVerts.empty())
+            {
+                glDisable(GL_DEPTH_TEST);
+                glBufferData(GL_ARRAY_BUFFER, overlayVerts.size() * sizeof(GridVertex), overlayVerts.data(), GL_STREAM_DRAW);
+                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(overlayVerts.size()));
+                glEnable(GL_DEPTH_TEST);
+            }
+
+            glBindVertexArray(0);
+        }
+
+
     }
     glBindTexture(GL_TEXTURE_2D,0); glUseProgram(0); glBindFramebuffer(GL_FRAMEBUFFER,0);
 }

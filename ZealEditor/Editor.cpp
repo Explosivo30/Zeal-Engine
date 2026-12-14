@@ -1,6 +1,7 @@
 #include <utility>
 #include "Editor.h"
 #include "ViewportInput.h"
+#include "../EngineRuntimeZeal/SceneManager.h"
 #include "Project.h"
 #include "RebelUI.h"
 #include <GLFW/glfw3.h>
@@ -21,6 +22,7 @@
 #include "CollabCommand.h"
 #include "Debug.h"
 #include "ScriptInspector.h"
+#include <ZealTime.h>
 
 #pragma comment(lib, "Comdlg32.lib")
 #pragma comment(lib, "Advapi32.lib")
@@ -1312,9 +1314,16 @@ void Editor::CancelLoading() {
 }
 bool Editor::LoadingFrame() {
     PrepareResources();assets.PumpLoading();
-    if(pendingPlayer.valid()&&pendingPlayer.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
-        try{playerController=pendingPlayer.get();physicsProgress.reset();FinishPlayer();}
-        catch(const std::exception& e){Log(e.what());StopPlay();}
+    if(pendingPlayer.valid()&&pendingPlayer.wait_for(std::chrono::seconds(0))==std::future_status::ready)
+    {
+        try
+        {
+            playerController=pendingPlayer.get();physicsProgress.reset();FinishPlayer();}
+        catch(const std::exception& e)
+        {
+            Log(e.what());
+            StopPlay();
+        }
     }
     if(!IsLoading())return false;
     const auto* viewport=ImGui::GetMainViewport();
@@ -1438,17 +1447,205 @@ void Editor::DuplicateSelection() {
     selected=root;
     for(uint32_t createdId : createdIds) SendObjectToCollab(createdId);
 }
-void Editor::DeleteSelection() {
-    if(!scene.Find(selected))return;
-    if (IsObjectLockedByOther(selected)) {
-        const auto owner = CollabLockOwnerInfo(selected);
-        Log("Cannot delete: locked by " + (owner ? owner->name : std::string("another user")) + ".");
+
+void Editor::SelectSingle(uint32_t id)
+{
+    selected = id;
+    multiSelection.clear();
+    if (id != 0)
+    {
+        multiSelection.push_back(id);
+    }
+}
+
+void Editor::ToggleSelection(uint32_t id)
+{
+    if (id == 0)
+    {
         return;
     }
-    const uint32_t removedId = selected;
-    Remember();scene.Remove(removedId);selected=0;
-    SendDeleteToCollab(removedId);
+
+    // Ensure the primary selected object is tracked before toggling a second one
+    if (selected != 0 && std::find(multiSelection.begin(), multiSelection.end(), selected) == multiSelection.end())
+    {
+        multiSelection.push_back(selected);
+    }
+
+    const auto it = std::find(multiSelection.begin(), multiSelection.end(), id);
+    if (it != multiSelection.end())
+    {
+        multiSelection.erase(it);
+        selected = multiSelection.empty() ? 0 : multiSelection.back();
+    }
+    else
+    {
+        multiSelection.push_back(id);
+        selected = id;
+    }
 }
+
+bool Editor::IsSelected(uint32_t id) const
+{
+    if (id == 0)
+    {
+        return false;
+    }
+    if (selected == id)
+    {
+        return true;
+    }
+    return std::find(multiSelection.begin(), multiSelection.end(), id) != multiSelection.end();
+}
+
+std::vector<uint32_t> Editor::ActiveSelection() const
+{
+    std::vector<uint32_t> result;
+    for (std::size_t i = 0; i < multiSelection.size(); i++)
+    {
+        const uint32_t id = multiSelection[i];
+        if (scene.Find(id) != nullptr && std::find(result.begin(), result.end(), id) == result.end())
+        {
+            result.push_back(id);
+        }
+    }
+    if (selected != 0 && scene.Find(selected) != nullptr &&
+        std::find(result.begin(), result.end(), selected) == result.end())
+    {
+        result.push_back(selected);
+    }
+    return result;
+}
+
+void Editor::CopySelection()
+{
+    const std::vector<uint32_t> ids = ActiveSelection();
+    if (ids.empty())
+    {
+        return;
+    }
+
+    clipboard.clear();
+    std::unordered_set<uint32_t> collected;
+
+    // Collect each selected object and all its descendants without duplicates
+    for (std::size_t s = 0; s < ids.size(); s++)
+    {
+        const GameObject* root = scene.Find(ids[s]);
+        if (root == nullptr || !collected.insert(root->id).second)
+        {
+            continue;
+        }
+        const std::size_t startIdx = clipboard.size();
+        clipboard.push_back(*root);
+
+        for (std::size_t i = startIdx; i < clipboard.size(); i++)
+        {
+            for (std::size_t c = 0; c < scene.objects.size(); c++)
+            {
+                const GameObject& child = scene.objects[c];
+                if (child.parent == clipboard[i].id && collected.insert(child.id).second)
+                {
+                    clipboard.push_back(child);
+                }
+            }
+        }
+    }
+}
+
+void Editor::PasteSelection()
+{
+    if (clipboard.empty())
+    {
+        return;
+    }
+    if (scene.objects.size() + clipboard.size() > 10000)
+    {
+        Log("Object limit reached.");
+        return;
+    }
+
+    Remember();
+
+    std::unordered_map<uint32_t, uint32_t> idMap;
+    std::vector<uint32_t> createdIds;
+    std::vector<uint32_t> pastedRoots;
+
+    for (std::size_t i = 0; i < clipboard.size(); i++)
+    {
+        GameObject copy = clipboard[i];
+        const uint32_t oldId = copy.id;
+        const auto parentIt = idMap.find(copy.parent);
+        const bool isRoot = (parentIt == idMap.end());
+        if (!isRoot)
+        {
+            copy.parent = parentIt->second;
+        }
+        else
+        {
+            // Top-level pasted root: offset slightly so it is immediately visible
+            copy.transform.position += glm::vec3(0.5f, 0.0f, 0.5f);
+            copy.name = (copy.name + " copy").substr(0, 127);
+        }
+
+        if (copy.camera)
+        {
+            copy.camera->main = false;
+        }
+
+        const uint32_t newId = scene.Add(std::move(copy));
+        idMap[oldId] = newId;
+        createdIds.push_back(newId);
+        if (isRoot)
+        {
+            pastedRoots.push_back(newId);
+        }
+    }
+
+    multiSelection = pastedRoots;
+    selected = pastedRoots.empty() ? 0 : pastedRoots.back();
+    for (std::size_t i = 0; i < createdIds.size(); i++)
+    {
+        SendObjectToCollab(createdIds[i]);
+    }
+}
+
+void Editor::DeleteSelection()
+{
+    const std::vector<uint32_t> ids = ActiveSelection();
+    if (ids.empty())
+    {
+        return;
+    }
+
+    std::vector<uint32_t> removable;
+    for (std::size_t i = 0; i < ids.size(); i++)
+    {
+        if (IsObjectLockedByOther(ids[i]))
+        {
+            const auto owner = CollabLockOwnerInfo(ids[i]);
+            Log("Cannot delete: locked by " + (owner ? owner->name : std::string("another user")) + ".");
+            continue;
+        }
+        removable.push_back(ids[i]);
+    }
+
+    if (removable.empty())
+    {
+        return;
+    }
+
+    Remember();
+    for (std::size_t i = 0; i < removable.size(); i++)
+    {
+        if (scene.Find(removable[i]) != nullptr)
+        {
+            scene.Remove(removable[i]);
+            SendDeleteToCollab(removable[i]);
+        }
+    }
+    SelectSingle(0);
+}
+
 void Editor::RestoreSceneView() {
     if(!scene.view.hasCamera)return;
     camera.position=scene.view.position;camera.yaw=scene.view.yaw;camera.pitch=scene.view.pitch;
@@ -1563,23 +1760,21 @@ void Editor::PollScriptWatch(float dt)
     catch (const std::exception&) {
     }
 }
-void Editor::EnterPlay() {
-    playScene=scene;editCamera=camera;playing=true;paused=false;
+void Editor::SetupPlaySceneObjects() {
     scriptRunner.Clear();
-    scriptInput.Reset();
     for(const GameObject& object : playScene.objects) {
         for(const std::string& name : object.scripts) {
             const auto& types=liveScripts.Types();
             const auto type=types.find(name);
 
             if(type==types.end()) { Log("Script not compiled: "+name); continue; }
-             std::unique_ptr instance = type->second(ScriptGameObject(playScene, object.id));
+            std::unique_ptr instance = type->second(ScriptGameObject(playScene, object.id));
 
-             const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(name);
-             const ScriptFieldMap* storedFields = (fieldIt != object.scriptFields.end()) ? &fieldIt->second : nullptr;
-             ScriptFieldApplier applier(storedFields);
-             instance->SerializeFields(applier);
-            
+            const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(name);
+            const ScriptFieldMap* storedFields = (fieldIt != object.scriptFields.end()) ? &fieldIt->second : nullptr;
+            ScriptFieldApplier applier(storedFields);
+            instance->SerializeFields(applier);
+
             scriptRunner.Add(std::move(instance));
         }
     }
@@ -1595,6 +1790,28 @@ void Editor::EnterPlay() {
         camera.fov=chosen->camera->fov;camera.nearPlane=chosen->camera->nearPlane;
         camera.farPlane=chosen->camera->farPlane;camera.speed=chosen->camera->moveSpeed;
     }
+}
+
+void Editor::OnPlaySceneLoaded(void* userData) {
+    Editor* editor = static_cast<Editor*>(userData);
+    if (editor == nullptr || !editor->playing) {
+        return;
+    }
+    editor->ReleasePlayerInput();
+    editor->playerController.reset();
+    editor->playerInput = PlayerInput{};
+    editor->SetupPlaySceneObjects();
+    editor->Log(std::string("Scene loaded in Play: ") + SceneManager::GetActiveSceneName());
+}
+
+void Editor::EnterPlay() {
+    playScene=scene;editCamera=camera;playing=true;paused=false;
+    scriptInput.Reset();
+    SceneManager::Bind(&playScene, assets.Root(), &Editor::OnPlaySceneLoaded, this);
+    SceneManager::SetActiveSceneName(scenePath.stem().string().c_str());
+    SetupPlaySceneObjects();
+
+    const GameObject* chosen = playScene.Find(playCameraId);
     if(chosen&&chosen->player&&chosen->player->enabled) {
         if(interactiveLoading) {
             physicsProgress=std::make_shared<PhysicsBuildProgress>();
@@ -1609,35 +1826,72 @@ void Editor::EnterPlay() {
         }catch(const std::exception& e){playing=false;playScene=Scene{};camera=editCamera;Log(e.what());return;}
     }else Log("Play: hold the right mouse button and use WASD to move. F toggles the flashlight.");
 }
+
 void Editor::FinishPlayer() {
     camera.position=playerController->Eye();camera.nearPlane=.05f;
     Log("Click the scene to play. WASD moves, Space jumps, Ctrl crouches and Shift walks. Esc releases the mouse.");
 }
-void Editor::StopPlay() {
+
+void Editor::StopPlay()
+{
     scriptInput.Reset();
-    playRequested=false;
+    Debug::ClearDraw();
+    SceneManager::Unbind();
+    scriptInput.ClearAllActions();
+    inputReader.ResetMouse();
+    playRequested = false;
     CancelPlayerBuild();
     scriptRunner.Clear();
-    if(!playing)return;
-    ReleasePlayerInput();playerController.reset();playerInput=PlayerInput{};
-    playing=false;paused=false;camera=editCamera;playScene=Scene{};
+    if (!playing)
+    {
+        SyncCursorLock();
+        return;
+    }
+    ReleasePlayerInput();
+    playerController.reset();
+    playerInput = PlayerInput{};
+    playing = false;
+    paused = false;
+    stepOneFrame = false;
+    SyncCursorLock();
+    camera = editCamera;
+    playScene = Scene{};
 }
-void Editor::TickPlay(float dt) {
-    if(!playing||paused||pendingPlayer.valid())return;
+
+void Editor::TickPlay(float dt)
+{
+    if (!playing || pendingPlayer.valid()) return;
+    if (paused && !stepOneFrame) return;
+
+    // Step by a deterministic fixed timestep when frame-stepping while paused.
+    const float stepDt = stepOneFrame ? Time::FixedDeltaTime() : dt;
+    stepOneFrame = false;
+
+    // Complete any pending async scene transition on the main-thread frame boundary.
+    SceneManager::Pump();
+
     {
         const ScopedScriptInput input(scriptInput);
-        scriptRunner.Step(dt);
+        scriptRunner.Step(stepDt);
     }
-    playScene.UpdateDayNight(dt);
-    if(playerController){playerController->Update(dt,playerInput);playerInput.jumpPressed=false;camera.position=playerController->Eye();}
-    if(const auto* object=playScene.Find(playCameraId)) {
-        const auto current=playScene.WorldMatrix(object->id);
-        Transform world;world.position=playerController?playerController->Feet():camera.position;
-        world.rotation=DirectionToRotation(playerController?glm::vec3(camera.Forward().x,0,camera.Forward().z):camera.Forward());
-        world.scale={glm::length(glm::vec3(current[0])),glm::length(glm::vec3(current[1])),glm::length(glm::vec3(current[2]))};
-        playScene.SetWorldMatrix(object->id,world.Matrix());
+    playScene.UpdateDayNight(stepDt);
+    if (playerController)
+    {
+        playerController->Update(stepDt, playerInput);
+        playerInput.jumpPressed = false;
+        camera.position = playerController->Eye();
+    }
+    if (const auto* object = playScene.Find(playCameraId))
+    {
+        const auto current = playScene.WorldMatrix(object->id);
+        Transform world;
+        world.position = playerController ? playerController->Feet() : camera.position;
+        world.rotation = DirectionToRotation(playerController ? glm::vec3(camera.Forward().x, 0, camera.Forward().z) : camera.Forward());
+        world.scale = { glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])), glm::length(glm::vec3(current[2])) };
+        playScene.SetWorldMatrix(object->id, world.Matrix());
     }
 }
+
 void Editor::ToggleFlashlight() {
     auto& target=playing?playScene:scene;
     bool available=false;
@@ -2053,7 +2307,7 @@ void Editor::Shell() {
 
     // Center Transport Capsule: Play / Pause / Stop
     const bool compiling = scriptBuild.valid();
-    const float capsuleW = compiling ? 176.0f : 112.0f;
+    const float capsuleW = compiling ? 212.0f: 148.0f;
     const float centerX = std::max(360.0f, (ImGui::GetWindowWidth() - capsuleW) * 0.5f);
     {
         const ImVec2 capPos{ImGui::GetWindowPos().x + centerX - 4.0f, ImGui::GetWindowPos().y + 4.0f};
@@ -2074,6 +2328,7 @@ void Editor::Shell() {
             if (paused) paused = false;
         }
     }
+
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 4.0f);
     ImGui::BeginDisabled(!playing);
@@ -2082,6 +2337,18 @@ void Editor::Shell() {
         paused = !paused;
         if (paused) ReleasePlayerInput();
     }
+
+    ImGui::SameLine(0.0f, 4.0f);
+    if (RebelUI::Button(">|##StepBtn", { 32.0f, 28.0f }, RebelUI::Kind::Secondary)) {
+        if (!paused) {
+            paused = true;
+            ReleasePlayerInput();
+        }
+        stepOneFrame = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", TR("Step One Frame", "Avanzar un fotograma"));
+    }
     ImGui::SameLine(0.0f, 4.0f);
     if (RebelUI::IconButton("##StopBtn", RebelUI::Icon::Stop, TR("Stop", "Detener"),
                             {32.0f, 28.0f}, playing ? RebelUI::Kind::Primary : RebelUI::Kind::Utility)) {
@@ -2089,7 +2356,7 @@ void Editor::Shell() {
     }
     ImGui::EndDisabled();
 
-    // Right group: Collab, Flashlight, Preferences Gear
+    // Right group Buttons Collab, Flashlight, Preferences Gear
     const char* collabLabel = "Collab";
     const char* flashLabel = TR("Flashlight", "Linterna");
     // Calculamos el ancho exacto de cada botón para alinear todo el grupo a la derecha de la ventana.
@@ -2244,7 +2511,7 @@ void Editor::Hierarchy() {
             if (searching ? !Contains(object.name, hierarchyFilter) : object.parent != parent) continue;
             const bool hasChildren = !searching && std::any_of(scene.objects.begin(), scene.objects.end(),
                 [&](const GameObject& child) { return child.parent == object.id; });
-            const bool isSelected = (selected == object.id);
+            const bool isSelected = IsSelected(object.id);
 
             ImGui::PushID(static_cast<int>(object.id));
             auto* storage = ImGui::GetStateStorage();
@@ -2267,17 +2534,24 @@ void Editor::Hierarchy() {
                 lockBadgeW = std::min(92.0f, ownerSz.x + 20.0f) + 4.0f;
             }
 
-            // Main row interactive hitbox (excluding right-side eye icon)
+            // Main row interactive hitbox exclud right-side eye icon
             ImGui::SetCursorScreenPos(rowMin);
             ImGui::InvisibleButton("##RowHit", {std::max(20.0f, rowW - eyeAreaW), rowH});
             const bool rowHovered = ImGui::IsItemHovered();
             if (ImGui::IsItemClicked(0)) {
-                // Clicking arrow region toggles expand/collapse
+                // Clicking arrow toggles expand/collapse
                 if (hasChildren && ImGui::GetIO().MousePos.x < rowMin.x + indent + 20.0f) {
                     isOpen = !isOpen;
                     storage->SetBool(openKey, isOpen);
                 } else {
-                    selected = object.id;
+                    if (ImGui::GetIO().KeyCtrl)
+                    {
+                        ToggleSelection(object.id);
+                    }
+                    else
+                    {
+                        SelectSingle(object.id);
+                    }
                     if (ImGui::IsMouseDoubleClicked(0)) FocusSelection();
                 }
             }
@@ -2508,6 +2782,21 @@ void Editor::Inspector() {
             return;
         }
     }
+
+    // Editable Tag row used by ScriptGameObject::FindWithTag / CompareTag
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(pal.textMuted, "%s", TR("Tag", "Etiqueta"));
+        ImGui::SameLine(0.0f, 8.0f);
+
+        char tagBuf[64];
+        Zeal::Platform::CopyString(tagBuf, object->tag);
+        ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x));
+        const bool tagEdited = ImGui::InputTextWithHint("##ObjectTag", TR("Untagged", "Sin etiqueta"), tagBuf, sizeof(tagBuf));
+        if (ImGui::IsItemActivated()) Remember();
+        if (tagEdited) object->tag = tagBuf;
+    }
+
     ImGui::Spacing();
 
     // Transform Component Card
@@ -3259,45 +3548,106 @@ void Editor::Assets() {
     ImGui::End();
 }
 
-void Editor::Console() {
+void Editor::Console()
+{
     using namespace ZealUI;
     const auto pal = BuildPalette();
     const std::string title = PanelTitle("Console", "Consola", "Console");
     ImGui::Begin(title.c_str());
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(pal.textMuted, "%s (%zu %s, %zu %s)",
-                       TR("Log", "Registro"),
-                       messages.size(), TR("msgs", "msgs"),
-                       assets.messages.size(), TR("warnings", "avisos"));
+    // Classify messages using the prefixes written by EditorDebugLogHandler
+    auto classify = [](const std::string& text) -> int {
+        if (text.rfind("[Error] ", 0) == 0) return 2;
+        if (text.rfind("[Warning] ", 0) == 0) return 1;
+        return 0;
+        };
+
+    std::size_t infoCount = 0;
+    std::size_t warnCount = assets.messages.size();
+    std::size_t errorCount = 0;
+    for (std::size_t i = 0; i < messages.size(); i++)
+    {
+        const int sev = classify(messages[i]);
+        if (sev == 2) errorCount++;
+        else if (sev == 1) warnCount++;
+        else infoCount++;
+    }
+
+    // Filter toggle buttons: INFO / WARN / ERROR
+    const std::string infoLabel = "INFO (" + std::to_string(infoCount) + ")##FilterInfo";
+    const std::string warnLabel = "WARN (" + std::to_string(warnCount) + ")##FilterWarn";
+    const std::string errorLabel = "ERROR (" + std::to_string(errorCount) + ")##FilterError";
+
+    if (RebelUI::Button(infoLabel.c_str(), { 0.0f, 24.0f },
+        consoleShowInfo ? RebelUI::Kind::Secondary : RebelUI::Kind::Utility))
+    {
+        consoleShowInfo = !consoleShowInfo;
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (RebelUI::Button(warnLabel.c_str(), { 0.0f, 24.0f },
+        consoleShowWarn ? RebelUI::Kind::Secondary : RebelUI::Kind::Utility))
+    {
+        consoleShowWarn = !consoleShowWarn;
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (RebelUI::Button(errorLabel.c_str(), { 0.0f, 24.0f },
+        consoleShowError ? RebelUI::Kind::Destructive : RebelUI::Kind::Utility))
+    {
+        consoleShowError = !consoleShowError;
+    }
+
     ImGui::SameLine();
     const float clearW = 68.0f;
     const float targetX = ImGui::GetWindowWidth() - clearW - 10.0f;
     if (targetX > ImGui::GetCursorPosX() + 8.0f) ImGui::SetCursorPosX(targetX);
-    if (RebelUI::Button(TR("Clear", "Limpiar"), {clearW, 24.0f}, RebelUI::Kind::Secondary)) {
+    if (RebelUI::Button(TR("Clear", "Limpiar"), { clearW, 24.0f }, RebelUI::Kind::Secondary)) {
         messages.clear();
         assets.messages.clear();
     }
     ImGui::Separator();
 
-    ImGui::BeginChild("##ConsoleScroll", {0.0f, 0.0f});
+    ImGui::BeginChild("##ConsoleScroll", { 0.0f, 0.0f });
     auto drawBadgeRow = [&](const char* tag, ImVec4 badgeCol, const std::string& text) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         auto* draw = ImGui::GetWindowDrawList();
         const ImVec2 tSz = ImGui::CalcTextSize(tag);
         const float bw = tSz.x + 10.0f;
         const float bh = tSz.y + 4.0f;
-        draw->AddRectFilled(p, {p.x + bw, p.y + bh}, ImGui::GetColorU32({badgeCol.x, badgeCol.y, badgeCol.z, 0.22f}), 3.0f);
-        draw->AddRect(p, {p.x + bw, p.y + bh}, ImGui::GetColorU32({badgeCol.x, badgeCol.y, badgeCol.z, 0.55f}), 3.0f);
-        draw->AddText({p.x + 5.0f, p.y + 2.0f}, ImGui::GetColorU32(badgeCol), tag);
-        ImGui::Dummy({bw, bh});
+        draw->AddRectFilled(p, { p.x + bw, p.y + bh }, ImGui::GetColorU32({ badgeCol.x, badgeCol.y, badgeCol.z, 0.22f }), 3.0f);
+        draw->AddRect(p, { p.x + bw, p.y + bh }, ImGui::GetColorU32({ badgeCol.x, badgeCol.y, badgeCol.z, 0.55f }), 3.0f);
+        draw->AddText({ p.x + 5.0f, p.y + 2.0f }, ImGui::GetColorU32(badgeCol), tag);
+        ImGui::Dummy({ bw, bh });
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextWrapped("%s", text.c_str());
-    };
-    for (const auto& text : messages) drawBadgeRow("INFO", pal.infoBlue, text);
-    for (const auto& text : assets.messages) drawBadgeRow("WARN", pal.warnAmber, text);
+        };
+
+    const ImVec4 errorRed(0.92f, 0.28f, 0.30f, 1.0f);
+    for (std::size_t i = 0; i < messages.size(); i++)
+    {
+        const int sev = classify(messages[i]);
+        if (sev == 2 && consoleShowError)
+        {
+            drawBadgeRow("ERROR", errorRed, messages[i].substr(8));
+        }
+        else if (sev == 1 && consoleShowWarn)
+        {
+            drawBadgeRow("WARN", pal.warnAmber, messages[i].substr(10));
+        }
+        else if (sev == 0 && consoleShowInfo)
+        {
+            drawBadgeRow("INFO", pal.infoBlue, messages[i]);
+        }
+    }
+    if (consoleShowWarn)
+    {
+        for (std::size_t i = 0; i < assets.messages.size(); i++)
+        {
+            drawBadgeRow("WARN", pal.warnAmber, assets.messages[i]);
+        }
+    }
     ImGui::EndChild();
     ImGui::End();
+
 }
 
 glm::vec3 Editor::PlacementPoint(const ImVec2& mouse) const {
@@ -3320,16 +3670,21 @@ glm::vec3 Editor::PlacementPoint(const ImVec2& mouse) const {
 void Editor::Viewport(float dt) {
     using namespace ZealUI;
     const auto pal = BuildPalette();
-    // A scene accepted by the assets panel is prepared on the next frame.
+    // A scene accepted is prepared on the next frame.
     if(IsLoading())return;
+
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
     const std::string title = PanelTitle("Scene", "Escena", "Scene");
     ImGui::Begin(title.c_str());
     ImGui::PopStyleVar();
 
     sceneOrigin=ImGui::GetCursorScreenPos();sceneSize=ImGui::GetContentRegionAvail();
-    if (sceneSize.x < 1 || sceneSize.y < 1) {
+
+    if (sceneSize.x < 1 || sceneSize.y < 1) 
+    {
         scriptInput.Reset();
+        inputReader.ResetMouse();
+        SyncCursorLock();
         ImGui::End();
         return;
     }
@@ -3378,22 +3733,43 @@ void Editor::Viewport(float dt) {
             camera.position+=camera.Forward()*io.MouseWheel*std::max(1.f,camera.speed*.3f);
         if(playing&&windowHovered&&!io.WantTextInput&&ImGui::IsKeyPressed(ImGuiKey_F))ToggleFlashlight();
     }
-    const bool viewportFocused = playerCaptured || ImGui::IsWindowFocused();
+  
+    // Allow Escape or losing window focus to release a script-requested cursor lock.
+    if (scriptCursorLocked && (ImGui::IsKeyPressed(ImGuiKey_Escape) || paused ||
+        (nativeWindow != nullptr && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED))))
+    {
+        scriptInput.SetCursorLocked(false);
+        SyncCursorLock();
+    }
+
+    const bool cursorCaptured = playerCaptured || scriptCursorLocked;
+    const bool viewportFocused = cursorCaptured || ImGui::IsWindowFocused();
     const bool gameReceivesInput = playing && !paused && !pendingPlayer.valid() &&
         viewportFocused && !io.AppFocusLost && !io.WantTextInput && !navigating &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-    if (gameReceivesInput) {
+
+    if (gameReceivesInput)
+    {
         const ImVec2 sceneEnd(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
         const bool mouseInScene = windowHovered && ImGui::IsMouseHoveringRect(sceneOrigin, sceneEnd);
-        scriptInput.Advance(ReadViewportInput(playerCaptured || mouseInScene));
-    } else {
+        const Vector2 viewportOrigin(sceneOrigin.x, sceneOrigin.y);
+        scriptInput.Advance(inputReader.Sample(cursorCaptured || mouseInScene, viewportOrigin));
+    }
+    else
+    {
         scriptInput.Reset();
+        inputReader.ResetMouse();
     }
 
     TickPlay(dt);
+    SyncCursorLock();
     const auto& visibleScene=RenderScene();
     renderer.Resize(static_cast<int>(sceneSize.x),static_cast<int>(sceneSize.y));
     renderer.Draw(visibleScene,assets,camera,playing?0:selected,playing?false:scene.view.showGrid);
+    if (!paused)
+    {
+        Debug::TickDraw(dt);
+    }
     if (!playing && !sceneThumbCaptured && !scenePath.empty()) {
         CaptureActiveSceneThumbnail();
     }
@@ -3567,7 +3943,15 @@ void Editor::Viewport(float dt) {
             const auto owner = CollabLockOwnerInfo(picked);
             Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
         } else {
-            selected = picked;
+            if (io.KeyCtrl && picked != 0)
+            {
+                ToggleSelection(picked);
+            }
+            else
+            {
+                SelectSingle(picked);
+            }
+
         }
     }
 
@@ -3593,6 +3977,9 @@ void Editor::Shortcuts() {
         if(ImGui::IsKeyPressed(ImGuiKey_Z))Undo();
         if(ImGui::IsKeyPressed(ImGuiKey_Y))Redo();
         if(ImGui::IsKeyPressed(ImGuiKey_D))DuplicateSelection();
+        if(ImGui::IsKeyPressed(ImGuiKey_C))CopySelection();
+        if(ImGui::IsKeyPressed(ImGuiKey_V))PasteSelection();
+
     }else {
         if(ImGui::IsKeyPressed(ImGuiKey_Delete))DeleteSelection();
         if(ImGui::IsKeyPressed(ImGuiKey_W))operation=ImGuizmo::TRANSLATE;
@@ -3605,10 +3992,18 @@ void Editor::Frame(float dt) {
     PollScriptBuild();
     PollScriptWatch(dt);
     PrepareResources();
-    ImGuizmo::BeginFrame();Shell();
+    ImGuizmo::BeginFrame();
+    Shell();
     if(LoadingFrame())return;
-    ImGui::BeginDisabled(playing);Hierarchy();Inspector();SceneSettingsPanel();ImGui::EndDisabled();Assets();
-    Console();Viewport(dt);Shortcuts();
+    ImGui::BeginDisabled(playing);
+    Hierarchy();
+    Inspector();
+    SceneSettingsPanel();
+    ImGui::EndDisabled();
+    Assets();
+    Console();
+    Viewport(dt);
+    Shortcuts();
 }
 
 void Editor::SceneSettingsPanel() {
@@ -3853,6 +4248,27 @@ void Editor::CameraInspector(GameObject& object) {
             if (ImGui::IsItemActivated()) Remember();
             if (edited && std::isfinite(speed)) component.moveSpeed = std::clamp(speed, 0.01f, 1000.0f);
 
+
+            RebelUI::PropertyLabel(TR("Near Plane", "Plano cercano"));
+            float nearP = component.nearPlane;
+            const float maxNear = std::max(0.02f, component.farPlane - 0.1f);
+            const bool nearEdited = ImGui::DragFloat("##CamNear", &nearP, 0.01f, 0.01f, maxNear, "%.2f");
+            if (ImGui::IsItemActivated()) Remember();
+            if (nearEdited && std::isfinite(nearP))
+            {
+                component.nearPlane = std::clamp(nearP, 0.01f, maxNear);
+            }
+
+            RebelUI::PropertyLabel(TR("Far Plane", "Plano lejano"));
+            float farP = component.farPlane;
+            const float minFar = component.nearPlane + 0.1f;
+            const bool farEdited = ImGui::DragFloat("##CamFar", &farP, 1.0f, minFar, 10000.0f, "%.1f");
+            if (ImGui::IsItemActivated()) Remember();
+            if (farEdited && std::isfinite(farP))
+            {
+                component.farPlane = std::clamp(farP, minFar, 10000.0f);
+            }
+
             ImGui::EndTable();
         }
         RebelUI::EndComponentCard();
@@ -3878,6 +4294,51 @@ void Editor::ReleasePlayerInput() {
     if(nativeWindow){
         if(glfwRawMouseMotionSupported())glfwSetInputMode(nativeWindow,GLFW_RAW_MOUSE_MOTION,GLFW_FALSE);
         glfwSetInputMode(nativeWindow,GLFW_CURSOR,GLFW_CURSOR_NORMAL);
+    }
+}
+
+void Editor::SyncCursorLock()
+{
+    // If the built-in FPS PlayerController owns cursor capture let it manage GLFW cursor mode.
+    if (playerCaptured)
+    {
+        scriptCursorLocked = false;
+        return;
+    }
+
+    const bool wantLock = playing && !paused && scriptInput.IsCursorLocked();
+    if (wantLock == scriptCursorLocked)
+    {
+        return;
+    }
+
+    scriptCursorLocked = wantLock;
+    inputReader.ResetMouse();
+
+    ImGuiIO& io = ImGui::GetIO();
+    if (wantLock)
+    {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+        if (nativeWindow != nullptr)
+        {
+            glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            if (glfwRawMouseMotionSupported())
+            {
+                glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+            }
+        }
+    }
+    else
+    {
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+        if (nativeWindow != nullptr)
+        {
+            if (glfwRawMouseMotionSupported())
+            {
+                glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+            }
+            glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        }
     }
 }
 

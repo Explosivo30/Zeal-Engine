@@ -6,6 +6,7 @@
 #include "../EngineRuntimeZeal/Transform.h"
 #include "../EngineRuntimeZeal/Vector3.h"
 #include "../EngineRuntimeZeal/AssetRegistry.h"
+#include "../EngineRuntimeZeal/SceneManager.h"
 
 #include "Assets.h"
 #include "CollabCommand.h"
@@ -21,6 +22,7 @@
 
 #include <json.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -28,6 +30,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -640,8 +643,179 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
 
     }
     
+    void TestInputAndActionMaps()
+    {
+        InputState state;
+        ScopedScriptInput scoped(state);
+
+        // Bind a multi-device action (Jump = Space or Gamepad South)
+        Input::BindAction("Jump", { Key::Space, GamepadButton::South });
+
+        //  idle + mouse position check
+        InputSample frame1;
+        frame1.mousePosition = Vector2(320.0f, 180.0f);
+        state.Advance(frame1);
+
+        Require(std::fabs(Input::GetMousePosition().x - 320.0f) < 0.001f &&
+            std::fabs(Input::GetMousePosition().y - 180.0f) < 0.001f,
+            "GetMousePosition returns current mouse coordinates");
+        Require(!Input::GetAction("Jump"), "Action is false when idle");
+
+        //  press Space -> Down is true
+        InputSample frame2;
+        frame2.keys[static_cast<std::size_t>(Key::Space)] = true;
+        state.Advance(frame2);
+
+        Require(Input::GetAction("Jump"), "Action held on press frame");
+        Require(Input::GetActionDown("Jump"), "ActionDown true on press frame");
+        Require(!Input::GetActionUp("Jump"), "ActionUp false on press frame");
+
+        // keep Space held -> Down becomes false
+        state.Advance(frame2);
+        Require(Input::GetAction("Jump"), "Action stays held");
+        Require(!Input::GetActionDown("Jump"), "ActionDown false while held");
+
+        // release Space -> Up is true
+        InputSample frame4;
+        state.Advance(frame4);
+        Require(!Input::GetAction("Jump"), "Action false on release");
+        Require(Input::GetActionUp("Jump"), "ActionUp true on release");
+
+        // cursor lock + Reset() unlocks cursor but keeps bindings
+        Input::SetCursorLocked(true);
+        Require(Input::IsCursorLocked(), "SetCursorLocked(true) locks cursor");
+        state.Reset();
+        Require(!Input::IsCursorLocked(), "Reset unlocks cursor");
+
+        // same action still works with Gamepad after Reset()
+        InputSample idleAfterReset;
+        state.Advance(idleAfterReset);
+        InputSample gamepadPress;
+        gamepadPress.gamepad[static_cast<std::size_t>(GamepadButton::South)] = true;
+        state.Advance(gamepadPress);
+        Require(Input::GetActionDown("Jump"), "Gamepad binding triggers Jump after Reset");
+
+        // ClearAction removes the binding
+        Input::ClearAction("Jump");
+        Require(!Input::GetAction("Jump"), "ClearAction removes binding");
+    }
+
+    void TestDebugDraw()
+    {
+        Debug::ClearDraw();
+
+        // single-frame line  1 persistent ray  1 box (12 edges)  1 sphere (3 * 8 = 24 edges)
+        Debug::DrawLine({ 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, true);
+        Debug::DrawRay({ 0.0f, 0.0f, 0.0f }, { 0.0f, 2.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, 0.5f, false);
+        Debug::DrawBox({ 0.0f, 0.0f, 0.0f }, { 2.0f, 2.0f, 2.0f }, { 0.0f, 0.0f, 1.0f, 1.0f }, 1.0f, true);
+        Debug::DrawSphere({ 0.0f, 0.0f, 0.0f }, 1.0f, { 1.0f, 1.0f, 0.0f, 1.0f }, 0.0f, true, 8);
+
+        Require(Debug::GetDrawLines().size() == 1 + 1 + 12 + 24, "Debug::Draw* queues expected line count");
+
+        // After 0.25s 0s lines expire 1 + 24, 0.5s ray  and 1.0s box remain
+        Debug::TickDraw(0.25f);
+        Require(Debug::GetDrawLines().size() == 13, "Single-frame lines expire after first TickDraw");
+
+        // After another 0.30s total 0.55s 0.5s ray expires, 1.0s box remains
+        Debug::TickDraw(0.30f);
+        Require(Debug::GetDrawLines().size() == 12, "Timed ray expires after its duration");
+
+        Debug::ClearDraw();
+        Require(Debug::GetDrawLines().empty(), "ClearDraw empties debug line queue");
+    }
+
+    void TestSceneManagerAsyncAndDontDestroy(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir / "Assets" / "Scenes");
+
+        // Build Level1 and Level2 scene files on disk
+        Scene level1;
+        GameObject tempObj;
+        tempObj.name = "Level1Only";
+        level1.Add(tempObj);
+
+        GameObject globalMgr;
+        globalMgr.name = "GlobalAudioManager";
+        const uint32_t mgrId = level1.Add(globalMgr);
+
+        GameObject mgrChild;
+        mgrChild.name = "MusicBus";
+        mgrChild.parent = mgrId;
+        level1.Add(mgrChild);
+
+        Scene level2;
+        GameObject l2Floor;
+        l2Floor.name = "Level2Floor";
+        level2.Add(l2Floor);
+        level2.Save(dir / "Assets" / "Scenes" / "Level2.zealscene");
+
+        int callbackCount = 0;
+        auto onLoaded = [](void* userData) {
+            int* count = static_cast<int*>(userData);
+            (*count)++;
+        };
+
+        Scene activeScene = level1;
+        SceneManager::Bind(&activeScene, dir, onLoaded, &callbackCount);
+        SceneManager::SetActiveSceneName("Level1");
+
+        // Mark GlobalAudioManager as DontDestroyOnLoad (its child MusicBus must survive too)
+        ScriptGameObject mgrHandle(activeScene, mgrId);
+        SceneManager::DontDestroyOnLoad(mgrHandle);
+        Require(mgrHandle.IsDontDestroyOnLoad(), "DontDestroyOnLoad marks object");
+
+        // Start async load by short name ("Level2")
+        Require(SceneManager::LoadSceneAsync("Level2"), "LoadSceneAsync starts background load");
+
+        // Pump until finished
+        bool finished = false;
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            if (SceneManager::Pump())
+            {
+                finished = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        Require(finished, "Async scene load completes via Pump");
+        Require(!SceneManager::IsLoading(), "IsLoading becomes false after completion");
+        Require(SceneManager::GetProgress() >= 0.999f, "Progress reaches 1.0 after completion");
+        Require(std::string(SceneManager::GetActiveSceneName()) == "Level2", "Active scene name updated to Level2");
+        Require(callbackCount == 1, "SceneLoadedCallback invoked once");
+
+        // Verify Level1Only is gone, Level2Floor exists, and GlobalAudioManager + MusicBus survived with valid parent link
+        bool hasLevel1Only = false;
+        bool hasLevel2Floor = false;
+        uint32_t newMgrId = 0;
+        uint32_t childParentId = 0;
+
+        for (std::size_t i = 0; i < activeScene.objects.size(); i++)
+        {
+            const GameObject& obj = activeScene.objects[i];
+            if (obj.name == "Level1Only") hasLevel1Only = true;
+            if (obj.name == "Level2Floor") hasLevel2Floor = true;
+            if (obj.name == "GlobalAudioManager") newMgrId = obj.id;
+            if (obj.name == "MusicBus") childParentId = obj.parent;
+        }
+
+        Require(!hasLevel1Only, "Non-persistent Level1 objects are removed on scene switch");
+        Require(hasLevel2Floor, "New Level2 objects are loaded");
+        Require(newMgrId != 0, "DontDestroyOnLoad object survived scene transition");
+        Require(childParentId == newMgrId, "DontDestroyOnLoad child kept its parent link after ID remap");
+
+        SceneManager::Unbind();
+    }
+
 }
 //End of namespace
+
+
+
+
+
+
 int main() {
     const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() /
         ("ZealTests-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
@@ -670,6 +844,9 @@ int main() {
         {"Runtime Time Channels & Debug", [&] { TestTimeAndDebug(); }},
         {"GameModule Contract & Runtime Linkage", [&] { TestGameModuleContractAndLinkage(tempRoot / "gamemodule"); }},
         {"Asset GUIDs (.zref) & Subtree Prefabs", [&] { TestAssetGuidAndSubTreePrefabs(tempRoot / "guids_prefabs"); }},
+        {"Input MousePosition, CursorLock & Action Maps", [&] { TestInputAndActionMaps(); }},
+        {"Debug Draw Geometry & Lifetimes", [&] { TestDebugDraw(); }},
+        {"SceneManager Async Load & DontDestroyOnLoad", [&] { TestSceneManagerAsyncAndDontDestroy(tempRoot / "scenemanager"); }},
         {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }}
     };
 

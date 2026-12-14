@@ -147,6 +147,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Model.cpp
     EngineRuntimeZeal/Platform.cpp
     EngineRuntimeZeal/Scene.cpp
+    EngineRuntimeZeal/SceneManager.cpp
     EngineRuntimeZeal/ScriptFields.cpp
     EngineRuntimeZeal/ScriptRunner.cpp
     EngineRuntimeZeal/Stb.cpp
@@ -168,6 +169,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/Quaternion.h
     EngineRuntimeZeal/Scene.h
+    EngineRuntimeZeal/SceneManager.h
     EngineRuntimeZeal/ScriptFields.h
     EngineRuntimeZeal/ScriptRunner.h
     EngineRuntimeZeal/Transform.h

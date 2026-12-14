@@ -82,6 +82,9 @@ public:
 
     ENGINE_API bool Destroy();
 
+    ENGINE_API void DontDestroyOnLoad();
+    ENGINE_API bool IsDontDestroyOnLoad() const;
+
     ENGINE_API std::vector<Component*> GetRawComponents() const;
 
 

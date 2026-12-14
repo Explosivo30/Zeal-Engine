@@ -49,9 +49,19 @@ public:
     static ENGINE_API bool GetActionDown(std::initializer_list<InputButton> bindings);
     static ENGINE_API bool GetActionUp(std::initializer_list<InputButton> bindings);
 
+    static ENGINE_API void BindAction(const char* name, std::initializer_list<InputButton> bindings);
+    static ENGINE_API void ClearAction(const char* name);
+    static ENGINE_API bool GetAction(const char* name);
+    static ENGINE_API bool GetActionDown(const char* name);
+    static ENGINE_API bool GetActionUp(const char* name);
+
+    static ENGINE_API Vector2 GetMousePosition();
     static ENGINE_API Vector2 GetMouseDelta();
     static ENGINE_API Vector2 GetMouseScroll();
     static ENGINE_API bool HasGamepad();
+
+    static ENGINE_API void SetCursorLocked(bool locked);
+    static ENGINE_API bool IsCursorLocked();
 
     // Stick Y is positive up, and triggers range from 0 to 1.
     static ENGINE_API Vector2 GetStick(GamepadStick stick);

@@ -1,7 +1,7 @@
 #include "InputState.h"
 
 namespace {
-thread_local const InputState* activeInput = nullptr;
+thread_local InputState* activeInput = nullptr;
 
 template <std::size_t Size>
 bool HeldAt(const std::array<bool, Size>& buttons, int index)
@@ -41,9 +41,69 @@ void InputState::Reset()
     current = {};
     previous = {};
     ready = false;
+    cursorLocked = false;
 }
 
-ScopedScriptInput::ScopedScriptInput(const InputState& state) : previous(activeInput)
+void InputState::SetCursorLocked(bool locked)
+{
+    cursorLocked = locked;
+}
+
+bool InputState::IsCursorLocked() const
+{
+    return cursorLocked;
+}
+
+void InputState::BindAction(const char* name, std::initializer_list<InputButton> bindings)
+{
+    if (name == nullptr || name[0] == '\0')
+    {
+        return;
+    }
+
+    // Store bindings in a vector so we can check them later on any frame
+    actions[name] = std::vector<InputButton>(bindings.begin(), bindings.end());
+}
+
+void InputState::ClearAction(const char* name)
+{
+    if (name == nullptr)
+    {
+        return;
+    }
+    actions.erase(name);
+}
+
+void InputState::ClearAllActions()
+{
+    actions.clear();
+}
+
+bool InputState::IsActionHeld(const InputSample& sample, const char* name) const
+{
+    if (name == nullptr)
+    {
+        return false;
+    }
+
+    const std::unordered_map<std::string, std::vector<InputButton>>::const_iterator it = actions.find(name);
+    if (it == actions.end())
+    {
+        return false;
+    }
+
+    const std::vector<InputButton>& bindings = it->second;
+    for (std::size_t i = 0; i < bindings.size(); i++)
+    {
+        if (sample.Held(bindings[i]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+ScopedScriptInput::ScopedScriptInput(InputState& state) : previous(activeInput)
 {
     activeInput = &state;
 }
@@ -81,6 +141,58 @@ bool Input::GetActionDown(std::initializer_list<InputButton> bindings)
 bool Input::GetActionUp(std::initializer_list<InputButton> bindings)
 {
     return activeInput && !GetAction(bindings) && AnyHeld(activeInput->Previous(), bindings);
+}
+void Input::BindAction(const char* name, std::initializer_list<InputButton> bindings)
+{
+    if (activeInput != nullptr)
+    {
+        activeInput->BindAction(name, bindings);
+    }
+}
+
+void Input::ClearAction(const char* name)
+{
+    if (activeInput != nullptr)
+    {
+        activeInput->ClearAction(name);
+    }
+}
+
+bool Input::GetAction(const char* name)
+{
+    return activeInput != nullptr && activeInput->IsActionHeld(activeInput->Current(), name);
+}
+
+bool Input::GetActionDown(const char* name)
+{
+    return activeInput != nullptr
+        && activeInput->IsActionHeld(activeInput->Current(), name)
+        && !activeInput->IsActionHeld(activeInput->Previous(), name);
+}
+
+bool Input::GetActionUp(const char* name)
+{
+    return activeInput != nullptr
+        && !activeInput->IsActionHeld(activeInput->Current(), name)
+        && activeInput->IsActionHeld(activeInput->Previous(), name);
+}
+
+Vector2 Input::GetMousePosition()
+{
+    return activeInput != nullptr ? activeInput->Current().mousePosition : Vector2{};
+}
+
+void Input::SetCursorLocked(bool locked)
+{
+    if (activeInput != nullptr)
+    {
+        activeInput->SetCursorLocked(locked);
+    }
+}
+
+bool Input::IsCursorLocked()
+{
+    return activeInput != nullptr && activeInput->IsCursorLocked();
 }
 
 Vector2 Input::GetMouseDelta()

@@ -69,6 +69,7 @@ struct GameObject {
     bool visible=true;
     bool meshVisible=true; // Rendering can be disabled while a collider remains active.
     bool doubleSided=true;
+    bool dontDestroyOnLoad=false;
     float alphaCutoff=0.f; // Zero disables alpha testing; otherwise discard below this value.
     std::optional<LightComponent> light;
     std::optional<CameraComponent> camera;
