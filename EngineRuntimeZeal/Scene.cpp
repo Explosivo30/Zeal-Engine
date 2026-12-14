@@ -310,6 +310,34 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.rigidBody)
+    {
+        const RigidBodyComponent& rb = *o.rigidBody;
+        const char* bodyTypeStr = "dynamic";
+        if (rb.bodyType == BodyType::Static) bodyTypeStr = "static";
+        else if (rb.bodyType == BodyType::Kinematic) bodyTypeStr = "kinematic";
+
+        data["rigidbody"] = {
+            { "bodyType", bodyTypeStr },
+            { "enabled", rb.enabled },
+            { "mass", rb.mass },
+            { "linearDamping", rb.linearDamping },
+            { "angularDamping", rb.angularDamping },
+            { "gravityScale", rb.gravityScale },
+            { "friction", rb.friction },
+            { "restitution", rb.restitution },
+            { "useGravity", rb.useGravity },
+            { "continuousCollision", rb.continuousCollision },
+            { "freezePosX", rb.freezePosX },
+            { "freezePosY", rb.freezePosY },
+            { "freezePosZ", rb.freezePosZ },
+            { "freezeRotX", rb.freezeRotX },
+            { "freezeRotY", rb.freezeRotY },
+            { "freezeRotZ", rb.freezeRotZ }
+        };
+    }
+
+
     return data;
 }
 
@@ -535,6 +563,34 @@ GameObject Decode(const Json& j)
         p.maxSlope = Number(d, "maxSlope", p.maxSlope, 0.0f, 80.0f);
         p.sensitivity = Number(d, "sensitivity", p.sensitivity, 0.01f, 2.0f);
         o.player = p;
+    }
+
+    if (j.contains("rigidbody"))
+    {
+        const Json& d = j.at("rigidbody");
+        RigidBodyComponent rb;
+        const std::string bodyTypeStr = d.value("bodyType", std::string("dynamic"));
+        if (bodyTypeStr == "static") rb.bodyType = BodyType::Static;
+        else if (bodyTypeStr == "kinematic") rb.bodyType = BodyType::Kinematic;
+        else if (bodyTypeStr == "dynamic") rb.bodyType = BodyType::Dynamic;
+        else throw std::runtime_error("Unknown rigidbody bodyType.");
+
+        rb.enabled = d.value("enabled", true);
+        rb.mass = Number(d, "mass", rb.mass, 0.001f, 100000.0f);
+        rb.linearDamping = Number(d, "linearDamping", rb.linearDamping, 0.0f, 100.0f);
+        rb.angularDamping = Number(d, "angularDamping", rb.angularDamping, 0.0f, 100.0f);
+        rb.gravityScale = Number(d, "gravityScale", rb.gravityScale, -10.0f, 10.0f);
+        rb.friction = Number(d, "friction", rb.friction, 0.0f, 10.0f);
+        rb.restitution = Number(d, "restitution", rb.restitution, 0.0f, 1.0f);
+        rb.useGravity = d.value("useGravity", true);
+        rb.continuousCollision = d.value("continuousCollision", false);
+        rb.freezePosX = d.value("freezePosX", false);
+        rb.freezePosY = d.value("freezePosY", false);
+        rb.freezePosZ = d.value("freezePosZ", false);
+        rb.freezeRotX = d.value("freezeRotX", false);
+        rb.freezeRotY = d.value("freezeRotY", false);
+        rb.freezeRotZ = d.value("freezeRotZ", false);
+        o.rigidBody = rb;
     }
 
     return o;

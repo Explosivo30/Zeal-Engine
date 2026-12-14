@@ -1,4 +1,6 @@
 #include "Physics.h"
+#include "../EngineRuntimeZeal/PhysicsWorld.h"
+
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -267,4 +269,99 @@ void RunPhysicsTests(const std::filesystem::path& tempRoot) {
     Simulate(transformed, .5f);
     Check(transformed.Grounded() && std::abs(transformed.Feet().y - 2.f) < .05f,
           "colliders respect parent transforms and nonuniform scale");
+
+    
+    
+    // PhysicsWorld & RigidBodyComponent tests
+
+    {
+        //JSON round-trip for RigidBodyComponent
+        Scene rbScene;
+        GameObject savedBox;
+        savedBox.name = "SavedBox";
+        RigidBodyComponent rb;
+        rb.bodyType = BodyType::Dynamic;
+        rb.mass = 4.5f;
+        rb.friction = 0.75f;
+        rb.restitution = 0.4f;
+        rb.continuousCollision = true;
+        rb.freezePosY = true;
+        rb.freezeRotZ = true;
+        savedBox.rigidBody = rb;
+        rbScene.Add(savedBox);
+
+        const Scene reloaded = Scene::FromJsonString(rbScene.ToJsonString());
+        Check(reloaded.objects.size() == 1 && reloaded.objects[0].rigidBody.has_value(),
+            "RigidBodyComponent survives JSON round-trip");
+        const RigidBodyComponent& outRb = *reloaded.objects[0].rigidBody;
+        Check(outRb.bodyType == BodyType::Dynamic && std::abs(outRb.mass - 4.5f) < 0.001f &&
+            outRb.continuousCollision && outRb.freezePosY && outRb.freezeRotZ,
+            "RigidBodyComponent fields preserved in JSON");
+
+        // Dynamic box falls with gravity & lands on static floor
+        Scene sim;
+        GameObject ground;
+        ground.name = "Ground";
+        ground.collider = ColliderComponent{};
+        ground.transform.position = { 0.0f, -0.5f, 0.0f };
+        ground.transform.scale = { 20.0f, 1.0f, 20.0f }; // Top face at y = 0.0
+        sim.Add(ground);
+
+        GameObject box;
+        box.name = "DynamicBox";
+        box.collider = ColliderComponent{};
+        box.rigidBody = RigidBodyComponent{};
+        box.rigidBody->bodyType = BodyType::Dynamic;
+        box.rigidBody->restitution = 0.0f;
+        box.transform.position = { 0.0f, 4.0f, 0.0f }; // 1x1x1 cube -> rests at y = 0.5
+        const uint32_t boxId = sim.Add(box);
+
+        GameObject frozenBox;
+        frozenBox.name = "FrozenYBox";
+        frozenBox.collider = ColliderComponent{};
+        frozenBox.rigidBody = RigidBodyComponent{};
+        frozenBox.rigidBody->bodyType = BodyType::Dynamic;
+        frozenBox.rigidBody->freezePosY = true;
+        frozenBox.transform.position = { 4.0f, 3.0f, 0.0f };
+        const uint32_t frozenId = sim.Add(frozenBox);
+
+        GameObject kinPlatform;
+        kinPlatform.name = "KinematicPlatform";
+        kinPlatform.collider = ColliderComponent{};
+        kinPlatform.rigidBody = RigidBodyComponent{};
+        kinPlatform.rigidBody->bodyType = BodyType::Kinematic;
+        kinPlatform.transform.position = { -4.0f, 1.0f, 0.0f };
+        const uint32_t kinId = sim.Add(kinPlatform);
+
+        PhysicsWorld world;
+        world.BuildFromScene(sim);
+        Physics::SetActiveWorld(&world);
+        Check(world.BodyCount() == 4, "PhysicsWorld created all 4 bodies");
+
+        // Simulate 1.5 seconds at 60 Hz
+        for (int step = 0; step < 90; step++)
+        {
+            world.Step(sim, 1.0f / 60.0f);
+        }
+
+        const float landedY = sim.Find(boxId)->transform.position.y;
+        Check(landedY > 0.4f && landedY < 0.65f, "Dynamic box lands cleanly on static floor");
+
+        const float frozenY = sim.Find(frozenId)->transform.position.y;
+        Check(std::abs(frozenY - 3.0f) < 0.02f, "freezePosY prevents falling under gravity");
+
+        // AddImpulse launches dynamic box upward
+        Physics::AddImpulse(boxId, Vector3(0.0f, 10.0f, 0.0f));
+        world.Step(sim, 1.0f / 60.0f);
+        Check(Physics::GetVelocity(boxId).y > 5.0f, "Physics::AddImpulse applies upward velocity");
+
+        // Kinematic MovePosition translates kinematic body smoothly
+        Physics::MovePosition(kinId, Vector3(-4.0f, 2.5f, 0.0f));
+        world.Step(sim, 1.0f / 60.0f);
+        const float kinY = sim.Find(kinId)->transform.position.y;
+        Check(std::abs(kinY - 2.5f) < 0.05f, "Kinematic MovePosition moves body to target");
+
+        Physics::SetActiveWorld(nullptr);
+    }
+
 }

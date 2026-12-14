@@ -9,9 +9,8 @@
 #include "CollabClient.h"
 #include "CollabPeerBridge.h"
 #include "CollabServer.h"
-
 #include "ScriptRunner.h"
-
+#include "../EngineRuntimeZeal/PhysicsWorld.h"
 
 #include <optional>
 #include <memory>
@@ -110,6 +109,8 @@ private:
     void PollScriptWatch(float dt);
   
     ScriptRunner scriptRunner;
+    PhysicsWorld physicsWorld;
+    float physicsAccumulator = 0.0f;
     InputState scriptInput;
     GlfwInputReader inputReader;
     bool scriptCursorLocked = false;
@@ -218,6 +219,7 @@ private:
     void LightInspector(GameObject& object);
     void CameraInspector(GameObject& object);
     void ColliderInspector(GameObject& object);
+    void RigidBodyInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
     void DrawCollisionHelpers();
     void CapturePlayerInput();

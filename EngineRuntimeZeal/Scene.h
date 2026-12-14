@@ -52,6 +52,24 @@ struct PlayerComponent {
     float gravity=20.32f,jumpSpeed=6.8f,stepHeight=.3f,maxSlope=46.f,sensitivity=.16f;
 };
 
+enum class BodyType {Static, Kinematic, Dynamic};
+
+struct RigidBodyComponent
+{
+    BodyType bodyType = BodyType::Dynamic;
+    bool enabled = true;
+    float mass = 1.0f;
+    float linearDamping = 0.05f;
+    float angularDamping = 0.05f;
+    float gravityScale = 1.0f;
+    float friction = 0.5f;
+    float restitution = 0.1f;
+    bool useGravity = true;
+    bool continuousCollision = false;
+    bool freezePosX = false, freezePosY = false, freezePosZ = false;
+    bool freezeRotX = false, freezeRotY = false, freezeRotZ = false;
+};
+
 using FloatFields = std::map<std::string, float>;
 using ObjectFields = std::map<std::string, std::uint32_t>;
 
@@ -75,6 +93,7 @@ struct GameObject {
     std::optional<CameraComponent> camera;
     std::optional<ColliderComponent> collider;
     std::optional<PlayerComponent> player;
+    std::optional<RigidBodyComponent> rigidBody;
 };
 
 struct SceneLighting {

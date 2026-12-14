@@ -14,13 +14,13 @@
       "far": 1000.0,
       "fov": 55.0,
       "near": 0.05000000074505806,
-      "pitch": -22.139772415161133,
+      "pitch": -4.339733600616455,
       "position": [
-        5.675985813140869,
-        5.082157135009766,
-        12.307761192321777
+        -1.4098178148269653,
+        0.924888014793396,
+        5.62005090713501
       ],
-      "yaw": -125.53767395019531
+      "yaw": -103.9376449584961
     },
     "highlightSelection": true,
     "showGrid": true,
@@ -49,6 +49,21 @@
   "objects": [
     {
       "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
       "color": [
         0.25999999046325684,
         0.3100000023841858,
@@ -206,6 +221,32 @@
       "meshVisible": true,
       "name": "Caja naranja",
       "parent": 0,
+      "rigidbody": {
+        "angularDamping": 0.05000000074505806,
+        "bodyType": "dynamic",
+        "continuousCollision": false,
+        "enabled": true,
+        "freezePosX": false,
+        "freezePosY": false,
+        "freezePosZ": false,
+        "freezeRotX": false,
+        "freezeRotY": false,
+        "freezeRotZ": false,
+        "friction": 0.5,
+        "gravityScale": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "mass": 1.0,
+        "restitution": 0.10000000149011612,
+        "useGravity": true
+      },
+      "scriptFields": {
+        "GiroStarter": {
+          "degreesPerSecond": {
+            "type": "float",
+            "value": 88.19999694824219
+          }
+        }
+      },
       "scripts": [
         "GiroStarter"
       ],

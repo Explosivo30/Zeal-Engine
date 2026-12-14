@@ -1762,6 +1762,11 @@ void Editor::PollScriptWatch(float dt)
 }
 void Editor::SetupPlaySceneObjects() {
     scriptRunner.Clear();
+
+    physicsAccumulator = 0.0f;
+    physicsWorld.BuildFromScene(playScene);
+    Physics::SetActiveWorld(&physicsWorld);
+
     for(const GameObject& object : playScene.objects) {
         for(const std::string& name : object.scripts) {
             const auto& types=liveScripts.Types();
@@ -1837,6 +1842,9 @@ void Editor::StopPlay()
     scriptInput.Reset();
     Debug::ClearDraw();
     SceneManager::Unbind();
+    Physics::SetActiveWorld(nullptr);
+    physicsWorld.Clear();
+    physicsAccumulator = 0.0f;
     scriptInput.ClearAllActions();
     inputReader.ResetMouse();
     playRequested = false;
@@ -1863,17 +1871,32 @@ void Editor::TickPlay(float dt)
     if (!playing || pendingPlayer.valid()) return;
     if (paused && !stepOneFrame) return;
 
-    // Step by a deterministic fixed timestep when frame-stepping while paused.
+    // Step by a deterministic fixed timestep when frame-stepping while paused
     const float stepDt = stepOneFrame ? Time::FixedDeltaTime() : dt;
     stepOneFrame = false;
 
-    // Complete any pending async scene transition on the main-thread frame boundary.
+    // Complete any pending async scene transition on the main-thread frame boundary
     SceneManager::Pump();
 
     {
         const ScopedScriptInput input(scriptInput);
         scriptRunner.Step(stepDt);
     }
+
+    // Step Jolt PhysicsWorld  fixed capped at 8 substeps to prevent spiral of death
+    const float fixedStep = Time::FixedDeltaTime();
+    if (fixedStep > 0.0f && stepDt > 0.0f)
+    {
+        physicsAccumulator += stepDt;
+        int steps = 0;
+        while (physicsAccumulator >= fixedStep && steps < 8)
+        {
+            physicsWorld.Step(playScene, fixedStep);
+            physicsAccumulator -= fixedStep;
+            steps++;
+        }
+    }
+
     playScene.UpdateDayNight(stepDt);
     if (playerController)
     {
@@ -3081,6 +3104,7 @@ void Editor::Inspector() {
     }
 
     if (object->collider) ColliderInspector(*object);
+    if (object->rigidBody) RigidBodyInspector(*object);
     if (object->player) PlayerInspector(*object);
 
     // Scripts
@@ -3163,6 +3187,9 @@ void Editor::Inspector() {
         if (!object->collider && matches("Collider Colision") && ImGui::MenuItem(TR("Collider", "Collider"))) {
             Remember(); object->collider = ColliderComponent{};
             object->collider->type = (object->mesh == "builtin:cube" || object->mesh.empty()) ? ColliderType::Box : ColliderType::Mesh;
+        }
+        if (!object->rigidBody && matches("RigidBody Cuerpo Rigido Fisica") && ImGui::MenuItem(TR("RigidBody", "RigidBody"))) {
+            Remember(); object->rigidBody = RigidBodyComponent{};
         }
         if (!object->camera && matches("Camera Camara") && ImGui::MenuItem(TR("Camera", "Cámara"))) {
             Remember(); object->camera = CameraComponent{}; object->camera->main = false;
@@ -4398,6 +4425,81 @@ void Editor::ColliderInspector(GameObject& object) {
     }
     if (card.removeClicked) { Remember(); object.collider.reset(); }
 }
+
+void Editor::RigidBodyInspector(GameObject& object) {
+    using namespace ZealUI;
+    auto& rb = *object.rigidBody;
+    bool enabled = rb.enabled;
+    const auto card = RebelUI::BeginComponentCard("RigidBody", TR("RigidBody", "RigidBody"), RebelUI::Icon::Cube, &enabled, true, true, true);
+    if (card.toggledEnabled) { Remember(); rb.enabled = enabled; }
+    if (card.resetClicked) { Remember(); rb = RigidBodyComponent{}; }
+    if (card.open) {
+        if (ImGui::BeginTable("##RigidBodyProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            RebelUI::PropertyLabel(TR("Body Type", "Tipo cuerpo"));
+            const char* types[] = { "Static", "Kinematic", "Dynamic" };
+            int typeIndex = static_cast<int>(rb.bodyType);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##RBType", &typeIndex, types, 3)) {
+                Remember();
+                rb.bodyType = static_cast<BodyType>(typeIndex);
+            }
+
+            auto dragFloat = [&](const char* label, const char* id, float& dest, float speed, float low, float high) {
+                RebelUI::PropertyLabel(label);
+                float val = dest;
+                ImGui::SetNextItemWidth(-1.0f);
+                const bool edited = ImGui::DragFloat(id, &val, speed, low, high, "%.2f");
+                if (ImGui::IsItemActivated()) Remember();
+                if (edited && std::isfinite(val)) dest = std::clamp(val, low, high);
+                };
+
+            dragFloat(TR("Friction", "Fricción"), "##RBFriction", rb.friction, 0.02f, 0.0f, 10.0f);
+            dragFloat(TR("Restitution", "Rebote"), "##RBRestitution", rb.restitution, 0.02f, 0.0f, 1.0f);
+
+            if (rb.bodyType == BodyType::Dynamic) {
+                dragFloat(TR("Mass", "Masa"), "##RBMass", rb.mass, 0.1f, 0.01f, 100000.0f);
+                dragFloat(TR("Linear Damp", "Freno lin."), "##RBLinDamp", rb.linearDamping, 0.01f, 0.0f, 100.0f);
+                dragFloat(TR("Angular Damp", "Freno ang."), "##RBAngDamp", rb.angularDamping, 0.01f, 0.0f, 100.0f);
+
+                RebelUI::PropertyLabel(TR("Use Gravity", "Usar gravedad"));
+                bool useG = rb.useGravity;
+                if (RebelUI::ToggleSwitch("##RBUseGrav", &useG)) { Remember(); rb.useGravity = useG; }
+
+                if (rb.useGravity) {
+                    dragFloat(TR("Gravity Scale", "Escala grav."), "##RBGravScale", rb.gravityScale, 0.05f, -10.0f, 10.0f);
+                }
+
+                RebelUI::PropertyLabel(TR("CCD (Fast)", "CCD (Rápido)"));
+                bool ccd = rb.continuousCollision;
+                if (RebelUI::ToggleSwitch("##RBCCD", &ccd)) { Remember(); rb.continuousCollision = ccd; }
+
+                RebelUI::PropertyLabel(TR("Freeze Pos", "Bloq. Pos"));
+                bool fpx = rb.freezePosX, fpy = rb.freezePosY, fpz = rb.freezePosZ;
+                if (ImGui::Checkbox("X##FPX", &fpx)) { Remember(); rb.freezePosX = fpx; }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Checkbox("Y##FPY", &fpy)) { Remember(); rb.freezePosY = fpy; }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Checkbox("Z##FPZ", &fpz)) { Remember(); rb.freezePosZ = fpz; }
+
+                RebelUI::PropertyLabel(TR("Freeze Rot", "Bloq. Rot"));
+                bool frx = rb.freezeRotX, fry = rb.freezeRotY, frz = rb.freezeRotZ;
+                if (ImGui::Checkbox("X##FRX", &frx)) { Remember(); rb.freezeRotX = frx; }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Checkbox("Y##FRY", &fry)) { Remember(); rb.freezeRotY = fry; }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Checkbox("Z##FRZ", &frz)) { Remember(); rb.freezeRotZ = frz; }
+            }
+
+            ImGui::EndTable();
+        }
+        RebelUI::EndComponentCard();
+    }
+    if (card.removeClicked) { Remember(); object.rigidBody.reset(); }
+}
+
 
 void Editor::PlayerInspector(GameObject& object) {
     using namespace ZealUI;

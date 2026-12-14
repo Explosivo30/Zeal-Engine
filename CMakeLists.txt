@@ -146,6 +146,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Input.cpp
     EngineRuntimeZeal/Model.cpp
     EngineRuntimeZeal/Platform.cpp
+    EngineRuntimeZeal/PhysicsWorld.cpp
     EngineRuntimeZeal/Scene.cpp
     EngineRuntimeZeal/SceneManager.cpp
     EngineRuntimeZeal/ScriptFields.cpp
@@ -166,6 +167,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/InputState.h
     EngineRuntimeZeal/Model.h
     EngineRuntimeZeal/Platform.h
+    EngineRuntimeZeal/PhysicsWorld.h
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/Quaternion.h
     EngineRuntimeZeal/Scene.h
@@ -197,7 +199,7 @@ target_include_directories(EngineRuntimeZeal PRIVATE
 )
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
 target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
-target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads)
+target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt)
 
 if(WIN32)
     target_compile_definitions(EngineRuntimeZeal PRIVATE
