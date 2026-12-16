@@ -3,6 +3,8 @@
 #include "Scene.h"
 #include <filesystem>
 #include <string>
+#include <unordered_map>
+#include <vector>
 #include <GL/glew.h>
 
 struct GraphicsCapabilities {
@@ -35,7 +37,8 @@ public:
     Renderer(const Renderer&)=delete;
     Renderer& operator=(const Renderer&)=delete;
     void Resize(int w,int h);
-    void Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid);
+    void Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid,
+              const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr);
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -51,6 +54,7 @@ private:
     struct Pipeline {
         GLuint program=0;
         GLint model=-1,view=-1,projection=-1,tint=-1,id=-1,unlit=-1,rotation=-1,light=-1,emission=-1,alphaCutoff=-1;
+        GLint skinned=-1,joints=-1;
     };
     GraphicsCapabilities capabilities;
     Pipeline modern;

@@ -1,5 +1,6 @@
 #include "Physics.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
+#include "../EngineRuntimeZeal/ScriptRunner.h"
 
 #include <cmath>
 #include <fstream>
@@ -339,7 +340,7 @@ void RunPhysicsTests(const std::filesystem::path& tempRoot) {
         Check(world.BodyCount() == 4, "PhysicsWorld created all 4 bodies");
 
         // Simulate 1.5 seconds at 60 Hz
-        for (int step = 0; step < 90; step++)
+        for (int tick = 0; tick < 90; tick++)
         {
             world.Step(sim, 1.0f / 60.0f);
         }
@@ -360,6 +361,139 @@ void RunPhysicsTests(const std::filesystem::path& tempRoot) {
         world.Step(sim, 1.0f / 60.0f);
         const float kinY = sim.Find(kinId)->transform.position.y;
         Check(std::abs(kinY - 2.5f) < 0.05f, "Kinematic MovePosition moves body to target");
+
+        Physics::SetActiveWorld(nullptr);
+    }
+
+    // --- Colliders (Sphere/Capsule), Triggers, Raycast, LayerMasks & Main-Thread Callbacks ---
+    {
+        struct ContactProbe final : public Component
+        {
+            using Component::Component;
+            int collisionEnters = 0;
+            int triggerEnters = 0;
+            int triggerExits = 0;
+            uint32_t lastOtherId = 0;
+
+            void OnCollisionEnter(ScriptGameObject other) override
+            {
+                collisionEnters++;
+                lastOtherId = other.Id();
+            }
+
+            void OnTriggerEnter(ScriptGameObject other) override
+            {
+                triggerEnters++;
+                lastOtherId = other.Id();
+            }
+
+            void OnTriggerExit(ScriptGameObject other) override
+            {
+                triggerExits++;
+                lastOtherId = other.Id();
+            }
+        };
+
+        Scene cbScene;
+
+        // Layer 0: Static floor at y = -0.5 (top face at y = 0.0)
+        GameObject floorObj;
+        floorObj.name = "CbFloor";
+        floorObj.collider = ColliderComponent{};
+        floorObj.collider->layer = 0;
+        floorObj.transform.position = { 0.0f, -0.5f, 0.0f };
+        floorObj.transform.scale = { 20.0f, 1.0f, 20.0f };
+        const uint32_t floorId = cbScene.Add(floorObj);
+
+        // Layer 1: Trigger zone floating at y = 2.5 (sphere will pass right through it)
+        GameObject triggerObj;
+        triggerObj.name = "GoalTrigger";
+        triggerObj.collider = ColliderComponent{};
+        triggerObj.collider->isTrigger = true;
+        triggerObj.collider->layer = 1;
+        triggerObj.transform.position = { 0.0f, 2.5f, 0.0f };
+        triggerObj.transform.scale = { 4.0f, 1.0f, 4.0f };
+        const uint32_t triggerId = cbScene.Add(triggerObj);
+
+        // Layer 2: Static capsule target off to the side for Raycast layerMask test
+        GameObject capsuleObj;
+        capsuleObj.name = "Layer2Capsule";
+        capsuleObj.collider = ColliderComponent{};
+        capsuleObj.collider->type = ColliderType::Capsule;
+        capsuleObj.collider->radius = 0.5f;
+        capsuleObj.collider->height = 2.0f;
+        capsuleObj.collider->layer = 2;
+        capsuleObj.transform.position = { 8.0f, 1.0f, 0.0f };
+        const uint32_t capsuleId = cbScene.Add(capsuleObj);
+
+        // Dynamic sphere starting above the trigger at y = 5.0
+        GameObject sphereObj;
+        sphereObj.name = "FallingSphere";
+        sphereObj.collider = ColliderComponent{};
+        sphereObj.collider->type = ColliderType::Sphere;
+        sphereObj.collider->radius = 0.5f;
+        sphereObj.collider->layer = 0;
+        sphereObj.rigidBody = RigidBodyComponent{};
+        sphereObj.rigidBody->bodyType = BodyType::Dynamic;
+        sphereObj.rigidBody->restitution = 0.0f;
+        sphereObj.transform.position = { 0.0f, 5.0f, 0.0f };
+        const uint32_t sphereId = cbScene.Add(sphereObj);
+
+        ScriptRunner runner;
+        auto probePtr = std::make_unique<ContactProbe>(ScriptGameObject(cbScene, sphereId));
+        ContactProbe* probe = probePtr.get();
+        runner.Add(std::move(probePtr));
+        runner.Step(0.016f); // Awake/Start
+
+        PhysicsWorld world;
+        world.BuildFromScene(cbScene);
+        Physics::SetActiveWorld(&world);
+
+        // Raycast from above straight down: ignoring triggers should skip triggerId and hit sphereId/floorId
+        RaycastHit hit;
+        Check(Physics::Raycast({ 0.0f, 4.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, hit, 0xFFFFFFFFu, true),
+              "Raycast hits solid floor while ignoring triggers");
+        Check(hit.objectId == floorId && std::abs(hit.distance - 4.0f) < 0.05f && hit.normal.y > 0.9f,
+              "RaycastHit returns exact floor objectId, distance, and upward normal");
+
+        // Same raycast with ignoreTriggers = false should hit the trigger first at y = 3.0 (distance ~1.0)
+        Check(Physics::Raycast({ 0.0f, 4.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, hit, 0xFFFFFFFFu, false),
+              "Raycast with ignoreTriggers=false detects trigger volume");
+        Check(hit.objectId == triggerId && hit.distance < 1.5f,
+              "Raycast hits trigger before floor when ignoreTriggers=false");
+
+        // LayerMask filter: only layer 2 hits the capsule, misses floor
+        Check(Physics::Raycast({ 5.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, 10.0f, hit, (1u << 2), true),
+              "Raycast layerMask hits layer 2 capsule");
+        Check(hit.objectId == capsuleId, "Raycast layerMask hit objectId matches Layer2Capsule");
+        Check(!Physics::Raycast({ 0.0f, 4.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, hit, (1u << 2), true),
+              "Raycast layerMask ignores objects on other layers");
+
+        // Simulate 1.8s: sphere passes through trigger (Enter + Exit) and lands on floor (CollisionEnter)
+        for (int tick = 0; tick < 110; tick++)
+        {
+            world.Step(cbScene, 1.0f / 60.0f, &runner);
+        }
+
+        Check(probe->triggerEnters >= 1, "OnTriggerEnter fired on main thread");
+        Check(probe->triggerExits >= 1, "OnTriggerExit fired after sphere passed through trigger");
+        Check(probe->collisionEnters >= 1, "OnCollisionEnter fired when sphere hit solid floor");
+        Check(cbScene.Find(sphereId)->transform.position.y < 0.8f,
+              "Dynamic sphere passed through trigger without bouncing and landed on floor");
+
+        // Dynamic topology: Instantiate and Destroy during Play update BodyCount automatically
+        const std::size_t beforeCount = world.BodyCount();
+        GameObject spawned;
+        spawned.name = "RuntimeBox";
+        spawned.collider = ColliderComponent{};
+        spawned.transform.position = { 20.0f, 2.0f, 0.0f };
+        const uint32_t spawnedId = cbScene.Add(spawned);
+        world.Step(cbScene, 1.0f / 60.0f, &runner);
+        Check(world.BodyCount() == beforeCount + 1, "Dynamic add in Play creates Jolt body");
+
+        cbScene.Remove(spawnedId);
+        world.Step(cbScene, 1.0f / 60.0f, &runner);
+        Check(world.BodyCount() == beforeCount, "Dynamic remove in Play destroys Jolt body");
 
         Physics::SetActiveWorld(nullptr);
     }

@@ -30,92 +30,132 @@
 namespace {
 std::string SafeName(const char* name) {
     std::string result;
-    for(const unsigned char c : std::string(name))
-        if(std::isalnum(c)||c=='_'||c=='-'||c==' ') result+=static_cast<char>(c);
-    while(!result.empty()&&result.back()==' ') result.pop_back();
-    if(result.empty()||result.size()>100) throw std::runtime_error("Enter a valid name.");
+    for (const unsigned char c : std::string(name))
+        if (std::isalnum(c) || c == '_' || c == '-' || c == ' ')
+            result += static_cast<char>(c);
+    while (!result.empty() && result.back() == ' ')
+        result.pop_back();
+    if (result.empty() || result.size() > 100)
+        throw std::runtime_error("Enter a valid name.");
     return result;
 }
-bool Contains(std::string text,std::string term) {
-    auto lower=[](std::string& s){for(char& c:s)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));};
-    lower(text);lower(term);return text.find(term)!=std::string::npos;
+
+bool Contains(std::string text, std::string term) {
+    auto lower = [](std::string& s) {
+        for (char& c : s)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    };
+    lower(text);
+    lower(term);
+    return text.find(term) != std::string::npos;
 }
+
 ImFont* DisplayFont() {
-    for(auto* font:ImGui::GetIO().Fonts->Fonts)
-        if(std::strcmp(font->GetDebugName(),"EditorDisplay")==0)return font;
+    for (auto* font : ImGui::GetIO().Fonts->Fonts)
+        if (std::strcmp(font->GetDebugName(), "EditorDisplay") == 0)
+            return font;
     return ImGui::GetFont();
 }
+
 ImFont* BoldFont() {
-    for(auto* font:ImGui::GetIO().Fonts->Fonts)
-        if(std::strcmp(font->GetDebugName(),"EditorBold")==0)return font;
+    for (auto* font : ImGui::GetIO().Fonts->Fonts)
+        if (std::strcmp(font->GetDebugName(), "EditorBold") == 0)
+            return font;
     return ImGui::GetFont();
 }
-void SectionLabel(const char* index,const char* title) {
+
+void SectionLabel(const char* index, const char* title) {
     const auto pal = ZealUI::BuildPalette();
-    auto p=ImGui::GetCursorScreenPos();auto* draw=ImGui::GetWindowDrawList();
-    draw->AddRectFilled(p,{p.x+3,p.y+20},ImGui::GetColorU32(pal.accent), 1.5f);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX()+12);
-    ImGui::TextColored(pal.accentHover,"%s",index);ImGui::SameLine();
-    ImGui::PushFont(DisplayFont());ImGui::TextUnformatted(title);ImGui::PopFont();
+    auto p = ImGui::GetCursorScreenPos();
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(p, {p.x + 3, p.y + 20}, ImGui::GetColorU32(pal.accent), 1.5f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12);
+    ImGui::TextColored(pal.accentHover, "%s", index);
+    ImGui::SameLine();
+    ImGui::PushFont(DisplayFont());
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
     ImGui::Spacing();
 }
-bool ToolChoice(const char* label,bool active,float width) {
-    return RebelUI::Button(label,{width,26},RebelUI::Kind::Toggle,active);
+
+bool ToolChoice(const char* label, bool active, float width) {
+    return RebelUI::Button(label, {width, 26}, RebelUI::Kind::Toggle, active);
 }
-}
+
+} // namespace
 void ConfigureEditorFonts() {
-    auto& io=ImGui::GetIO();
+    auto& io = ImGui::GetIO();
     const ImWchar* latin = io.Fonts->GetGlyphRangesDefault();
-    if(std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf"))
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf",15.5f,nullptr,latin);
-    else io.Fonts->AddFontDefault();
-    if(std::filesystem::exists("C:/Windows/Fonts/segoeuib.ttf")) {
-        ImFontConfig bold;Zeal::Platform::CopyString(bold.Name,"EditorBold");
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf",15.5f,&bold,latin);
+    if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf"))
+        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 15.5f, nullptr, latin);
+    else
+        io.Fonts->AddFontDefault();
+    if (std::filesystem::exists("C:/Windows/Fonts/segoeuib.ttf")) {
+        ImFontConfig bold;
+        Zeal::Platform::CopyString(bold.Name, "EditorBold");
+        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 15.5f, &bold, latin);
     }
-    if(std::filesystem::exists("C:/Windows/Fonts/bahnschrift.ttf")) {
-        ImFontConfig display;Zeal::Platform::CopyString(display.Name,"EditorDisplay");
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf",19.f,&display,latin);
+    if (std::filesystem::exists("C:/Windows/Fonts/bahnschrift.ttf")) {
+        ImFontConfig display;
+        Zeal::Platform::CopyString(display.Name, "EditorDisplay");
+        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf", 19.f, &display, latin);
     }
-    if(std::filesystem::exists("C:/Windows/Fonts/tahoma.ttf")) {
-        ImFontConfig classic;Zeal::Platform::CopyString(classic.Name,"BuyClassic");
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/tahoma.ttf",15.f,&classic,latin);
+    if (std::filesystem::exists("C:/Windows/Fonts/tahoma.ttf")) {
+        ImFontConfig classic;
+        Zeal::Platform::CopyString(classic.Name, "BuyClassic");
+        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/tahoma.ttf", 15.f, &classic, latin);
     }
 }
+
 void DrawEditorButtonShowcase() {
-    const auto* viewport=ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->WorkPos);ImGui::SetNextWindowSize(viewport->WorkSize);
-    ImGui::Begin("Button study",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);
-    ImGui::SetCursorPos({32,26});
-    SectionLabel("UI","ZEAL ENGINE / BUTTON SYSTEM");
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::Begin("Button study", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::SetCursorPos({32, 26});
+    SectionLabel("UI", "ZEAL ENGINE / BUTTON SYSTEM");
     ImGui::TextDisabled("Interactive state matrix");
-    ImGui::Spacing();ImGui::Spacing();
-    const char* names[]={"DEFAULT","HOVER","PRESSED","FOCUS","SELECTED","DISABLED"};
-    const char* rows[]={"PLAY","PRIMARY","SECONDARY","UTILITY","DESTRUCTIVE","TOGGLE"};
-    const char* labels[]={"Play","Apply","Save","Clear","Delete","Move"};
-    const RebelUI::Kind kinds[]={RebelUI::Kind::Play,RebelUI::Kind::Primary,RebelUI::Kind::Secondary,RebelUI::Kind::Utility,RebelUI::Kind::Destructive,RebelUI::Kind::Toggle};
-    const RebelUI::Icon icons[]={RebelUI::Icon::Play,RebelUI::Icon::Plus,RebelUI::Icon::Save,RebelUI::Icon::Close,RebelUI::Icon::Trash,RebelUI::Icon::Move};
-    if(ImGui::BeginTable("States",7,ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableSetupColumn("Type");for(const char* name:names)ImGui::TableSetupColumn(name);
+    ImGui::Spacing();
+    ImGui::Spacing();
+    const char* names[] = {"DEFAULT", "HOVER", "PRESSED", "FOCUS", "SELECTED", "DISABLED"};
+    const char* rows[] = {"PLAY", "PRIMARY", "SECONDARY", "UTILITY", "DESTRUCTIVE", "TOGGLE"};
+    const char* labels[] = {"Play", "Apply", "Save", "Clear", "Delete", "Move"};
+    const RebelUI::Kind kinds[] = {RebelUI::Kind::Play,    RebelUI::Kind::Primary,     RebelUI::Kind::Secondary,
+                                   RebelUI::Kind::Utility, RebelUI::Kind::Destructive, RebelUI::Kind::Toggle};
+    const RebelUI::Icon icons[] = {RebelUI::Icon::Play,  RebelUI::Icon::Plus,  RebelUI::Icon::Save,
+                                   RebelUI::Icon::Close, RebelUI::Icon::Trash, RebelUI::Icon::Move};
+    if (ImGui::BeginTable("States", 7, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableSetupColumn("Type");
+        for (const char* name : names)
+            ImGui::TableSetupColumn(name);
         ImGui::TableHeadersRow();
-        for(int row=0;row<6;++row) {
-            ImGui::TableNextRow(0,54);ImGui::TableNextColumn();ImGui::TextDisabled("%s",rows[row]);
-            for(int column=0;column<6;++column) {
-                ImGui::TableNextColumn();const auto p=ImGui::GetCursorScreenPos();
-                const float w=std::min(132.f,ImGui::GetContentRegionAvail().x-6);
-                RebelUI::State state{column==1,column==2,column==3,column==4,column==5};
+        for (int row = 0; row < 6; ++row) {
+            ImGui::TableNextRow(0, 54);
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", rows[row]);
+            for (int column = 0; column < 6; ++column) {
+                ImGui::TableNextColumn();
+                const auto p = ImGui::GetCursorScreenPos();
+                const float w = std::min(132.f, ImGui::GetContentRegionAvail().x - 6);
+                RebelUI::State state{column == 1, column == 2, column == 3, column == 4, column == 5};
                 ImGui::BeginDisabled(state.disabled);
-                RebelUI::Surface(*ImGui::GetWindowDrawList(),p,{w,28},labels[row],kinds[row],state,icons[row]);
-                ImGui::EndDisabled();ImGui::Dummy({w,34});
+                RebelUI::Surface(*ImGui::GetWindowDrawList(), p, {w, 28}, labels[row], kinds[row], state, icons[row]);
+                ImGui::EndDisabled();
+                ImGui::Dummy({w, 34});
             }
         }
         ImGui::EndTable();
     }
     ImGui::SeparatorText("INTERACTIVE / KEYBOARD + MOUSE");
-    static bool toggle=false;
-    RebelUI::Button("Save",{},RebelUI::Kind::Secondary,false,RebelUI::Icon::Save);ImGui::SameLine();
-    if(RebelUI::Button("Move [W]",{110,28},RebelUI::Kind::Toggle,toggle,RebelUI::Icon::Move))toggle=!toggle;
-    ImGui::SameLine();ImGui::BeginDisabled();RebelUI::Button("Unavailable");ImGui::EndDisabled();
+    static bool toggle = false;
+    RebelUI::Button("Save", {}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Save);
+    ImGui::SameLine();
+    if (RebelUI::Button("Move [W]", {110, 28}, RebelUI::Kind::Toggle, toggle, RebelUI::Icon::Move))
+        toggle = !toggle;
+    ImGui::SameLine();
+    ImGui::BeginDisabled();
+    RebelUI::Button("Unavailable");
+    ImGui::EndDisabled();
     ImGui::End();
 }
 
@@ -146,116 +186,121 @@ void ApplyEditorTheme() {
     s.TabBarBorderSize = 1.0f;
 
     auto* c = s.Colors;
-    c[ImGuiCol_WindowBg]                 = pal.bgWindow;
-    c[ImGuiCol_ChildBg]                  = {0.0f, 0.0f, 0.0f, 0.0f};
-    c[ImGuiCol_PopupBg]                  = pal.bgCardHeader;
-    c[ImGuiCol_Border]                   = pal.borderSubtle;
-    c[ImGuiCol_BorderShadow]             = {0.0f, 0.0f, 0.0f, 0.0f};
-    c[ImGuiCol_FrameBg]                  = pal.bgInput;
-    c[ImGuiCol_FrameBgHovered]           = pal.bgInputHover;
-    c[ImGuiCol_FrameBgActive]            = pal.bgInputActive;
-    c[ImGuiCol_Button]                   = pal.bgButton;
-    c[ImGuiCol_ButtonHovered]            = pal.bgButtonHover;
-    c[ImGuiCol_ButtonActive]             = pal.bgButtonActive;
-    c[ImGuiCol_Header]                   = pal.accentSoft;
-    c[ImGuiCol_HeaderHovered]            = pal.accentSoftHover;
-    c[ImGuiCol_HeaderActive]             = pal.accent;
-    c[ImGuiCol_CheckMark]                = pal.accentHover;
-    c[ImGuiCol_SliderGrab]               = pal.accent;
-    c[ImGuiCol_SliderGrabActive]         = pal.accentHover;
-    c[ImGuiCol_Tab]                      = pal.bgToolbar;
-    c[ImGuiCol_TabSelected]              = pal.bgWindow;
-    c[ImGuiCol_TabHovered]               = pal.bgCardHeader;
-    c[ImGuiCol_TabSelectedOverline]      = pal.accent;
-    c[ImGuiCol_TabDimmed]                = pal.bgMenu;
-    c[ImGuiCol_TabDimmedSelected]        = pal.bgToolbar;
-    c[ImGuiCol_TabDimmedSelectedOverline]= ZealUI::ScaleColor(pal.accent, 0.65f, 0.85f);
-    c[ImGuiCol_TitleBg]                  = pal.bgMenu;
-    c[ImGuiCol_TitleBgActive]            = pal.bgToolbar;
-    c[ImGuiCol_TitleBgCollapsed]         = pal.bgMenu;
-    c[ImGuiCol_MenuBarBg]                = pal.bgMenu;
-    c[ImGuiCol_ScrollbarBg]              = {0.0f, 0.0f, 0.0f, 0.0f};
-    c[ImGuiCol_ScrollbarGrab]            = pal.bgButtonHover;
-    c[ImGuiCol_ScrollbarGrabHovered]     = pal.borderStrong;
-    c[ImGuiCol_ScrollbarGrabActive]      = pal.accent;
-    c[ImGuiCol_Separator]                = pal.borderSubtle;
-    c[ImGuiCol_SeparatorHovered]         = pal.accent;
-    c[ImGuiCol_SeparatorActive]          = pal.accentHover;
-    c[ImGuiCol_DockingEmptyBg]           = pal.bgMenu;
-    c[ImGuiCol_DockingPreview]           = {pal.accent.x, pal.accent.y, pal.accent.z, 0.30f};
-    c[ImGuiCol_Text]                     = pal.textPrimary;
-    c[ImGuiCol_TextDisabled]             = pal.textMuted;
-    c[ImGuiCol_TextSelectedBg]           = {pal.accent.x, pal.accent.y, pal.accent.z, 0.42f};
-    c[ImGuiCol_NavHighlight]             = pal.accentHover;
-    c[ImGuiCol_TableHeaderBg]            = pal.bgCardHeader;
-    c[ImGuiCol_TableBorderLight]         = pal.borderSubtle;
-    c[ImGuiCol_TableBorderStrong]        = pal.borderSubtle;
-    c[ImGuiCol_TableRowBg]               = {0.0f, 0.0f, 0.0f, 0.0f};
-    c[ImGuiCol_TableRowBgAlt]            = {1.0f, 1.0f, 1.0f, 0.025f};
-    c[ImGuiCol_ResizeGrip]               = {pal.accent.x, pal.accent.y, pal.accent.z, 0.16f};
-    c[ImGuiCol_ResizeGripHovered]        = pal.accent;
-    c[ImGuiCol_ResizeGripActive]         = pal.accentHover;
-    c[ImGuiCol_DragDropTarget]           = pal.accentHover;
-    c[ImGuiCol_DragDropTargetBg]         = {pal.accent.x, pal.accent.y, pal.accent.z, 0.16f};
-    c[ImGuiCol_TextLink]                 = pal.accentHover;
-    c[ImGuiCol_InputTextCursor]          = pal.accentHover;
-    c[ImGuiCol_UnsavedMarker]            = pal.warnAmber;
+    c[ImGuiCol_WindowBg] = pal.bgWindow;
+    c[ImGuiCol_ChildBg] = {0.0f, 0.0f, 0.0f, 0.0f};
+    c[ImGuiCol_PopupBg] = pal.bgCardHeader;
+    c[ImGuiCol_Border] = pal.borderSubtle;
+    c[ImGuiCol_BorderShadow] = {0.0f, 0.0f, 0.0f, 0.0f};
+    c[ImGuiCol_FrameBg] = pal.bgInput;
+    c[ImGuiCol_FrameBgHovered] = pal.bgInputHover;
+    c[ImGuiCol_FrameBgActive] = pal.bgInputActive;
+    c[ImGuiCol_Button] = pal.bgButton;
+    c[ImGuiCol_ButtonHovered] = pal.bgButtonHover;
+    c[ImGuiCol_ButtonActive] = pal.bgButtonActive;
+    c[ImGuiCol_Header] = pal.accentSoft;
+    c[ImGuiCol_HeaderHovered] = pal.accentSoftHover;
+    c[ImGuiCol_HeaderActive] = pal.accent;
+    c[ImGuiCol_CheckMark] = pal.accentHover;
+    c[ImGuiCol_SliderGrab] = pal.accent;
+    c[ImGuiCol_SliderGrabActive] = pal.accentHover;
+    c[ImGuiCol_Tab] = pal.bgToolbar;
+    c[ImGuiCol_TabSelected] = pal.bgWindow;
+    c[ImGuiCol_TabHovered] = pal.bgCardHeader;
+    c[ImGuiCol_TabSelectedOverline] = pal.accent;
+    c[ImGuiCol_TabDimmed] = pal.bgMenu;
+    c[ImGuiCol_TabDimmedSelected] = pal.bgToolbar;
+    c[ImGuiCol_TabDimmedSelectedOverline] = ZealUI::ScaleColor(pal.accent, 0.65f, 0.85f);
+    c[ImGuiCol_TitleBg] = pal.bgMenu;
+    c[ImGuiCol_TitleBgActive] = pal.bgToolbar;
+    c[ImGuiCol_TitleBgCollapsed] = pal.bgMenu;
+    c[ImGuiCol_MenuBarBg] = pal.bgMenu;
+    c[ImGuiCol_ScrollbarBg] = {0.0f, 0.0f, 0.0f, 0.0f};
+    c[ImGuiCol_ScrollbarGrab] = pal.bgButtonHover;
+    c[ImGuiCol_ScrollbarGrabHovered] = pal.borderStrong;
+    c[ImGuiCol_ScrollbarGrabActive] = pal.accent;
+    c[ImGuiCol_Separator] = pal.borderSubtle;
+    c[ImGuiCol_SeparatorHovered] = pal.accent;
+    c[ImGuiCol_SeparatorActive] = pal.accentHover;
+    c[ImGuiCol_DockingEmptyBg] = pal.bgMenu;
+    c[ImGuiCol_DockingPreview] = {pal.accent.x, pal.accent.y, pal.accent.z, 0.30f};
+    c[ImGuiCol_Text] = pal.textPrimary;
+    c[ImGuiCol_TextDisabled] = pal.textMuted;
+    c[ImGuiCol_TextSelectedBg] = {pal.accent.x, pal.accent.y, pal.accent.z, 0.42f};
+    c[ImGuiCol_NavHighlight] = pal.accentHover;
+    c[ImGuiCol_TableHeaderBg] = pal.bgCardHeader;
+    c[ImGuiCol_TableBorderLight] = pal.borderSubtle;
+    c[ImGuiCol_TableBorderStrong] = pal.borderSubtle;
+    c[ImGuiCol_TableRowBg] = {0.0f, 0.0f, 0.0f, 0.0f};
+    c[ImGuiCol_TableRowBgAlt] = {1.0f, 1.0f, 1.0f, 0.025f};
+    c[ImGuiCol_ResizeGrip] = {pal.accent.x, pal.accent.y, pal.accent.z, 0.16f};
+    c[ImGuiCol_ResizeGripHovered] = pal.accent;
+    c[ImGuiCol_ResizeGripActive] = pal.accentHover;
+    c[ImGuiCol_DragDropTarget] = pal.accentHover;
+    c[ImGuiCol_DragDropTargetBg] = {pal.accent.x, pal.accent.y, pal.accent.z, 0.16f};
+    c[ImGuiCol_TextLink] = pal.accentHover;
+    c[ImGuiCol_InputTextCursor] = pal.accentHover;
+    c[ImGuiCol_UnsavedMarker] = pal.warnAmber;
 }
 
-static void EditorDebugLogHandler(LogSeverity severity, const char* message, void* userData)
-{
+static void EditorDebugLogHandler(LogSeverity severity, const char* message, void* userData) {
     Editor* editor = static_cast<Editor*>(userData);
 
-    if (editor == nullptr || message == nullptr)
-    {
+    if (editor == nullptr || message == nullptr) {
         return;
     }
 
     std::string prefix;
 
-    if (severity == LogSeverity::Warning)
-    {
+    if (severity == LogSeverity::Warning) {
         prefix = "[Warning] ";
-    }
-    else if(severity == LogSeverity::Error)
-    {
+    } else if (severity == LogSeverity::Error) {
         prefix = "[Error] ";
     }
 
     editor->Log(prefix + message);
 }
 
-Editor::Editor(AssetManager& a, Renderer& r,
-               const std::filesystem::path& engineFolder,
+Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engineFolder,
                const std::filesystem::path& initial)
     : assets(a), renderer(r), engineRoot(engineFolder) {
 
     Debug::SetLogHandler(EditorDebugLogHandler, this);
-    scenePath=initial.empty()?assets.Root()/"Assets/Scenes/Principal.zealscene":initial;
-    if(!initial.empty()&&!std::filesystem::exists(scenePath))throw std::runtime_error("Scene not found: "+initial.string());
-    if(std::filesystem::exists(scenePath)) {
-        try { scene=Scene::Load(scenePath); }
-        catch(const std::exception& e) {
-            if (!initial.empty()) throw;
+    scenePath = initial.empty() ? assets.Root() / "Assets/Scenes/Principal.zealscene" : initial;
+    if (!initial.empty() && !std::filesystem::exists(scenePath))
+        throw std::runtime_error("Scene not found: " + initial.string());
+    if (std::filesystem::exists(scenePath)) {
+        try {
+            scene = Scene::Load(scenePath);
+        } catch (const std::exception& e) {
+            if (!initial.empty())
+                throw;
             Log(e.what());
             Demo();
         }
     } else if (assets.Root() == engineRoot) {
         Demo();
     }
-    if(!scene.objects.empty()&&!scene.Find(selected)) {
-        selected=scene.objects.front().id;
-        for(const auto& object:scene.objects)if(object.name=="Orange Box"||object.name=="Caja naranja"){selected=object.id;break;}
+    if (!scene.objects.empty() && !scene.Find(selected)) {
+        selected = scene.objects.front().id;
+        for (const auto& object : scene.objects)
+            if (object.name == "Orange Box" || object.name == "Caja naranja") {
+                selected = object.id;
+                break;
+            }
     }
-    camera.LookAt(glm::vec3(0,1,0));
+    camera.LookAt(glm::vec3(0, 1, 0));
     RestoreSceneView();
-    const auto name=scenePath.stem().string();Zeal::Platform::CopyString(sceneName,name);
+    const auto name = scenePath.stem().string();
+    Zeal::Platform::CopyString(sceneName, name);
     Log("Editor ready. Drag a model from Assets into the Scene view.");
 }
 
 void Editor::OpenScript(const std::string& key) {
-    const auto file=assets.Path(key);
-    if(!std::filesystem::is_regular_file(file)) { Log("Script not found: "+key);return; }
+    const auto file = assets.Path(key);
+    if (!std::filesystem::is_regular_file(file)) {
+        Log("Script not found: " + key);
+        return;
+    }
     const std::string& editorPref = ZealUI::Preferences().externalCodeEditor;
     if (!editorPref.empty()) {
         if (!Zeal::Platform::OpenFileWithApplication(file, std::filesystem::u8path(editorPref))) {
@@ -264,17 +309,21 @@ void Editor::OpenScript(const std::string& key) {
         return;
     }
     if (!Zeal::Platform::OpenFileWithApplication(file)) {
-        Log("Could not open "+key+" in the code editor.");
+        Log("Could not open " + key + " in the code editor.");
     }
 }
+
 void Editor::Log(const std::string& text) {
     messages.push_back(text);
-    if(messages.size()>300) messages.erase(messages.begin());
+    if (messages.size() > 300)
+        messages.erase(messages.begin());
 }
+
 namespace {
 void OpenUrlInBrowser(const std::string& url) {
     Zeal::Platform::OpenUrl(url);
 }
+
 } // namespace
 
 bool Editor::ConnectCollab(const std::string& host, std::uint16_t port) {
@@ -283,9 +332,11 @@ bool Editor::ConnectCollab(const std::string& host, std::uint16_t port) {
     const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Guest");
     return collab.Connect(host, port, displayName, true);
 }
+
 void Editor::DisconnectCollab() {
     StopCollabSession();
 }
+
 bool Editor::HostCollab(std::uint16_t port) {
     StopCollabSession();
     collabError.clear();
@@ -297,9 +348,11 @@ bool Editor::HostCollab(std::uint16_t port) {
     }
     return ok;
 }
+
 void Editor::StopCollabHost() {
     StopCollabSession();
 }
+
 bool Editor::HostCollabByCode() {
     StopCollabSession();
     collabError.clear();
@@ -333,6 +386,7 @@ bool Editor::HostCollabByCode() {
     OpenUrlInBrowser(peerBridge.Url());
     return true;
 }
+
 bool Editor::JoinCollabByCode(const std::string& code) {
     StopCollabSession();
     collabError.clear();
@@ -354,55 +408,78 @@ bool Editor::JoinCollabByCode(const std::string& code) {
     const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Guest");
     return collab.Connect("127.0.0.1", peerBridge.ClientPort(), displayName, true);
 }
+
 void Editor::StopCollabSession() {
-    if (peerBridge.IsActive()) peerBridge.Stop();
-    if (collab.IsConnected() || collab.IsConnecting() || collab.IsReconnecting()) collab.Disconnect();
-    if (collabServer.IsRunning()) collabServer.Stop();
+    if (peerBridge.IsActive())
+        peerBridge.Stop();
+    if (collab.IsConnected() || collab.IsConnecting() || collab.IsReconnecting())
+        collab.Disconnect();
+    if (collabServer.IsRunning())
+        collabServer.Stop();
     lastSentLockId = 0;
 }
 
 uint32_t Editor::CollabLocalPeerId() const {
-    if (collabServer.IsRunning()) return collabServer.LocalPeerId();
-    if (collab.IsConnected()) return collab.LocalPeerId();
+    if (collabServer.IsRunning())
+        return collabServer.LocalPeerId();
+    if (collab.IsConnected())
+        return collab.LocalPeerId();
     return 0;
 }
+
 std::vector<CollabPeerInfo> Editor::CollabPeers() const {
-    if (collabServer.IsRunning()) return collabServer.Peers();
-    if (collab.IsConnected()) return collab.Peers();
+    if (collabServer.IsRunning())
+        return collabServer.Peers();
+    if (collab.IsConnected())
+        return collab.Peers();
     return {};
 }
+
 const std::unordered_map<uint32_t, uint32_t>& Editor::CollabLocks() const {
     static const std::unordered_map<uint32_t, uint32_t> empty;
-    if (collabServer.IsRunning()) return collabServer.Locks();
-    if (collab.IsConnected()) return collab.Locks();
+    if (collabServer.IsRunning())
+        return collabServer.Locks();
+    if (collab.IsConnected())
+        return collab.Locks();
     return empty;
 }
+
 const std::unordered_map<uint32_t, CollabPresence>& Editor::CollabPresences() const {
     static const std::unordered_map<uint32_t, CollabPresence> empty;
-    if (collabServer.IsRunning()) return collabServer.Presences();
-    if (collab.IsConnected()) return collab.Presences();
+    if (collabServer.IsRunning())
+        return collabServer.Presences();
+    if (collab.IsConnected())
+        return collab.Presences();
     return empty;
 }
+
 std::optional<CollabPeerInfo> Editor::CollabLockOwnerInfo(uint32_t objectId) const {
-    if (objectId == 0 || !IsInCollabSession()) return std::nullopt;
+    if (objectId == 0 || !IsInCollabSession())
+        return std::nullopt;
     const uint32_t ownerId = collabServer.IsRunning() ? collabServer.LockOwner(objectId) : collab.LockOwner(objectId);
-    if (ownerId == 0) return std::nullopt;
+    if (ownerId == 0)
+        return std::nullopt;
     for (const CollabPeerInfo& p : CollabPeers()) {
-        if (p.id == ownerId) return p;
+        if (p.id == ownerId)
+            return p;
     }
     return CollabPeerInfo{ownerId, "Peer #" + std::to_string(ownerId), CollabPeerColorForId(ownerId), ownerId == 1};
 }
+
 bool Editor::IsObjectLockedByOther(uint32_t objectId) const {
-    if (objectId == 0 || !IsInCollabSession()) return false;
+    if (objectId == 0 || !IsInCollabSession())
+        return false;
     return collabServer.IsRunning() ? collabServer.IsLockedByOther(objectId) : collab.IsLockedByOther(objectId);
 }
+
 void Editor::SyncCollabSelectionLock() {
     if (!IsInCollabSession() || CollabLocalPeerId() == 0) {
         lastSentLockId = 0;
         return;
     }
     const uint32_t desired = (playing || selected == 0 || IsObjectLockedByOther(selected)) ? 0u : selected;
-    if (desired == lastSentLockId) return;
+    if (desired == lastSentLockId)
+        return;
     lastSentLockId = desired;
     if (collabServer.IsRunning()) {
         collabServer.SetHostSelectionLock(desired);
@@ -410,9 +487,12 @@ void Editor::SyncCollabSelectionLock() {
         collab.SendLockRequest(desired);
     }
 }
+
 void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
-    if (playing || !IsInCollabSession()) return;
-    if (nowSeconds - lastPresenceSentAt < 0.05) return; // Cap at ~20 Hz
+    if (playing || !IsInCollabSession())
+        return;
+    if (nowSeconds - lastPresenceSentAt < 0.05)
+        return; // Cap at ~20 Hz
 
     const glm::vec3 camPos = camera.position;
     const glm::vec3 camFwd = camera.Forward();
@@ -422,7 +502,8 @@ void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
     if (viewportHovered && !navigating && !ImGuizmo::IsUsing() && sceneSize.x > 1.0f && sceneSize.y > 1.0f) {
         const auto& io = ImGui::GetIO();
         const int px = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
-        const int py = renderer.Height() - 1 - static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
+        const int py =
+            renderer.Height() - 1 - static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
         if (const auto hit = renderer.SurfacePoint(px, py, camera)) {
             hasPtr = true;
             ptrPos = *hit;
@@ -435,13 +516,14 @@ void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
         }
     }
 
-    const bool camChanged = glm::length(camPos - lastPresenceCamPos) > 0.01f ||
-                            glm::length(camFwd - lastPresenceCamFwd) > 0.004f;
-    const bool ptrChanged = (hasPtr != lastPresenceHasPtr) ||
-                            (hasPtr && glm::length(ptrPos - lastPresencePtrPos) > 0.02f);
+    const bool camChanged =
+        glm::length(camPos - lastPresenceCamPos) > 0.01f || glm::length(camFwd - lastPresenceCamFwd) > 0.004f;
+    const bool ptrChanged =
+        (hasPtr != lastPresenceHasPtr) || (hasPtr && glm::length(ptrPos - lastPresencePtrPos) > 0.02f);
     const bool heartbeat = (nowSeconds - lastPresenceSentAt) >= 1.5;
 
-    if (!camChanged && !ptrChanged && !heartbeat) return;
+    if (!camChanged && !ptrChanged && !heartbeat)
+        return;
 
     lastPresenceSentAt = nowSeconds;
     lastPresenceCamPos = camPos;
@@ -464,7 +546,8 @@ void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
 }
 
 void Editor::DrawCollabOverlays(double nowSeconds) {
-    if (playing || !IsInCollabSession() || sceneSize.x < 1.0f || sceneSize.y < 1.0f) return;
+    if (playing || !IsInCollabSession() || sceneSize.x < 1.0f || sceneSize.y < 1.0f)
+        return;
 
     const glm::mat4 vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
     auto* draw = ImGui::GetWindowDrawList();
@@ -472,13 +555,13 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
 
     auto project = [&](const glm::vec3& world, ImVec2& outScreen) -> bool {
         const glm::vec4 clip = vp * glm::vec4(world, 1.0f);
-        if (clip.w <= 0.0001f) return false;
+        if (clip.w <= 0.0001f)
+            return false;
         const glm::vec3 ndc = glm::vec3(clip) / clip.w;
-        if (ndc.z < -1.0f || ndc.z > 1.0f) return false;
-        outScreen = {
-            sceneOrigin.x + (ndc.x + 1.0f) * 0.5f * sceneSize.x,
-            sceneOrigin.y + (1.0f - ndc.y) * 0.5f * sceneSize.y
-        };
+        if (ndc.z < -1.0f || ndc.z > 1.0f)
+            return false;
+        outScreen = {sceneOrigin.x + (ndc.x + 1.0f) * 0.5f * sceneSize.x,
+                     sceneOrigin.y + (1.0f - ndc.y) * 0.5f * sceneSize.y};
         return true;
     };
 
@@ -487,10 +570,14 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
         glm::vec4 cb = vp * glm::vec4(b, 1.0f);
         const float da = ca.z + ca.w;
         const float db = cb.z + cb.w;
-        if (da <= 0.0f && db <= 0.0f) return;
-        if (da <= 0.0f) ca = glm::mix(ca, cb, da / (da - db));
-        else if (db <= 0.0f) cb = glm::mix(cb, ca, db / (db - da));
-        if (ca.w <= 0.0001f || cb.w <= 0.0001f) return;
+        if (da <= 0.0f && db <= 0.0f)
+            return;
+        if (da <= 0.0f)
+            ca = glm::mix(ca, cb, da / (da - db));
+        else if (db <= 0.0f)
+            cb = glm::mix(cb, ca, db / (db - da));
+        if (ca.w <= 0.0001f || cb.w <= 0.0001f)
+            return;
         const glm::vec3 na = glm::vec3(ca) / ca.w;
         const glm::vec3 nb = glm::vec3(cb) / cb.w;
         draw->AddLine(
@@ -500,7 +587,8 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
     };
 
     auto drawTag = [&](const ImVec2& anchor, const std::string& text, const glm::vec3& rgb, float alpha) {
-        if (text.empty() || alpha <= 0.02f) return;
+        if (text.empty() || alpha <= 0.02f)
+            return;
         const ImVec2 tSz = ImGui::CalcTextSize(text.c_str());
         const float padX = 7.0f, dotSpace = 12.0f;
         const float w = tSz.x + padX * 2.0f + dotSpace;
@@ -520,15 +608,19 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
     const uint32_t localId = CollabLocalPeerId();
     const std::vector<CollabPeerInfo> peers = CollabPeers();
     auto findPeer = [&](uint32_t id) -> CollabPeerInfo {
-        for (const CollabPeerInfo& p : peers) if (p.id == id) return p;
+        for (const CollabPeerInfo& p : peers)
+            if (p.id == id)
+                return p;
         return CollabPeerInfo{id, "Peer #" + std::to_string(id), CollabPeerColorForId(id), id == 1};
     };
 
     // 1. Remote Locked Objects: 3D wireframe bounding box + owner badge
     for (const auto& [objId, ownerId] : CollabLocks()) {
-        if (ownerId == 0 || ownerId == localId) continue;
+        if (ownerId == 0 || ownerId == localId)
+            continue;
         const GameObject* obj = scene.Find(objId);
-        if (!obj || !scene.IsVisible(objId)) continue;
+        if (!obj || !scene.IsVisible(objId))
+            continue;
 
         glm::vec3 bMin(-0.5f), bMax(0.5f);
         if (!obj->mesh.empty()) {
@@ -546,27 +638,21 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
         glm::vec3 topCenter(0.0f, -1e9f, 0.0f);
         glm::vec3 sumPos(0.0f);
         for (int i = 0; i < 8; ++i) {
-            const glm::vec3 localPt(
-                (i & 1) ? bMax.x : bMin.x,
-                (i & 2) ? bMax.y : bMin.y,
-                (i & 4) ? bMax.z : bMin.z);
+            const glm::vec3 localPt((i & 1) ? bMax.x : bMin.x, (i & 2) ? bMax.y : bMin.y, (i & 4) ? bMax.z : bMin.z);
             corners[i] = glm::vec3(world * glm::vec4(localPt, 1.0f));
             sumPos += corners[i];
-            if (corners[i].y > topCenter.y) topCenter.y = corners[i].y;
+            if (corners[i].y > topCenter.y)
+                topCenter.y = corners[i].y;
         }
         topCenter.x = sumPos.x / 8.0f;
         topCenter.z = sumPos.z / 8.0f;
 
         const CollabPeerInfo owner = findPeer(ownerId);
-        const ImU32 wireCol = IM_COL32(
-            static_cast<int>(owner.color.x * 255.0f),
-            static_cast<int>(owner.color.y * 255.0f),
-            static_cast<int>(owner.color.z * 255.0f), 235);
-        static constexpr int edges[12][2] = {
-            {0,1},{1,3},{3,2},{2,0},
-            {4,5},{5,7},{7,6},{6,4},
-            {0,4},{1,5},{2,6},{3,7}
-        };
+        const ImU32 wireCol =
+            IM_COL32(static_cast<int>(owner.color.x * 255.0f), static_cast<int>(owner.color.y * 255.0f),
+                     static_cast<int>(owner.color.z * 255.0f), 235);
+        static constexpr int edges[12][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
+                                             {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto& e : edges) {
             drawLine3D(corners[e[0]], corners[e[1]], wireCol, 2.2f);
         }
@@ -579,22 +665,23 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
 
     // 2. Remote Peer Cameras & 3D Pointers
     for (const auto& [peerId, presence] : CollabPresences()) {
-        if (peerId == 0 || peerId == localId) continue;
+        if (peerId == 0 || peerId == localId)
+            continue;
         const double age = nowSeconds - presence.lastSeenTime;
-        if (age > 15.0) continue;
+        if (age > 15.0)
+            continue;
         const float connAlpha = age < 10.0 ? 1.0f : static_cast<float>(std::clamp((15.0 - age) / 5.0, 0.0, 1.0));
-        if (connAlpha <= 0.01f) continue;
+        if (connAlpha <= 0.01f)
+            continue;
 
         const CollabPeerInfo peer = findPeer(peerId);
-        const ImU32 camCol = IM_COL32(
-            static_cast<int>(peer.color.x * 255.0f),
-            static_cast<int>(peer.color.y * 255.0f),
-            static_cast<int>(peer.color.z * 255.0f),
-            static_cast<int>(235.0f * connAlpha));
+        const ImU32 camCol = IM_COL32(static_cast<int>(peer.color.x * 255.0f), static_cast<int>(peer.color.y * 255.0f),
+                                      static_cast<int>(peer.color.z * 255.0f), static_cast<int>(235.0f * connAlpha));
 
         if (showCollabCameras) {
             const glm::vec3 fwd = glm::normalize(presence.camForward);
-            const glm::vec3 worldUp = std::abs(fwd.y) > 0.96f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::vec3 worldUp =
+                std::abs(fwd.y) > 0.96f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
             const glm::vec3 right = glm::normalize(glm::cross(fwd, worldUp));
             const glm::vec3 up = glm::normalize(glm::cross(right, fwd));
 
@@ -637,12 +724,11 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
         if (showCollabPointers && presence.hasPointer) {
             const double ptrAge = nowSeconds - presence.lastPointerTime;
             if (ptrAge < 4.0) {
-                const float ptrAlpha = connAlpha * (ptrAge < 2.5 ? 1.0f : static_cast<float>(std::clamp((4.0 - ptrAge) / 1.5, 0.0, 1.0)));
-                const ImU32 ptrCol = IM_COL32(
-                    static_cast<int>(peer.color.x * 255.0f),
-                    static_cast<int>(peer.color.y * 255.0f),
-                    static_cast<int>(peer.color.z * 255.0f),
-                    static_cast<int>(245.0f * ptrAlpha));
+                const float ptrAlpha =
+                    connAlpha * (ptrAge < 2.5 ? 1.0f : static_cast<float>(std::clamp((4.0 - ptrAge) / 1.5, 0.0, 1.0)));
+                const ImU32 ptrCol =
+                    IM_COL32(static_cast<int>(peer.color.x * 255.0f), static_cast<int>(peer.color.y * 255.0f),
+                             static_cast<int>(peer.color.z * 255.0f), static_cast<int>(245.0f * ptrAlpha));
                 const glm::vec3 pinTop = presence.pointerPos + glm::vec3(0.0f, 0.45f, 0.0f);
                 drawLine3D(presence.pointerPos, pinTop, ptrCol, 2.0f);
 
@@ -675,7 +761,8 @@ void Editor::PollCollab() {
     }
     if (serverModified) {
         dirty = true;
-        if (selected && !scene.Find(selected)) selected = 0;
+        if (selected && !scene.Find(selected))
+            selected = 0;
     }
 
     std::vector<CollabMessage> incoming;
@@ -707,8 +794,10 @@ void Editor::PollCollab() {
     scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
     SyncCollabSelectionLock();
 }
+
 void Editor::SendTransformToCollab(uint32_t objectId, const Transform& localTransform) {
-    if (playing || !IsInCollabSession()) return;
+    if (playing || !IsInCollabSession())
+        return;
 
     SetTransformCommand cmd{};
     cmd.objectId = objectId;
@@ -720,38 +809,48 @@ void Editor::SendTransformToCollab(uint32_t objectId, const Transform& localTran
         collab.SendTransform(cmd);
     }
 }
+
 void Editor::SendObjectToCollab(uint32_t objectId) {
-    if (playing || !IsInCollabSession()) return;
+    if (playing || !IsInCollabSession())
+        return;
     const GameObject* obj = scene.Find(objectId);
-    if (!obj) return;
+    if (!obj)
+        return;
     if (collabServer.IsRunning()) {
         collabServer.BroadcastUpsertObject(*obj);
     } else if (collab.IsConnected()) {
         collab.SendUpsertObject(*obj);
     }
 }
+
 void Editor::SendDeleteToCollab(uint32_t objectId) {
-    if (playing || !IsInCollabSession() || objectId == 0) return;
+    if (playing || !IsInCollabSession() || objectId == 0)
+        return;
     if (collabServer.IsRunning()) {
         collabServer.BroadcastDeleteObject(objectId);
     } else if (collab.IsConnected()) {
         collab.SendDeleteObject(objectId);
     }
 }
+
 void Editor::SendSceneSnapshotToCollab() {
-    if (playing || !IsInCollabSession()) return;
+    if (playing || !IsInCollabSession())
+        return;
     if (collabServer.IsRunning()) {
         collabServer.BroadcastSceneSnapshot(scene);
     } else if (collab.IsConnected()) {
         collab.SendSceneSnapshot(scene);
     }
 }
+
 void Editor::PreserveLockedObjectsAndSyncDiff(const Scene& previous) {
-    if (playing || !IsInCollabSession()) return;
+    if (playing || !IsInCollabSession())
+        return;
 
     // Never overwrite or delete objects currently locked by another peer.
     for (const GameObject& prevObj : previous.objects) {
-        if (!IsObjectLockedByOther(prevObj.id)) continue;
+        if (!IsObjectLockedByOther(prevObj.id))
+            continue;
         if (GameObject* curObj = scene.Find(prevObj.id)) {
             *curObj = prevObj;
         } else {
@@ -770,7 +869,8 @@ void Editor::PreserveLockedObjectsAndSyncDiff(const Scene& previous) {
     std::unordered_set<uint32_t> sent;
     std::vector<uint32_t> pending;
     for (const GameObject& curObj : scene.objects) {
-        if (IsObjectLockedByOther(curObj.id)) continue;
+        if (IsObjectLockedByOther(curObj.id))
+            continue;
         const GameObject* prevObj = previous.Find(curObj.id);
         if (!prevObj || Scene::EncodeObjectJson(*prevObj) != Scene::EncodeObjectJson(curObj)) {
             pending.push_back(curObj.id);
@@ -779,11 +879,14 @@ void Editor::PreserveLockedObjectsAndSyncDiff(const Scene& previous) {
     bool progressed = true;
     while (progressed && !pending.empty()) {
         progressed = false;
-        for (auto it = pending.begin(); it != pending.end(); ) {
+        for (auto it = pending.begin(); it != pending.end();) {
             const GameObject* obj = scene.Find(*it);
-            if (!obj) { it = pending.erase(it); continue; }
-            const bool parentPending = obj->parent != 0 &&
-                std::find(pending.begin(), pending.end(), obj->parent) != pending.end();
+            if (!obj) {
+                it = pending.erase(it);
+                continue;
+            }
+            const bool parentPending =
+                obj->parent != 0 && std::find(pending.begin(), pending.end(), obj->parent) != pending.end();
             if (!parentPending) {
                 SendObjectToCollab(obj->id);
                 sent.insert(obj->id);
@@ -798,13 +901,12 @@ void Editor::PreserveLockedObjectsAndSyncDiff(const Scene& previous) {
         SendObjectToCollab(remainingId);
     }
 }
-void Editor::CollabPopUp()
-{
+
+void Editor::CollabPopUp() {
     using namespace ZealUI;
     const ThemePalette palette = BuildPalette();
 
-    if (!ImGui::BeginPopup("CollabPopup"))
-    {
+    if (!ImGui::BeginPopup("CollabPopup")) {
         return;
     }
 
@@ -823,25 +925,20 @@ void Editor::CollabPopUp()
 
     // Live status line
     const std::string helperStatus = usingCode ? peerBridge.Status() : std::string();
-    const bool readyGreen = usingCode
-        ? (peerBridge.IsReady() && (hosting || connected))
-        : (hosting || connected);
+    const bool readyGreen = usingCode ? (peerBridge.IsReady() && (hosting || connected)) : (hosting || connected);
     const bool warnState = (usingCode && !peerBridge.IsReady()) || connecting || reconnecting;
-    const ImVec4 statusColor = readyGreen ? palette.playGreen
-                             : warnState  ? palette.warnAmber
-                                          : palette.textMuted;
+    const ImVec4 statusColor = readyGreen ? palette.playGreen : warnState ? palette.warnAmber : palette.textMuted;
 
     std::string statusText;
     if (reconnecting) {
-        statusText = std::string(TR("Reconnecting (", "Reconectando ("))
-            + std::to_string(collab.ReconnectAttempt()) + "/"
-            + std::to_string(collab.MaxReconnectAttempts()) + ")...";
+        statusText = std::string(TR("Reconnecting (", "Reconectando (")) + std::to_string(collab.ReconnectAttempt()) +
+                     "/" + std::to_string(collab.MaxReconnectAttempts()) + ")...";
     } else if (usingCode && hosting) {
         if (peerBridge.IsReady()) {
-            statusText = std::string(TR("Session Code ready (", "Código listo ("))
-                + std::to_string(collabServer.ClientCount()) + " "
-                + TR(collabServer.ClientCount() == 1 ? "client)" : "clients)",
-                     collabServer.ClientCount() == 1 ? "cliente)" : "clientes)");
+            statusText = std::string(TR("Session Code ready (", "Código listo (")) +
+                         std::to_string(collabServer.ClientCount()) + " " +
+                         TR(collabServer.ClientCount() == 1 ? "client)" : "clients)",
+                            collabServer.ClientCount() == 1 ? "cliente)" : "clientes)");
         } else {
             statusText = TR("Opening PeerJS browser helper...", "Abriendo pestaña PeerJS...");
         }
@@ -852,11 +949,10 @@ void Editor::CollabPopUp()
             statusText = TR("Connecting via PeerJS...", "Conectando por PeerJS...");
         }
     } else if (hosting) {
-        statusText = std::string(TR("Hosting on port ", "Anfitrión en puerto "))
-            + std::to_string(collabServer.Port())
-            + " (" + std::to_string(collabServer.ClientCount()) + " "
-            + TR(collabServer.ClientCount() == 1 ? "client)" : "clients)",
-                 collabServer.ClientCount() == 1 ? "cliente)" : "clientes)");
+        statusText = std::string(TR("Hosting on port ", "Anfitrión en puerto ")) + std::to_string(collabServer.Port()) +
+                     " (" + std::to_string(collabServer.ClientCount()) + " " +
+                     TR(collabServer.ClientCount() == 1 ? "client)" : "clients)",
+                        collabServer.ClientCount() == 1 ? "cliente)" : "clientes)");
     } else if (connected) {
         statusText = std::string(TR("Connected: ", "Conectado: ")) + collab.EndpointLabel();
     } else if (connecting) {
@@ -877,7 +973,8 @@ void Editor::CollabPopUp()
                 ImGui::PushFont(BoldFont());
                 ImGui::TextColored(palette.playGreen, "%s", codeStr.c_str());
                 ImGui::PopFont();
-                if (RebelUI::Button(TR("Copy Session Code", "Copiar código de sesión"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
+                if (RebelUI::Button(TR("Copy Session Code", "Copiar código de sesión"), {panelW, 28.0f},
+                                    RebelUI::Kind::Primary)) {
                     ImGui::SetClipboardText(codeStr.c_str());
                     Log("Session code copied to clipboard.");
                 }
@@ -894,7 +991,8 @@ void Editor::CollabPopUp()
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
 
-            if (RebelUI::Button(TR("Reopen Browser Helper", "Reabrir pestaña auxiliar"), {panelW, 26.0f}, RebelUI::Kind::Utility)) {
+            if (RebelUI::Button(TR("Reopen Browser Helper", "Reabrir pestaña auxiliar"), {panelW, 26.0f},
+                                RebelUI::Kind::Utility)) {
                 OpenUrlInBrowser(peerBridge.Url());
             }
             ImGui::Spacing();
@@ -921,17 +1019,18 @@ void Editor::CollabPopUp()
             for (const CollabPeerInfo& peer : peers) {
                 ImGui::PushID(static_cast<int>(peer.id));
                 const ImVec2 rowPos = ImGui::GetCursorScreenPos();
-                const ImU32 dotU32 = IM_COL32(
-                    static_cast<int>(peer.color.x * 255.0f),
-                    static_cast<int>(peer.color.y * 255.0f),
-                    static_cast<int>(peer.color.z * 255.0f), 255);
+                const ImU32 dotU32 =
+                    IM_COL32(static_cast<int>(peer.color.x * 255.0f), static_cast<int>(peer.color.y * 255.0f),
+                             static_cast<int>(peer.color.z * 255.0f), 255);
                 ImGui::GetWindowDrawList()->AddCircleFilled({rowPos.x + 6.0f, rowPos.y + 11.0f}, 4.5f, dotU32, 12);
                 ImGui::Dummy({14.0f, 22.0f});
                 ImGui::SameLine(0.0f, 4.0f);
 
                 std::string label = peer.name;
-                if (peer.isHost) label += " (Host)";
-                if (peer.id == localId) label += TR(" (You)", " (Tú)");
+                if (peer.isHost)
+                    label += " (Host)";
+                if (peer.id == localId)
+                    label += TR(" (You)", " (Tú)");
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted(label.c_str());
 
@@ -941,7 +1040,8 @@ void Editor::CollabPopUp()
                         const char* goLabel = TR("Go to", "Ir");
                         const float goW = ImGui::CalcTextSize(goLabel).x + 16.0f;
                         ImGui::SameLine();
-                        const float jumpX = ImGui::GetCursorPosX() + std::max(4.0f, ImGui::GetContentRegionAvail().x - goW);
+                        const float jumpX =
+                            ImGui::GetCursorPosX() + std::max(4.0f, ImGui::GetContentRegionAvail().x - goW);
                         ImGui::SetCursorPosX(jumpX);
                         if (RebelUI::Button(goLabel, {goW, 22.0f}, RebelUI::Kind::Utility)) {
                             camera.position = presIt->second.camPos;
@@ -965,16 +1065,17 @@ void Editor::CollabPopUp()
         }
 
         if (hosting) {
-            if (RebelUI::Button(TR("Sync Scene to All", "Sincronizar escena"), {panelW, 28.0f}, RebelUI::Kind::Secondary)) {
+            if (RebelUI::Button(TR("Sync Scene to All", "Sincronizar escena"), {panelW, 28.0f},
+                                RebelUI::Kind::Secondary)) {
                 SendSceneSnapshotToCollab();
                 Log("Collab Host pushed full scene snapshot to clients.");
             }
             ImGui::Spacing();
         }
 
-        const char* stopLabel = hosting
-            ? TR("Stop Session", "Detener sesión")
-            : (connecting || reconnecting) ? TR("Cancel", "Cancelar") : TR("Disconnect", "Desconectar");
+        const char* stopLabel = hosting                        ? TR("Stop Session", "Detener sesión")
+                                : (connecting || reconnecting) ? TR("Cancel", "Cancelar")
+                                                               : TR("Disconnect", "Desconectar");
         if (RebelUI::Button(stopLabel, {panelW, 28.0f}, RebelUI::Kind::Destructive)) {
             StopCollabSession();
         }
@@ -991,7 +1092,8 @@ void Editor::CollabPopUp()
             collabError.clear();
         }
         ImGui::SameLine(0.0f, 6.0f);
-        if (RebelUI::Button(TR("Session Code", "Código sesión"), {halfW, 26.0f}, RebelUI::Kind::Toggle, collabMode == 1)) {
+        if (RebelUI::Button(TR("Session Code", "Código sesión"), {halfW, 26.0f}, RebelUI::Kind::Toggle,
+                            collabMode == 1)) {
             collabMode = 1;
             collabError.clear();
         }
@@ -1010,7 +1112,8 @@ void Editor::CollabPopUp()
             ImGui::PushFont(BoldFont());
             ImGui::TextUnformatted(TR("Host", "Anfitrión (Host)"));
             ImGui::PopFont();
-            ImGui::TextDisabled("%s", TR("Others connect to your open scene.", "Los demás se conectan a tu escena abierta."));
+            ImGui::TextDisabled("%s",
+                                TR("Others connect to your open scene.", "Los demás se conectan a tu escena abierta."));
             if (RebelUI::Button(TR("Start Host", "Iniciar Host"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
                 HostCollab(static_cast<std::uint16_t>(collabPort));
             }
@@ -1030,15 +1133,18 @@ void Editor::CollabPopUp()
         } else {
             // Session Code (PeerJS WebRTC Bridge) Mode
             ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + panelW);
-            ImGui::TextDisabled("%s", TR("Connect across different networks without VPN or port forwarding. A local browser helper opens automatically.",
-                                         "Conecta desde redes distintas sin VPN ni abrir puertos. Se abrirá una pestaña auxiliar automáticamente."));
+            ImGui::TextDisabled("%s", TR("Connect across different networks without VPN or port forwarding. A local "
+                                         "browser helper opens automatically.",
+                                         "Conecta desde redes distintas sin VPN ni abrir puertos. Se abrirá una "
+                                         "pestaña auxiliar automáticamente."));
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
 
             ImGui::PushFont(BoldFont());
             ImGui::TextUnformatted(TR("Host", "Anfitrión (Host)"));
             ImGui::PopFont();
-            if (RebelUI::Button(TR("Create Session Code", "Crear código de sesión"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
+            if (RebelUI::Button(TR("Create Session Code", "Crear código de sesión"), {panelW, 28.0f},
+                                RebelUI::Kind::Primary)) {
                 HostCollabByCode();
             }
 
@@ -1072,7 +1178,8 @@ void Editor::CollabPopUp()
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText(TR("TURN User", "Usuario"), peerTurnUser, sizeof(peerTurnUser));
                 ImGui::SetNextItemWidth(160.0f);
-                ImGui::InputText(TR("TURN Pass", "Clave"), peerTurnCred, sizeof(peerTurnCred), ImGuiInputTextFlags_Password);
+                ImGui::InputText(TR("TURN Pass", "Clave"), peerTurnCred, sizeof(peerTurnCred),
+                                 ImGuiInputTextFlags_Password);
                 ImGui::Checkbox(TR("Relay only", "Solo relay"), &peerSettings.relayOnly);
                 ImGui::TreePop();
             }
@@ -1089,15 +1196,17 @@ void Editor::CollabPopUp()
     ImGui::EndPopup();
 }
 
-Editor::~Editor()
-{
+Editor::~Editor() {
     Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
     ClearThumbnails();
     CancelPlayerBuild();
-    if(scriptBuild.valid()) {
-        try {const auto file=scriptBuild.get();std::filesystem::remove_all(file.parent_path());}
-        catch(const std::exception&) {}
+    if (scriptBuild.valid()) {
+        try {
+            const auto file = scriptBuild.get();
+            std::filesystem::remove_all(file.parent_path());
+        } catch (const std::exception&) {
+        }
     }
 }
 
@@ -1110,14 +1219,18 @@ void Editor::ClearThumbnails() {
     thumbnails.clear();
     sceneThumbCaptured = false;
 }
+
 void Editor::CaptureActiveSceneThumbnail() {
-    if (scenePath.empty()) return;
+    if (scenePath.empty())
+        return;
     std::error_code ec;
     const auto rel = std::filesystem::relative(scenePath, assets.Root(), ec);
-    if (ec || rel.empty()) return;
+    if (ec || rel.empty())
+        return;
     const std::string key = rel.generic_string();
     const GLuint tex = renderer.CaptureViewportThumbnail(160, 100);
-    if (!tex) return;
+    if (!tex)
+        return;
     auto it = thumbnails.find(key);
     if (it != thumbnails.end() && it->second.owned && it->second.texture) {
         glDeleteTextures(1, &it->second.texture);
@@ -1125,12 +1238,14 @@ void Editor::CaptureActiveSceneThumbnail() {
     thumbnails[key] = ThumbnailEntry{tex, true, true, 1.6f};
     sceneThumbCaptured = true;
 }
+
 const Editor::ThumbnailEntry* Editor::GetThumbnail(const AssetEntry& entry, int& budget) {
     auto it = thumbnails.find(entry.key);
     if (it != thumbnails.end()) {
         return it->second.texture ? &it->second : nullptr;
     }
-    if (budget <= 0) return nullptr;
+    if (budget <= 0)
+        return nullptr;
 
     if (entry.kind == AssetKind::Texture) {
         --budget;
@@ -1142,7 +1257,8 @@ const Editor::ThumbnailEntry* Editor::GetThumbnail(const AssetEntry& entry, int&
             glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
             glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
             glBindTexture(GL_TEXTURE_2D, 0);
-            if (w > 0 && h > 0) aspect = static_cast<float>(w) / static_cast<float>(h);
+            if (w > 0 && h > 0)
+                aspect = static_cast<float>(w) / static_cast<float>(h);
         }
         auto [ins, _] = thumbnails.emplace(entry.key, ThumbnailEntry{tex, false, false, aspect});
         return ins->second.texture ? &ins->second : nullptr;
@@ -1171,8 +1287,10 @@ const Editor::ThumbnailEntry* Editor::GetThumbnail(const AssetEntry& entry, int&
 
     return nullptr;
 }
+
 void Editor::PreferencesWindow() {
-    if (!showPreferences) return;
+    if (!showPreferences)
+        return;
     using namespace ZealUI;
     auto& prefs = Preferences();
     const auto pal = BuildPalette();
@@ -1194,7 +1312,8 @@ void Editor::PreferencesWindow() {
     ImGui::PushFont(BoldFont());
     ImGui::TextUnformatted(TR("Language", "Idioma"));
     ImGui::PopFont();
-    ImGui::TextDisabled("%s", TR("Switch interface language immediately.", "Cambia el idioma de la interfaz al instante."));
+    ImGui::TextDisabled("%s",
+                        TR("Switch interface language immediately.", "Cambia el idioma de la interfaz al instante."));
     ImGui::Spacing();
     const float langW = (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f;
     if (RebelUI::Button("English", {langW, 30.0f}, RebelUI::Kind::Toggle, prefs.language == EditorLanguage::English)) {
@@ -1219,13 +1338,12 @@ void Editor::PreferencesWindow() {
                                  "Conserva el carmesí de Zeal o personaliza tu propia paleta."));
     ImGui::Spacing();
 
-    const ThemePreset presets[6] = {
-        ThemePreset::Crimson, ThemePreset::Cobalt, ThemePreset::Emerald,
-        ThemePreset::Amber, ThemePreset::Violet, ThemePreset::Slate
-    };
+    const ThemePreset presets[6] = {ThemePreset::Crimson, ThemePreset::Cobalt, ThemePreset::Emerald,
+                                    ThemePreset::Amber,   ThemePreset::Violet, ThemePreset::Slate};
     const float pillW = (ImGui::GetContentRegionAvail().x - 16.0f) / 3.0f;
     for (int i = 0; i < 6; ++i) {
-        if (i % 3 != 0) ImGui::SameLine();
+        if (i % 3 != 0)
+            ImGui::SameLine();
         const ThemePreset pr = presets[i];
         const bool active = (prefs.themePreset == pr);
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1253,10 +1371,8 @@ void Editor::PreferencesWindow() {
             changed = true;
         }
         ImGui::SameLine();
-        ImGui::TextColored(pal.textMuted, "#%02X%02X%02X",
-                           static_cast<int>(prefs.accent.x * 255.0f),
-                           static_cast<int>(prefs.accent.y * 255.0f),
-                           static_cast<int>(prefs.accent.z * 255.0f));
+        ImGui::TextColored(pal.textMuted, "#%02X%02X%02X", static_cast<int>(prefs.accent.x * 255.0f),
+                           static_cast<int>(prefs.accent.y * 255.0f), static_cast<int>(prefs.accent.z * 255.0f));
 
         RebelUI::PropertyLabel(TR("Surface Brightness", "Brillo de paneles"));
         if (ImGui::SliderFloat("##SurfaceLift", &prefs.surfaceLift, -0.025f, 0.055f, "%.3f")) {
@@ -1293,234 +1409,342 @@ void Editor::PreferencesWindow() {
     }
     ImGui::End();
 }
+
 void Editor::PrepareResources() {
-    if(!preloadNeeded)return;
-    std::vector<std::string> meshes,textures;
-    for(const auto& object:scene.objects) {
-        if(!object.mesh.empty())meshes.push_back(object.mesh);
-        if(object.meshVisible&&!object.mesh.empty())textures.push_back(object.texture);
+    if (!preloadNeeded)
+        return;
+    std::vector<std::string> meshes, textures;
+    for (const auto& object : scene.objects) {
+        if (!object.mesh.empty())
+            meshes.push_back(object.mesh);
+        if (object.meshVisible && !object.mesh.empty())
+            textures.push_back(object.texture);
     }
-    assets.Preload(meshes,textures,true);
-    preloadNeeded=false;
+    assets.Preload(meshes, textures, true);
+    preloadNeeded = false;
 }
+
 void Editor::CancelPlayerBuild() {
-    if(physicsProgress)physicsProgress->cancel=true;
-    if(pendingPlayer.valid()) {try{pendingPlayer.get();}catch(...){}}
+    if (physicsProgress)
+        physicsProgress->cancel = true;
+    if (pendingPlayer.valid()) {
+        try {
+            pendingPlayer.get();
+        } catch (...) {
+        }
+    }
     physicsProgress.reset();
 }
+
 void Editor::CancelLoading() {
-    if(pendingPlayer.valid())StopPlay();
-    else {assets.CancelLoading();preloadNeeded=false;loadCancelled=true;}
+    if (pendingPlayer.valid())
+        StopPlay();
+    else {
+        assets.CancelLoading();
+        preloadNeeded = false;
+        loadCancelled = true;
+    }
 }
+
 bool Editor::LoadingFrame() {
-    PrepareResources();assets.PumpLoading();
-    if(pendingPlayer.valid()&&pendingPlayer.wait_for(std::chrono::seconds(0))==std::future_status::ready)
-    {
-        try
-        {
-            playerController=pendingPlayer.get();physicsProgress.reset();FinishPlayer();}
-        catch(const std::exception& e)
-        {
+    PrepareResources();
+    assets.PumpLoading();
+    if (pendingPlayer.valid() && pendingPlayer.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            playerController = pendingPlayer.get();
+            physicsProgress.reset();
+            FinishPlayer();
+        } catch (const std::exception& e) {
             Log(e.what());
             StopPlay();
         }
     }
-    if(!IsLoading())return false;
-    const auto* viewport=ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->WorkPos);ImGui::SetNextWindowSize(viewport->WorkSize);
-    ImGui::Begin("##SceneLoading",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoSavedSettings);
-    const bool physics=pendingPlayer.valid();
-    ImGui::SetCursorPos({40,65});ImGui::TextUnformatted(sceneName);
-    ImGui::SetCursorPosX(40);ImGui::TextUnformatted(loadCancelled?"Loading cancelled":physics?"Preparing collisions...":"Loading models and textures...");
-    float progress=assets.LoadingProgress();
-    if(physics) {
-        const auto total=physicsProgress->total.load();
-        progress=total?float(physicsProgress->completed.load())/float(total):0.f;
-    }
-    ImGui::SetCursorPosX(40);ImGui::ProgressBar(progress,{std::max(200.f,viewport->WorkSize.x-80),18});
-    ImGui::SetCursorPosX(40);ImGui::TextWrapped("%s",physics?"Building player collisions.":assets.LoadingAsset().c_str());
-    ImGui::SetCursorPosX(40);ImGui::TextDisabled("You can move or minimize this window while loading.");
+    if (!IsLoading())
+        return false;
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::Begin("##SceneLoading", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings);
+    const bool physics = pendingPlayer.valid();
+    ImGui::SetCursorPos({40, 65});
+    ImGui::TextUnformatted(sceneName);
     ImGui::SetCursorPosX(40);
-    if(loadCancelled) {
-        if(RebelUI::Button("Retry"))RetryLoading();
-    }else if(RebelUI::Button("Cancel"))CancelLoading();
-    ImGui::End();return true;
+    ImGui::TextUnformatted(loadCancelled ? "Loading cancelled"
+                           : physics     ? "Preparing collisions..."
+                                         : "Loading models and textures...");
+    float progress = assets.LoadingProgress();
+    if (physics) {
+        const auto total = physicsProgress->total.load();
+        progress = total ? float(physicsProgress->completed.load()) / float(total) : 0.f;
+    }
+    ImGui::SetCursorPosX(40);
+    ImGui::ProgressBar(progress, {std::max(200.f, viewport->WorkSize.x - 80), 18});
+    ImGui::SetCursorPosX(40);
+    ImGui::TextWrapped("%s", physics ? "Building player collisions." : assets.LoadingAsset().c_str());
+    ImGui::SetCursorPosX(40);
+    ImGui::TextDisabled("You can move or minimize this window while loading.");
+    ImGui::SetCursorPosX(40);
+    if (loadCancelled) {
+        if (RebelUI::Button("Retry"))
+            RetryLoading();
+    } else if (RebelUI::Button("Cancel"))
+        CancelLoading();
+    ImGui::End();
+    return true;
 }
+
 void Editor::Demo() {
-    scene=Scene{}; selected=0;
-    auto cube=[&](const char* name,glm::vec3 p,glm::vec3 scale,glm::vec4 color) {
-        GameObject o; o.name=name; o.transform.position=p; o.transform.scale=scale; o.color=color;
+    scene = Scene{};
+    selected = 0;
+    auto cube = [&](const char* name, glm::vec3 p, glm::vec3 scale, glm::vec4 color) {
+        GameObject o;
+        o.name = name;
+        o.transform.position = p;
+        o.transform.scale = scale;
+        o.color = color;
         return scene.Add(std::move(o));
     };
-    cube("Ground",{0,-.12f,0},{18,.2f,18},{.26f,.31f,.36f,1});
-    cube("North Wall",{0,1.5f,-6},{12,3,.35f},{.38f,.48f,.53f,1});
-    cube("West Wall",{-6,1.5f,0},{.35f,3,12},{.38f,.48f,.53f,1});
-    cube("Platform",{2,.25f,-3},{4,.5f,3},{.34f,.40f,.46f,1});
-    selected=cube("Orange Box",{2.4f,.75f,1.8f},{1.5f,1.5f,1.5f},{.92f,.42f,.13f,1});
-    cube("Blue Box",{-2,.6f,2},{1.2f,1.2f,1.2f},{.14f,.50f,.67f,1});
-    cube("Stacked Box",{-2,1.65f,2},{.9f,.9f,.9f},{.26f,.69f,.72f,1});
-    for(const auto& e:assets.Entries()) {
-        if(e.kind!=AssetKind::Mesh||e.key=="builtin:cube") continue;
-        const auto label=std::filesystem::path(e.key).stem().string();
-        if(Contains(label,"troll")) AddMesh(e.key,{0,0,-1.5f});
-        else if(Contains(label,"rock")) AddMesh(e.key,{-3.8f,0,-2.f});
+    cube("Ground", {0, -.12f, 0}, {18, .2f, 18}, {.26f, .31f, .36f, 1});
+    cube("North Wall", {0, 1.5f, -6}, {12, 3, .35f}, {.38f, .48f, .53f, 1});
+    cube("West Wall", {-6, 1.5f, 0}, {.35f, 3, 12}, {.38f, .48f, .53f, 1});
+    cube("Platform", {2, .25f, -3}, {4, .5f, 3}, {.34f, .40f, .46f, 1});
+    selected = cube("Orange Box", {2.4f, .75f, 1.8f}, {1.5f, 1.5f, 1.5f}, {.92f, .42f, .13f, 1});
+    cube("Blue Box", {-2, .6f, 2}, {1.2f, 1.2f, 1.2f}, {.14f, .50f, .67f, 1});
+    cube("Stacked Box", {-2, 1.65f, 2}, {.9f, .9f, .9f}, {.26f, .69f, .72f, 1});
+    for (const auto& e : assets.Entries()) {
+        if (e.kind != AssetKind::Mesh || e.key == "builtin:cube")
+            continue;
+        const auto label = std::filesystem::path(e.key).stem().string();
+        if (Contains(label, "troll"))
+            AddMesh(e.key, {0, 0, -1.5f});
+        else if (Contains(label, "rock"))
+            AddMesh(e.key, {-3.8f, 0, -2.f});
     }
-    undo.clear();redo.clear();dirty=false;
-    if(scene.objects.size()>4) selected=scene.objects[4].id;
+    undo.clear();
+    redo.clear();
+    dirty = false;
+    if (scene.objects.size() > 4)
+        selected = scene.objects[4].id;
 }
+
 void Editor::Remember() {
-    undo.push_back({scene,selected});
-    if(undo.size()>100) undo.erase(undo.begin());
-    redo.clear();dirty=true;
+    undo.push_back({scene, selected});
+    if (undo.size() > 100)
+        undo.erase(undo.begin());
+    redo.clear();
+    dirty = true;
 }
 
 void Editor::Undo() {
-    if(undo.empty())return;
+    if (undo.empty())
+        return;
     const Scene previous = scene;
-    redo.push_back({scene,selected}); scene=std::move(undo.back().scene);selected=undo.back().selected;
-    undo.pop_back();dirty=true;preloadNeeded=interactiveLoading;loadCancelled=false;
+    redo.push_back({scene, selected});
+    scene = std::move(undo.back().scene);
+    selected = undo.back().selected;
+    undo.pop_back();
+    dirty = true;
+    preloadNeeded = interactiveLoading;
+    loadCancelled = false;
     scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
     PreserveLockedObjectsAndSyncDiff(previous);
 }
+
 void Editor::Redo() {
-    if(redo.empty())return;
+    if (redo.empty())
+        return;
     const Scene previous = scene;
-    undo.push_back({scene,selected});scene=std::move(redo.back().scene);selected=redo.back().selected;
-    redo.pop_back();dirty=true;preloadNeeded=interactiveLoading;loadCancelled=false;
+    undo.push_back({scene, selected});
+    scene = std::move(redo.back().scene);
+    selected = redo.back().selected;
+    redo.pop_back();
+    dirty = true;
+    preloadNeeded = interactiveLoading;
+    loadCancelled = false;
     scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
     PreserveLockedObjectsAndSyncDiff(previous);
 }
-uint32_t Editor::AddMesh(const std::string& key,const glm::vec3& point) {
-    const Model& model=assets.GetModel(key);
-    GameObject o;o.mesh=key;o.collider=ColliderComponent{};
-    o.collider->type=key=="builtin:cube"?ColliderType::Box:ColliderType::Mesh;
-    o.name=key=="builtin:cube"?"Cube":std::filesystem::path(key).stem().string();
-    o.texture=assets.MatchingTexture(key);
-    const auto extent=model.Max()-model.Min();
-    const float size=std::max({extent.x,extent.y,extent.z,.001f});
-    const float scale=key=="builtin:cube"?1.f:2.f/size;
-    o.transform.scale=glm::vec3(scale);
-    const auto center=(model.Min()+model.Max())*.5f;
-    o.transform.position=point-glm::vec3(center.x,model.Min().y,center.z)*scale;
-    selected=scene.Add(std::move(o));
+
+uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point) {
+    std::string ext = std::filesystem::path(key).extension().string();
+    for (char& c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".glb" || ext == ".gltf") {
+        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(key);
+        GameObject o;
+        o.mesh.clear();
+        o.name = std::filesystem::path(key).stem().string();
+        o.skinnedMesh = SkinnedMeshRendererComponent{};
+        o.skinnedMesh->modelAsset = key;
+        o.skinnedMesh->texture = assets.MatchingTexture(key);
+        if (asset) {
+            if (!asset->clips.empty()) {
+                o.animator = AnimatorComponent{};
+                o.animator->clipName = asset->clips.front().name;
+                o.animator->loop = true;
+                o.animator->playing = true;
+            }
+            const auto extent = asset->boundsMax - asset->boundsMin;
+            const float size = std::max({extent.x, extent.y, extent.z, 0.001f});
+            const float scale = 2.0f / size;
+            o.transform.scale = glm::vec3(scale);
+            const auto center = (asset->boundsMin + asset->boundsMax) * 0.5f;
+            o.transform.position = point - glm::vec3(center.x, asset->boundsMin.y, center.z) * scale;
+        } else {
+            o.transform.position = point;
+        }
+        selected = scene.Add(std::move(o));
+        SendObjectToCollab(selected);
+        return selected;
+    }
+
+    const Model& model = assets.GetModel(key);
+    GameObject o;
+    o.mesh = key;
+    o.collider = ColliderComponent{};
+    o.collider->type = key == "builtin:cube" ? ColliderType::Box : ColliderType::Mesh;
+    o.name = key == "builtin:cube" ? "Cube" : std::filesystem::path(key).stem().string();
+    o.texture = assets.MatchingTexture(key);
+    const auto extent = model.Max() - model.Min();
+    const float size = std::max({extent.x, extent.y, extent.z, .001f});
+    const float scale = key == "builtin:cube" ? 1.f : 2.f / size;
+    o.transform.scale = glm::vec3(scale);
+    const auto center = (model.Min() + model.Max()) * .5f;
+    o.transform.position = point - glm::vec3(center.x, model.Min().y, center.z) * scale;
+    selected = scene.Add(std::move(o));
     SendObjectToCollab(selected);
     return selected;
 }
+
 uint32_t Editor::CreatePlayer() {
-    if(scene.objects.size()>=10000){Log("Object limit reached.");return 0;}
-    Remember();GameObject player;player.name="Player FPS";player.tag="Player";player.mesh.clear();
-    player.player=PlayerComponent{};player.camera=CameraComponent{};player.camera->fov=74;player.camera->nearPlane=.05f;
-    player.transform.position=camera.position+camera.Forward()*3.f;
-    player.transform.rotation=DirectionToRotation(glm::vec3(camera.Forward().x,0,camera.Forward().z));
+    if (scene.objects.size() >= 10000) {
+        Log("Object limit reached.");
+        return 0;
+    }
+    Remember();
+    GameObject player;
+    player.name = "Player FPS";
+    player.tag = "Player";
+    player.mesh.clear();
+    player.player = PlayerComponent{};
+    player.camera = CameraComponent{};
+    player.camera->fov = 74;
+    player.camera->nearPlane = .05f;
+    player.transform.position = camera.position + camera.Forward() * 3.f;
+    player.transform.rotation = DirectionToRotation(glm::vec3(camera.Forward().x, 0, camera.Forward().z));
     std::vector<uint32_t> updatedCameras;
-    for(auto& object:scene.objects) {
-        if(object.camera && object.camera->main && !IsObjectLockedByOther(object.id)) {
-            object.camera->main=false;
+    for (auto& object : scene.objects) {
+        if (object.camera && object.camera->main && !IsObjectLockedByOther(object.id)) {
+            object.camera->main = false;
             updatedCameras.push_back(object.id);
         }
     }
-    selected=scene.Add(std::move(player));
-    for(uint32_t camId : updatedCameras) SendObjectToCollab(camId);
+    selected = scene.Add(std::move(player));
+    for (uint32_t camId : updatedCameras)
+        SendObjectToCollab(camId);
     SendObjectToCollab(selected);
     return selected;
 }
+
 void Editor::DuplicateSelection() {
-    const auto* object=scene.Find(selected);if(!object)return;
+    const auto* object = scene.Find(selected);
+    if (!object)
+        return;
     if (IsObjectLockedByOther(selected)) {
         const auto owner = CollabLockOwnerInfo(selected);
         Log("Cannot duplicate: locked by " + (owner ? owner->name : std::string("another user")) + ".");
         return;
     }
-    std::vector<GameObject> copies{*object};std::unordered_set<uint32_t> collected{selected};
-    for(size_t i=0;i<copies.size();++i)
-        for(const auto& child:scene.objects)
-            if(child.parent==copies[i].id&&collected.insert(child.id).second)copies.push_back(child);
-    if(scene.objects.size()+copies.size()>10000){Log("Object limit reached.");return;}
-    Remember();std::unordered_map<uint32_t,uint32_t> ids;std::vector<uint32_t> createdIds;uint32_t root=0;
-    for(auto copy:copies) {
-        const uint32_t old=copy.id;
-        if(ids.count(copy.parent))copy.parent=ids.at(copy.parent);
-        if(!root)copy.name=(copy.name+" copy").substr(0,127);
-        if(copy.camera)copy.camera->main=false;
-        const auto id=scene.Add(std::move(copy));ids[old]=id;createdIds.push_back(id);if(!root)root=id;
+    std::vector<GameObject> copies{*object};
+    std::unordered_set<uint32_t> collected{selected};
+    for (size_t i = 0; i < copies.size(); ++i)
+        for (const auto& child : scene.objects)
+            if (child.parent == copies[i].id && collected.insert(child.id).second)
+                copies.push_back(child);
+    if (scene.objects.size() + copies.size() > 10000) {
+        Log("Object limit reached.");
+        return;
     }
-    selected=root;
-    for(uint32_t createdId : createdIds) SendObjectToCollab(createdId);
+    Remember();
+    std::unordered_map<uint32_t, uint32_t> ids;
+    std::vector<uint32_t> createdIds;
+    uint32_t root = 0;
+    for (auto copy : copies) {
+        const uint32_t old = copy.id;
+        if (ids.count(copy.parent))
+            copy.parent = ids.at(copy.parent);
+        if (!root)
+            copy.name = (copy.name + " copy").substr(0, 127);
+        if (copy.camera)
+            copy.camera->main = false;
+        const auto id = scene.Add(std::move(copy));
+        ids[old] = id;
+        createdIds.push_back(id);
+        if (!root)
+            root = id;
+    }
+    selected = root;
+    for (uint32_t createdId : createdIds)
+        SendObjectToCollab(createdId);
 }
 
-void Editor::SelectSingle(uint32_t id)
-{
+void Editor::SelectSingle(uint32_t id) {
     selected = id;
     multiSelection.clear();
-    if (id != 0)
-    {
+    if (id != 0) {
         multiSelection.push_back(id);
     }
 }
 
-void Editor::ToggleSelection(uint32_t id)
-{
-    if (id == 0)
-    {
+void Editor::ToggleSelection(uint32_t id) {
+    if (id == 0) {
         return;
     }
 
     // Ensure the primary selected object is tracked before toggling a second one
-    if (selected != 0 && std::find(multiSelection.begin(), multiSelection.end(), selected) == multiSelection.end())
-    {
+    if (selected != 0 && std::find(multiSelection.begin(), multiSelection.end(), selected) == multiSelection.end()) {
         multiSelection.push_back(selected);
     }
 
     const auto it = std::find(multiSelection.begin(), multiSelection.end(), id);
-    if (it != multiSelection.end())
-    {
+    if (it != multiSelection.end()) {
         multiSelection.erase(it);
         selected = multiSelection.empty() ? 0 : multiSelection.back();
-    }
-    else
-    {
+    } else {
         multiSelection.push_back(id);
         selected = id;
     }
 }
 
-bool Editor::IsSelected(uint32_t id) const
-{
-    if (id == 0)
-    {
+bool Editor::IsSelected(uint32_t id) const {
+    if (id == 0) {
         return false;
     }
-    if (selected == id)
-    {
+    if (selected == id) {
         return true;
     }
     return std::find(multiSelection.begin(), multiSelection.end(), id) != multiSelection.end();
 }
 
-std::vector<uint32_t> Editor::ActiveSelection() const
-{
+std::vector<uint32_t> Editor::ActiveSelection() const {
     std::vector<uint32_t> result;
-    for (std::size_t i = 0; i < multiSelection.size(); i++)
-    {
+    for (std::size_t i = 0; i < multiSelection.size(); i++) {
         const uint32_t id = multiSelection[i];
-        if (scene.Find(id) != nullptr && std::find(result.begin(), result.end(), id) == result.end())
-        {
+        if (scene.Find(id) != nullptr && std::find(result.begin(), result.end(), id) == result.end()) {
             result.push_back(id);
         }
     }
     if (selected != 0 && scene.Find(selected) != nullptr &&
-        std::find(result.begin(), result.end(), selected) == result.end())
-    {
+        std::find(result.begin(), result.end(), selected) == result.end()) {
         result.push_back(selected);
     }
     return result;
 }
 
-void Editor::CopySelection()
-{
+void Editor::CopySelection() {
     const std::vector<uint32_t> ids = ActiveSelection();
-    if (ids.empty())
-    {
+    if (ids.empty()) {
         return;
     }
 
@@ -1528,23 +1752,18 @@ void Editor::CopySelection()
     std::unordered_set<uint32_t> collected;
 
     // Collect each selected object and all its descendants without duplicates
-    for (std::size_t s = 0; s < ids.size(); s++)
-    {
+    for (std::size_t s = 0; s < ids.size(); s++) {
         const GameObject* root = scene.Find(ids[s]);
-        if (root == nullptr || !collected.insert(root->id).second)
-        {
+        if (root == nullptr || !collected.insert(root->id).second) {
             continue;
         }
         const std::size_t startIdx = clipboard.size();
         clipboard.push_back(*root);
 
-        for (std::size_t i = startIdx; i < clipboard.size(); i++)
-        {
-            for (std::size_t c = 0; c < scene.objects.size(); c++)
-            {
+        for (std::size_t i = startIdx; i < clipboard.size(); i++) {
+            for (std::size_t c = 0; c < scene.objects.size(); c++) {
                 const GameObject& child = scene.objects[c];
-                if (child.parent == clipboard[i].id && collected.insert(child.id).second)
-                {
+                if (child.parent == clipboard[i].id && collected.insert(child.id).second) {
                     clipboard.push_back(child);
                 }
             }
@@ -1552,14 +1771,11 @@ void Editor::CopySelection()
     }
 }
 
-void Editor::PasteSelection()
-{
-    if (clipboard.empty())
-    {
+void Editor::PasteSelection() {
+    if (clipboard.empty()) {
         return;
     }
-    if (scene.objects.size() + clipboard.size() > 10000)
-    {
+    if (scene.objects.size() + clipboard.size() > 10000) {
         Log("Object limit reached.");
         return;
     }
@@ -1570,58 +1786,47 @@ void Editor::PasteSelection()
     std::vector<uint32_t> createdIds;
     std::vector<uint32_t> pastedRoots;
 
-    for (std::size_t i = 0; i < clipboard.size(); i++)
-    {
+    for (std::size_t i = 0; i < clipboard.size(); i++) {
         GameObject copy = clipboard[i];
         const uint32_t oldId = copy.id;
         const auto parentIt = idMap.find(copy.parent);
         const bool isRoot = (parentIt == idMap.end());
-        if (!isRoot)
-        {
+        if (!isRoot) {
             copy.parent = parentIt->second;
-        }
-        else
-        {
+        } else {
             // Top-level pasted root: offset slightly so it is immediately visible
             copy.transform.position += glm::vec3(0.5f, 0.0f, 0.5f);
             copy.name = (copy.name + " copy").substr(0, 127);
         }
 
-        if (copy.camera)
-        {
+        if (copy.camera) {
             copy.camera->main = false;
         }
 
         const uint32_t newId = scene.Add(std::move(copy));
         idMap[oldId] = newId;
         createdIds.push_back(newId);
-        if (isRoot)
-        {
+        if (isRoot) {
             pastedRoots.push_back(newId);
         }
     }
 
     multiSelection = pastedRoots;
     selected = pastedRoots.empty() ? 0 : pastedRoots.back();
-    for (std::size_t i = 0; i < createdIds.size(); i++)
-    {
+    for (std::size_t i = 0; i < createdIds.size(); i++) {
         SendObjectToCollab(createdIds[i]);
     }
 }
 
-void Editor::DeleteSelection()
-{
+void Editor::DeleteSelection() {
     const std::vector<uint32_t> ids = ActiveSelection();
-    if (ids.empty())
-    {
+    if (ids.empty()) {
         return;
     }
 
     std::vector<uint32_t> removable;
-    for (std::size_t i = 0; i < ids.size(); i++)
-    {
-        if (IsObjectLockedByOther(ids[i]))
-        {
+    for (std::size_t i = 0; i < ids.size(); i++) {
+        if (IsObjectLockedByOther(ids[i])) {
             const auto owner = CollabLockOwnerInfo(ids[i]);
             Log("Cannot delete: locked by " + (owner ? owner->name : std::string("another user")) + ".");
             continue;
@@ -1629,16 +1834,13 @@ void Editor::DeleteSelection()
         removable.push_back(ids[i]);
     }
 
-    if (removable.empty())
-    {
+    if (removable.empty()) {
         return;
     }
 
     Remember();
-    for (std::size_t i = 0; i < removable.size(); i++)
-    {
-        if (scene.Find(removable[i]) != nullptr)
-        {
+    for (std::size_t i = 0; i < removable.size(); i++) {
+        if (scene.Find(removable[i]) != nullptr) {
             scene.Remove(removable[i]);
             SendDeleteToCollab(removable[i]);
         }
@@ -1647,22 +1849,34 @@ void Editor::DeleteSelection()
 }
 
 void Editor::RestoreSceneView() {
-    if(!scene.view.hasCamera)return;
-    camera.position=scene.view.position;camera.yaw=scene.view.yaw;camera.pitch=scene.view.pitch;
-    camera.fov=scene.view.fov;camera.nearPlane=scene.view.nearPlane;camera.farPlane=scene.view.farPlane;
+    if (!scene.view.hasCamera)
+        return;
+    camera.position = scene.view.position;
+    camera.yaw = scene.view.yaw;
+    camera.pitch = scene.view.pitch;
+    camera.fov = scene.view.fov;
+    camera.nearPlane = scene.view.nearPlane;
+    camera.farPlane = scene.view.farPlane;
 }
+
 void Editor::FocusSelection() {
-    const auto* object=scene.Find(selected);if(!object)return;
-    const auto world=scene.WorldMatrix(selected);
-    glm::vec3 center(world[3]);float distance=3.f;
-    if(!object->mesh.empty()) {
-        const auto& mesh=assets.GetModel(object->mesh);
-        center=glm::vec3(world*glm::vec4((mesh.Min()+mesh.Max())*.5f,1));
-        const auto size=glm::vec3(glm::length(glm::vec3(world[0])),glm::length(glm::vec3(world[1])),glm::length(glm::vec3(world[2])));
-        distance=std::max(2.f,glm::length((mesh.Max()-mesh.Min())*size)*1.6f);
+    const auto* object = scene.Find(selected);
+    if (!object)
+        return;
+    const auto world = scene.WorldMatrix(selected);
+    glm::vec3 center(world[3]);
+    float distance = 3.f;
+    if (!object->mesh.empty()) {
+        const auto& mesh = assets.GetModel(object->mesh);
+        center = glm::vec3(world * glm::vec4((mesh.Min() + mesh.Max()) * .5f, 1));
+        const auto size = glm::vec3(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])),
+                                    glm::length(glm::vec3(world[2])));
+        distance = std::max(2.f, glm::length((mesh.Max() - mesh.Min()) * size) * 1.6f);
     }
-    camera.position=center-camera.Forward()*distance;camera.LookAt(center);
+    camera.position = center - camera.Forward() * distance;
+    camera.LookAt(center);
 }
+
 void Editor::StartPlay() {
     if (playing || IsLoading()) {
         return;
@@ -1675,35 +1889,36 @@ void Editor::StartPlay() {
 
     StartScriptBuild(true);
 }
+
 void Editor::PollScriptBuild() {
-    if(!scriptBuild.valid()||scriptBuild.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    if (!scriptBuild.valid() || scriptBuild.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
     try {
-        const auto file=scriptBuild.get();
+        const auto file = scriptBuild.get();
 
         const bool shouldEnterPlay = playRequested;
         playRequested = false;
-        if(LiveScripts::Sources(assets.Root()/"Scripts")!=buildingSources) {
+        if (LiveScripts::Sources(assets.Root() / "Scripts") != buildingSources) {
             std::filesystem::remove_all(file.parent_path());
             StartScriptBuild(shouldEnterPlay);
             return;
         }
         liveScripts.Load(file);
-        loadedSources=buildingSources;
+        loadedSources = buildingSources;
         failedSources.reset();
         Log("Scripts reloaded.");
-        if (shouldEnterPlay)
-        {
+        if (shouldEnterPlay) {
             EnterPlay();
         }
-        
-    }catch(const std::exception& e)
-    {
+
+    } catch (const std::exception& e) {
         playRequested = false;
         failedSources = buildingSources;
         Log(e.what());
         ImGui::SetWindowFocus("###Console");
     }
 }
+
 void Editor::StartScriptBuild(bool enterPlay) {
     if (playing || IsLoading() || scriptBuild.valid()) {
         return;
@@ -1736,9 +1951,10 @@ void Editor::StartScriptBuild(bool enterPlay) {
         EnterPlay();
     }
 }
-void Editor::PollScriptWatch(float dt)
-{
-    if (playing || IsLoading() || scriptBuild.valid() || !interactiveLoading) return;
+
+void Editor::PollScriptWatch(float dt) {
+    if (playing || IsLoading() || scriptBuild.valid() || !interactiveLoading)
+        return;
 
     if (!loadedSources && !failedSources) {
         StartScriptBuild(false);
@@ -1752,27 +1968,58 @@ void Editor::PollScriptWatch(float dt)
 
     try {
         const LiveScripts::Stamp current = LiveScripts::Sources(assets.Root() / "Scripts");
-        if ((!loadedSources || *loadedSources != current) &&
-            (!failedSources || *failedSources != current)) {
+        if ((!loadedSources || *loadedSources != current) && (!failedSources || *failedSources != current)) {
             StartScriptBuild(false);
         }
-    }
-    catch (const std::exception&) {
+    } catch (const std::exception&) {
     }
 }
+
 void Editor::SetupPlaySceneObjects() {
     scriptRunner.Clear();
+    animators.clear();
+    skinPalettes.clear();
 
     physicsAccumulator = 0.0f;
     physicsWorld.BuildFromScene(playScene);
     Physics::SetActiveWorld(&physicsWorld);
 
-    for(const GameObject& object : playScene.objects) {
-        for(const std::string& name : object.scripts) {
-            const auto& types=liveScripts.Types();
-            const auto type=types.find(name);
+    for (const GameObject& object : playScene.objects) {
+        if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
+            object.animator && object.animator->enabled) {
+            const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
+            if (asset) {
+                AnimatorInstance inst;
+                const std::string clip = !object.animator->clipName.empty()
+                                             ? object.animator->clipName
+                                             : (!asset->clips.empty() ? asset->clips.front().name : std::string{});
+                if (!clip.empty()) {
+                    if (object.animator->playing) {
+                        inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
+                        if (object.animator->currentTime > 0.0f) {
+                            inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime,
+                                                object.animator->loop);
+                            inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
+                        }
+                    } else {
+                        inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
+                    }
+                    skinPalettes[object.id] = inst.GetSkinMatrices();
+                }
+                animators.emplace(object.id, std::move(inst));
+            }
+        }
+    }
 
-            if(type==types.end()) { Log("Script not compiled: "+name); continue; }
+    for (const GameObject& object : playScene.objects) {
+        for (const std::string& name : object.scripts) {
+            const auto& types = liveScripts.Types();
+            const auto type = types.find(name);
+
+            if (type == types.end()) {
+                Log("Script not compiled: " + name);
+                continue;
+            }
             std::unique_ptr instance = type->second(ScriptGameObject(playScene, object.id));
 
             const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(name);
@@ -1784,16 +2031,23 @@ void Editor::SetupPlaySceneObjects() {
         }
     }
 
-    const GameObject* chosen=nullptr;
-    for(const auto& object:playScene.objects)
-        if(object.camera&&object.camera->enabled&&playScene.IsVisible(object.id)&&(!chosen||object.camera->main)){chosen=&object;if(object.camera->main)break;}
-    playCameraId=chosen?chosen->id:0;
-    if(chosen) {
-        const auto world=playScene.WorldMatrix(chosen->id);
-        camera.position=glm::vec3(world[3]);
-        camera.LookAt(camera.position+glm::normalize(glm::mat3(world)*glm::vec3(0,0,-1)));
-        camera.fov=chosen->camera->fov;camera.nearPlane=chosen->camera->nearPlane;
-        camera.farPlane=chosen->camera->farPlane;camera.speed=chosen->camera->moveSpeed;
+    const GameObject* chosen = nullptr;
+    for (const auto& object : playScene.objects)
+        if (object.camera && object.camera->enabled && playScene.IsVisible(object.id) &&
+            (!chosen || object.camera->main)) {
+            chosen = &object;
+            if (object.camera->main)
+                break;
+        }
+    playCameraId = chosen ? chosen->id : 0;
+    if (chosen) {
+        const auto world = playScene.WorldMatrix(chosen->id);
+        camera.position = glm::vec3(world[3]);
+        camera.LookAt(camera.position + glm::normalize(glm::mat3(world) * glm::vec3(0, 0, -1)));
+        camera.fov = chosen->camera->fov;
+        camera.nearPlane = chosen->camera->nearPlane;
+        camera.farPlane = chosen->camera->farPlane;
+        camera.speed = chosen->camera->moveSpeed;
     }
 }
 
@@ -1810,48 +2064,60 @@ void Editor::OnPlaySceneLoaded(void* userData) {
 }
 
 void Editor::EnterPlay() {
-    playScene=scene;editCamera=camera;playing=true;paused=false;
+    playScene = scene;
+    editCamera = camera;
+    playing = true;
+    paused = false;
     scriptInput.Reset();
     SceneManager::Bind(&playScene, assets.Root(), &Editor::OnPlaySceneLoaded, this);
     SceneManager::SetActiveSceneName(scenePath.stem().string().c_str());
     SetupPlaySceneObjects();
 
     const GameObject* chosen = playScene.Find(playCameraId);
-    if(chosen&&chosen->player&&chosen->player->enabled) {
-        if(interactiveLoading) {
-            physicsProgress=std::make_shared<PhysicsBuildProgress>();
-            pendingPlayer=std::async(std::launch::async,[snapshot=playScene,root=assets.Root(),id=chosen->id,progress=physicsProgress] {
-                return std::make_unique<PlayerController>(snapshot,root,id,progress);
+    if (chosen && chosen->player && chosen->player->enabled) {
+        if (interactiveLoading) {
+            physicsProgress = std::make_shared<PhysicsBuildProgress>();
+            pendingPlayer = std::async(std::launch::async, [snapshot = playScene, root = assets.Root(), id = chosen->id,
+                                                            progress = physicsProgress] {
+                return std::make_unique<PlayerController>(snapshot, root, id, progress);
             });
             return;
         }
         try {
-            playerController=std::make_unique<PlayerController>(playScene,assets.Root(),chosen->id);
+            playerController = std::make_unique<PlayerController>(playScene, assets.Root(), chosen->id);
             FinishPlayer();
-        }catch(const std::exception& e){playing=false;playScene=Scene{};camera=editCamera;Log(e.what());return;}
-    }else Log("Play: hold the right mouse button and use WASD to move. F toggles the flashlight.");
+        } catch (const std::exception& e) {
+            playing = false;
+            playScene = Scene{};
+            camera = editCamera;
+            Log(e.what());
+            return;
+        }
+    } else
+        Log("Play: hold the right mouse button and use WASD to move. F toggles the flashlight.");
 }
 
 void Editor::FinishPlayer() {
-    camera.position=playerController->Eye();camera.nearPlane=.05f;
+    camera.position = playerController->Eye();
+    camera.nearPlane = .05f;
     Log("Click the scene to play. WASD moves, Space jumps, Ctrl crouches and Shift walks. Esc releases the mouse.");
 }
 
-void Editor::StopPlay()
-{
+void Editor::StopPlay() {
     scriptInput.Reset();
     Debug::ClearDraw();
     SceneManager::Unbind();
     Physics::SetActiveWorld(nullptr);
     physicsWorld.Clear();
     physicsAccumulator = 0.0f;
+    animators.clear();
+    skinPalettes.clear();
     scriptInput.ClearAllActions();
     inputReader.ResetMouse();
     playRequested = false;
     CancelPlayerBuild();
     scriptRunner.Clear();
-    if (!playing)
-    {
+    if (!playing) {
         SyncCursorLock();
         return;
     }
@@ -1866,10 +2132,11 @@ void Editor::StopPlay()
     playScene = Scene{};
 }
 
-void Editor::TickPlay(float dt)
-{
-    if (!playing || pendingPlayer.valid()) return;
-    if (paused && !stepOneFrame) return;
+void Editor::TickPlay(float dt) {
+    if (!playing || pendingPlayer.valid())
+        return;
+    if (paused && !stepOneFrame)
+        return;
 
     // Step by a deterministic fixed timestep when frame-stepping while paused
     const float stepDt = stepOneFrame ? Time::FixedDeltaTime() : dt;
@@ -1885,95 +2152,170 @@ void Editor::TickPlay(float dt)
 
     // Step Jolt PhysicsWorld  fixed capped at 8 substeps to prevent spiral of death
     const float fixedStep = Time::FixedDeltaTime();
-    if (fixedStep > 0.0f && stepDt > 0.0f)
-    {
+    if (fixedStep > 0.0f && stepDt > 0.0f) {
         physicsAccumulator += stepDt;
         int steps = 0;
-        while (physicsAccumulator >= fixedStep && steps < 8)
-        {
-            physicsWorld.Step(playScene, fixedStep);
+        while (physicsAccumulator >= fixedStep && steps < 8) {
+            physicsWorld.Step(playScene, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             steps++;
         }
     }
 
     playScene.UpdateDayNight(stepDt);
-    if (playerController)
-    {
+
+    // Advance skeletal animations during Play Mode
+    for (GameObject& object : playScene.objects) {
+        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
+            continue;
+        if (!object.animator || !object.animator->enabled)
+            continue;
+        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
+        if (!asset)
+            continue;
+
+        AnimatorInstance& inst = animators[object.id];
+        if (!object.animator->clipName.empty() && inst.CurrentClip() != object.animator->clipName &&
+            object.animator->playing) {
+            inst.Play(object.animator->clipName.c_str(), object.animator->loop, object.animator->speed);
+        }
+        if (object.animator->playing) {
+            inst.Update(*asset, object.animator->timeChannel, 1.0f);
+            object.animator->currentTime = inst.CurrentTime();
+        } else if (!object.animator->clipName.empty()) {
+            inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
+                                object.animator->loop);
+        }
+        skinPalettes[object.id] = inst.GetSkinMatrices();
+    }
+    if (playerController) {
         playerController->Update(stepDt, playerInput);
         playerInput.jumpPressed = false;
         camera.position = playerController->Eye();
     }
-    if (const auto* object = playScene.Find(playCameraId))
-    {
+    if (const auto* object = playScene.Find(playCameraId)) {
         const auto current = playScene.WorldMatrix(object->id);
         Transform world;
         world.position = playerController ? playerController->Feet() : camera.position;
-        world.rotation = DirectionToRotation(playerController ? glm::vec3(camera.Forward().x, 0, camera.Forward().z) : camera.Forward());
-        world.scale = { glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])), glm::length(glm::vec3(current[2])) };
+        world.rotation = DirectionToRotation(playerController ? glm::vec3(camera.Forward().x, 0, camera.Forward().z)
+                                                              : camera.Forward());
+        world.scale = {glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])),
+                       glm::length(glm::vec3(current[2]))};
         playScene.SetWorldMatrix(object->id, world.Matrix());
     }
 }
 
 void Editor::ToggleFlashlight() {
-    auto& target=playing?playScene:scene;
-    bool available=false;
-    for(auto& object:target.objects)
-        if(object.light&&object.light->type==LightType::Spot&&object.light->followCamera){available=true;break;}
-    if(!available)return;
-    if(!playing)Remember();
-    for(auto& object:target.objects)
-        if(object.light&&object.light->type==LightType::Spot&&object.light->followCamera)object.light->enabled=!object.light->enabled;
+    auto& target = playing ? playScene : scene;
+    bool available = false;
+    for (auto& object : target.objects)
+        if (object.light && object.light->type == LightType::Spot && object.light->followCamera) {
+            available = true;
+            break;
+        }
+    if (!available)
+        return;
+    if (!playing)
+        Remember();
+    for (auto& object : target.objects)
+        if (object.light && object.light->type == LightType::Spot && object.light->followCamera)
+            object.light->enabled = !object.light->enabled;
 }
+
 uint32_t Editor::CreateLight(LightType type) {
-    if(scene.objects.size()>=10000){Log("Object limit reached.");return 0;}
-    Remember();GameObject object;object.mesh.clear();object.light=LightComponent{};object.light->type=type;
-    object.name=type==LightType::Directional?"Directional Light":type==LightType::Point?"Point Light":"Spot Light";
-    object.transform.position=camera.position+camera.Forward()*3.f;
-    object.transform.rotation=DirectionToRotation(camera.Forward());
-    selected=scene.Add(std::move(object));
+    if (scene.objects.size() >= 10000) {
+        Log("Object limit reached.");
+        return 0;
+    }
+    Remember();
+    GameObject object;
+    object.mesh.clear();
+    object.light = LightComponent{};
+    object.light->type = type;
+    object.name = type == LightType::Directional ? "Directional Light"
+                  : type == LightType::Point     ? "Point Light"
+                                                 : "Spot Light";
+    object.transform.position = camera.position + camera.Forward() * 3.f;
+    object.transform.rotation = DirectionToRotation(camera.Forward());
+    selected = scene.Add(std::move(object));
     SendObjectToCollab(selected);
     return selected;
 }
+
 void Editor::SaveScene() {
     try {
-        scenePath=assets.Root()/"Assets/Scenes"/(SafeName(sceneName)+".zealscene");
-        scene.view.hasCamera=true;scene.view.position=camera.position;
-        scene.view.yaw=camera.yaw;scene.view.pitch=camera.pitch;scene.view.fov=camera.fov;
-        scene.view.nearPlane=camera.nearPlane;scene.view.farPlane=camera.farPlane;
-        scene.Save(scenePath);dirty=false;assets.Scan();CaptureActiveSceneThumbnail();Log("Scene saved: "+scenePath.filename().string());
-    } catch(const std::exception& e){Log(e.what());}
+        scenePath = assets.Root() / "Assets/Scenes" / (SafeName(sceneName) + ".zealscene");
+        scene.view.hasCamera = true;
+        scene.view.position = camera.position;
+        scene.view.yaw = camera.yaw;
+        scene.view.pitch = camera.pitch;
+        scene.view.fov = camera.fov;
+        scene.view.nearPlane = camera.nearPlane;
+        scene.view.farPlane = camera.farPlane;
+        scene.Save(scenePath);
+        dirty = false;
+        assets.Scan();
+        CaptureActiveSceneThumbnail();
+        Log("Scene saved: " + scenePath.filename().string());
+    } catch (const std::exception& e) {
+        Log(e.what());
+    }
 }
+
 void Editor::OpenScene(const std::filesystem::path& path) {
-    if(dirty){pendingPath=path;pendingNewScene=false;pendingClose=false;confirmSceneChange=true;return;}
-    ReplaceScene(path,false);
+    if (dirty) {
+        pendingPath = path;
+        pendingNewScene = false;
+        pendingClose = false;
+        confirmSceneChange = true;
+        return;
+    }
+    ReplaceScene(path, false);
 }
-void Editor::ReplaceScene(const std::filesystem::path& path,bool empty) {
+
+void Editor::ReplaceScene(const std::filesystem::path& path, bool empty) {
     try {
-        auto loaded=empty?Scene{}:Scene::Load(path);
-        Remember();scene=std::move(loaded);selected=0;sceneThumbCaptured=false;
-        preloadNeeded=interactiveLoading;loadCancelled=false;
-        if(empty){Zeal::Platform::CopyString(sceneName,"Untitled");dirty=true;}
-        else {
-            scenePath=path;const auto name=path.stem().string();Zeal::Platform::CopyString(sceneName,name);
+        auto loaded = empty ? Scene{} : Scene::Load(path);
+        Remember();
+        scene = std::move(loaded);
+        selected = 0;
+        sceneThumbCaptured = false;
+        preloadNeeded = interactiveLoading;
+        loadCancelled = false;
+        if (empty) {
+            Zeal::Platform::CopyString(sceneName, "Untitled");
+            dirty = true;
+        } else {
+            scenePath = path;
+            const auto name = path.stem().string();
+            Zeal::Platform::CopyString(sceneName, name);
             RestoreSceneView();
-            if(!scene.objects.empty())selected=scene.objects.front().id;
-            dirty=false;Log("Scene opened: "+path.filename().string());
+            if (!scene.objects.empty())
+                selected = scene.objects.front().id;
+            dirty = false;
+            Log("Scene opened: " + path.filename().string());
         }
         SendSceneSnapshotToCollab();
-    }catch(const std::exception& e){Log(e.what());}
+    } catch (const std::exception& e) {
+        Log(e.what());
+    }
 }
+
 void Editor::RequestClose() {
     pendingProject.reset();
     pendingProjectFolder.clear();
     projectChangeApproved = false;
     ReleasePlayerInput();
     StopPlay();
-    if(!dirty)closeApproved=true;
-    else {pendingClose=true;confirmSceneChange=true;}
+    if (!dirty)
+        closeApproved = true;
+    else {
+        pendingClose = true;
+        confirmSceneChange = true;
+    }
 }
-void Editor::RequestProjectChange(const std::filesystem::path& file)
-{
+
+void Editor::RequestProjectChange(const std::filesystem::path& file) {
     pendingProject = Project::Open(file);
     pendingProjectFolder.clear();
     pendingClose = false;
@@ -1981,8 +2323,7 @@ void Editor::RequestProjectChange(const std::filesystem::path& file)
     confirmSceneChange = dirty;
 }
 
-void Editor::RequestNewProject(const std::filesystem::path& folder)
-{
+void Editor::RequestNewProject(const std::filesystem::path& folder) {
     pendingProjectFolder = folder;
     pendingProject.reset();
     pendingClose = false;
@@ -1990,9 +2331,9 @@ void Editor::RequestNewProject(const std::filesystem::path& folder)
     confirmSceneChange = dirty;
 }
 
-std::optional<Project> Editor::TakeApprovedProject()
-{
-    if (!projectChangeApproved) return std::nullopt;
+std::optional<Project> Editor::TakeApprovedProject() {
+    if (!projectChangeApproved)
+        return std::nullopt;
 
     projectChangeApproved = false;
     if (!pendingProjectFolder.empty()) {
@@ -2009,8 +2350,7 @@ std::optional<Project> Editor::TakeApprovedProject()
     return std::exchange(pendingProject, std::nullopt);
 }
 
-bool Editor::ResolveSceneChange(SceneChangeChoice choice)
-{
+bool Editor::ResolveSceneChange(SceneChangeChoice choice) {
     if (choice == SceneChangeChoice::Cancel) {
         pendingProject.reset();
         pendingProjectFolder.clear();
@@ -2020,7 +2360,8 @@ bool Editor::ResolveSceneChange(SceneChangeChoice choice)
 
     if (choice == SceneChangeChoice::Save) {
         SaveScene();
-        if (dirty) return false;
+        if (dirty)
+            return false;
     }
 
     if (pendingProject || !pendingProjectFolder.empty()) {
@@ -2034,11 +2375,15 @@ bool Editor::ResolveSceneChange(SceneChangeChoice choice)
 }
 
 void Editor::SceneChangeDialog() {
-    if(confirmSceneChange){ImGui::OpenPopup("Unsaved Changes");confirmSceneChange=false;}
-    if(ImGui::BeginPopupModal("Unsaved Changes",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (confirmSceneChange) {
+        ImGui::OpenPopup("Unsaved Changes");
+        confirmSceneChange = false;
+    }
+    if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Save changes to the current scene before continuing?");
-        if(RebelUI::Button("Save and Continue")) {
-            if (ResolveSceneChange(SceneChangeChoice::Save)) ImGui::CloseCurrentPopup();
+        if (RebelUI::Button("Save and Continue")) {
+            if (ResolveSceneChange(SceneChangeChoice::Save))
+                ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (RebelUI::Button("Discard Changes", {}, RebelUI::Kind::Destructive)) {
@@ -2053,29 +2398,32 @@ void Editor::SceneChangeDialog() {
         ImGui::EndPopup();
     }
 }
+
 void Editor::SavePrefab() {
-    const auto* o=scene.Find(selected);if(!o)return;
+    const auto* o = scene.Find(selected);
+    if (!o)
+        return;
     try {
-        const auto path=assets.Root()/"Assets/Prefabs"/(SafeName(prefabName)+".prefab");
+        const auto path = assets.Root() / "Assets/Prefabs" / (SafeName(prefabName) + ".prefab");
         scene.SavePrefabSubtree(o->id, path);
-        assets.Scan();Log("Prefab saved: "+path.filename().string());
-    } catch(const std::exception& e){Log(e.what());}
+        assets.Scan();
+        Log("Prefab saved: " + path.filename().string());
+    } catch (const std::exception& e) {
+        Log(e.what());
+    }
 }
 
-void Editor::AddPrefab(const std::string& key,const glm::vec3& point) {
-    try
-    {
+void Editor::AddPrefab(const std::string& key, const glm::vec3& point) {
+    try {
         const PrefabAsset prefab = Scene::LoadPrefabAsset(assets.Path(key));
-        if (prefab.objects.empty())
-        {
+        if (prefab.objects.empty()) {
             return;
         }
 
         const GameObject& root = prefab.objects[0];
         glm::vec3 spawnPos = point;
 
-        if (!root.mesh.empty())
-        {
+        if (!root.mesh.empty()) {
             const Model& mesh = assets.GetModel(root.mesh);
             Transform shape = root.transform;
             shape.position = glm::vec3(0.0f);
@@ -2083,12 +2431,10 @@ void Editor::AddPrefab(const std::string& key,const glm::vec3& point) {
 
             glm::vec3 minimum(1e30f);
             glm::vec3 maximum(-1e30f);
-            for (int corner = 0; corner < 8; ++corner)
-            {
-                const glm::vec3 p(
-                    (corner & 1) ? mesh.Max().x : mesh.Min().x,
-                    (corner & 2) ? mesh.Max().y : mesh.Min().y,
-                    (corner & 4) ? mesh.Max().z : mesh.Min().z);
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec3 p((corner & 1) ? mesh.Max().x : mesh.Min().x,
+                                  (corner & 2) ? mesh.Max().y : mesh.Min().y,
+                                  (corner & 4) ? mesh.Max().z : mesh.Min().z);
                 const glm::vec3 transformed = glm::vec3(matrix * glm::vec4(p, 1.0f));
                 minimum = glm::min(minimum, transformed);
                 maximum = glm::max(maximum, transformed);
@@ -2102,163 +2448,221 @@ void Editor::AddPrefab(const std::string& key,const glm::vec3& point) {
 
         selected = scene.InstantiatePrefab(prefab, spawnPos);
 
-        if (prefab.objects.size() > 1)
-        {
+        if (prefab.objects.size() > 1) {
             SendSceneSnapshotToCollab();
-        }
-        else
-        {
+        } else {
             SendObjectToCollab(selected);
         }
-    }
-    catch (const std::exception& e)
-    {
+    } catch (const std::exception& e) {
         Log(e.what());
     }
 }
+
 void Editor::Shell() {
     using namespace ZealUI;
     const auto pal = BuildPalette();
     auto& prefs = Preferences();
 
-    const auto* viewport=ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->WorkPos);ImGui::SetNextWindowSize(viewport->WorkSize);
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::SetNextWindowViewport(viewport->ID);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
-    ImGui::Begin("Workspace",nullptr,ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoTitleBar|
-        ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|
-        ImGuiWindowFlags_NoBringToFrontOnFocus|ImGuiWindowFlags_NoNavFocus|ImGuiWindowFlags_MenuBar);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    ImGui::Begin("Workspace", nullptr,
+                 ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_MenuBar);
     ImGui::PopStyleVar();
-    ImGui::BeginDisabled(playing||IsLoading());
-    if(ImGui::BeginMenuBar()) {
+    ImGui::BeginDisabled(playing || IsLoading());
+    if (ImGui::BeginMenuBar()) {
         // Brand pill with crisp Z icon + ZEAL ENGINE
-        const auto p=ImGui::GetCursorScreenPos();auto* draw=ImGui::GetWindowDrawList();
+        const auto p = ImGui::GetCursorScreenPos();
+        auto* draw = ImGui::GetWindowDrawList();
         const float pillH = 22.0f;
         const float pillW = 132.0f;
         const float py = p.y + (ImGui::GetFrameHeight() - pillH) * 0.5f;
-        draw->AddRectFilled({p.x + 2.0f, py}, {p.x + 2.0f + pillW, py + pillH}, ImGui::GetColorU32(pal.accent), pillH * 0.5f);
-        RebelUI::DrawIcon(*draw, RebelUI::Icon::Zeal, {p.x + 16.0f, py + pillH * 0.5f}, 11.0f, IM_COL32(255, 255, 255, 255));
+        draw->AddRectFilled({p.x + 2.0f, py}, {p.x + 2.0f + pillW, py + pillH}, ImGui::GetColorU32(pal.accent),
+                            pillH * 0.5f);
+        RebelUI::DrawIcon(*draw, RebelUI::Icon::Zeal, {p.x + 16.0f, py + pillH * 0.5f}, 11.0f,
+                          IM_COL32(255, 255, 255, 255));
         draw->AddText(BoldFont(), 13.5f, {p.x + 27.0f, py + 4.0f}, IM_COL32(255, 255, 255, 255), "ZEAL ENGINE");
         ImGui::Dummy({pillW + 10.0f, ImGui::GetFrameHeight()});
 
-        if(ImGui::BeginMenu(TR("File", "Archivo"))) {
-            if (ImGui::MenuItem(TR("New Project...", "Nuevo proyecto...")))
-            {
+        if (ImGui::BeginMenu(TR("File", "Archivo"))) {
+            if (ImGui::MenuItem(TR("New Project...", "Nuevo proyecto..."))) {
                 std::string dialogError;
-                const auto selection = Zeal::Platform::ShowSaveFileDialog(
-                    "New Zeal Project - choose a parent folder and project name",
-                    {"Zeal Projects (*.zeal)", "*.zeal"},
-                    "zeal",
-                    &dialogError);
+                const auto selection =
+                    Zeal::Platform::ShowSaveFileDialog("New Zeal Project - choose a parent folder and project name",
+                                                       {"Zeal Projects (*.zeal)", "*.zeal"}, "zeal", &dialogError);
                 if (selection) {
-                    const std::filesystem::path name = selection->extension() == ".zeal" ? selection->stem() : selection->filename();
+                    const std::filesystem::path name =
+                        selection->extension() == ".zeal" ? selection->stem() : selection->filename();
                     RequestNewProject(selection->parent_path() / name);
                 } else if (!dialogError.empty()) {
                     Log("Could not open the new project dialog: " + dialogError);
                 }
             }
-            if (ImGui::MenuItem(TR("Open Project...", "Abrir proyecto...")))
-            {
+            if (ImGui::MenuItem(TR("Open Project...", "Abrir proyecto..."))) {
                 std::string dialogError;
                 const auto selection = Zeal::Platform::ShowOpenFileDialog(
-                    "Open Zeal Project",
-                    {"Zeal Projects (*.zeal)", "*.zeal"},
-                    &dialogError);
-                if (selection)
-                {
-                    try { RequestProjectChange(*selection); }
-                    catch (const std::exception& error) { Log(error.what()); }
-                }
-                else if (!dialogError.empty())
-                {
+                    "Open Zeal Project", {"Zeal Projects (*.zeal)", "*.zeal"}, &dialogError);
+                if (selection) {
+                    try {
+                        RequestProjectChange(*selection);
+                    } catch (const std::exception& error) {
+                        Log(error.what());
+                    }
+                } else if (!dialogError.empty()) {
                     Log("Could not open the project picker: " + dialogError);
                 }
             }
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Save Scene", "Guardar escena"),"Ctrl+S"))SaveScene();
-            if(ImGui::MenuItem(TR("Browse Scenes", "Ver escenas"))){assetTab=4;ImGui::SetWindowFocus("###Assets");}
-            if(ImGui::MenuItem(TR("New Scene", "Nueva escena"))) {
-                if(dirty){pendingNewScene=true;pendingClose=false;pendingPath.clear();confirmSceneChange=true;}
-                else ReplaceScene({},true);
+            if (ImGui::MenuItem(TR("Save Scene", "Guardar escena"), "Ctrl+S"))
+                SaveScene();
+            if (ImGui::MenuItem(TR("Browse Scenes", "Ver escenas"))) {
+                assetTab = 4;
+                ImGui::SetWindowFocus("###Assets");
+            }
+            if (ImGui::MenuItem(TR("New Scene", "Nueva escena"))) {
+                if (dirty) {
+                    pendingNewScene = true;
+                    pendingClose = false;
+                    pendingPath.clear();
+                    confirmSceneChange = true;
+                } else
+                    ReplaceScene({}, true);
             }
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu(TR("Edit", "Editar"))) {
+        if (ImGui::BeginMenu(TR("Edit", "Editar"))) {
             if (ImGui::BeginMenu(TR("External Code Editor", "Editor de código externo"))) {
                 if (!prefs.externalCodeEditor.empty()) {
-                    ImGui::TextDisabled("%s", std::filesystem::u8path(prefs.externalCodeEditor).filename().u8string().c_str());
+                    ImGui::TextDisabled(
+                        "%s", std::filesystem::u8path(prefs.externalCodeEditor).filename().u8string().c_str());
                 }
-                if (ImGui::MenuItem(TR("System Default", "Predeterminado del sistema"), nullptr, prefs.externalCodeEditor.empty()) &&
+                if (ImGui::MenuItem(TR("System Default", "Predeterminado del sistema"), nullptr,
+                                    prefs.externalCodeEditor.empty()) &&
                     !prefs.externalCodeEditor.empty()) {
                     prefs.externalCodeEditor.clear();
-                    if (!prefs.Save()) Log("Could not reset the code editor preference.");
+                    if (!prefs.Save())
+                        Log("Could not reset the code editor preference.");
                 }
                 if (ImGui::MenuItem(TR("Choose Application...", "Elegir aplicación..."))) {
-                    const auto selection = Zeal::Platform::ShowOpenFileDialog(
-                        "Choose a code editor",
+                    const auto selection = Zeal::Platform::ShowOpenFileDialog("Choose a code editor",
 #if defined(_WIN32)
-                        {"Applications (*.exe)", "*.exe"}
+                                                                              {"Applications (*.exe)", "*.exe"}
 #else
-                        {"All Files (*)", "*"}
+                                                                              {"All Files (*)", "*"}
 #endif
                     );
                     if (selection) {
                         prefs.externalCodeEditor = selection->u8string();
-                        if (!prefs.Save()) Log("Could not save the code editor preference.");
+                        if (!prefs.Save())
+                            Log("Could not save the code editor preference.");
                     }
                 }
                 ImGui::EndMenu();
             }
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Undo", "Deshacer"),"Ctrl+Z",false,!undo.empty()))Undo();
-            if(ImGui::MenuItem(TR("Redo", "Rehacer"),"Ctrl+Y",false,!redo.empty()))Redo();
+            if (ImGui::MenuItem(TR("Undo", "Deshacer"), "Ctrl+Z", false, !undo.empty()))
+                Undo();
+            if (ImGui::MenuItem(TR("Redo", "Rehacer"), "Ctrl+Y", false, !redo.empty()))
+                Redo();
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Duplicate", "Duplicar"),"Ctrl+D",false,selected!=0))DuplicateSelection();
-            if(ImGui::MenuItem(TR("Delete", "Eliminar"),"Del",false,selected!=0))DeleteSelection();
+            if (ImGui::MenuItem(TR("Duplicate", "Duplicar"), "Ctrl+D", false, selected != 0))
+                DuplicateSelection();
+            if (ImGui::MenuItem(TR("Delete", "Eliminar"), "Del", false, selected != 0))
+                DeleteSelection();
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu(TR("View", "Vista"))) {
-            bool grid=scene.view.showGrid;
-            if(ImGui::MenuItem(TR("Show Grid", "Mostrar rejilla"),nullptr,&grid)){Remember();scene.view.showGrid=grid;}
-            bool highlight=scene.view.highlightSelection;
-            if(ImGui::MenuItem(TR("Highlight Selection", "Resaltar selección"),nullptr,&highlight)){Remember();scene.view.highlightSelection=highlight;}
-            ImGui::MenuItem(TR("Show Selected Collider", "Mostrar collider seleccionado"),nullptr,&showColliders);
+        if (ImGui::BeginMenu(TR("View", "Vista"))) {
+            bool grid = scene.view.showGrid;
+            if (ImGui::MenuItem(TR("Show Grid", "Mostrar rejilla"), nullptr, &grid)) {
+                Remember();
+                scene.view.showGrid = grid;
+            }
+            bool highlight = scene.view.highlightSelection;
+            if (ImGui::MenuItem(TR("Highlight Selection", "Resaltar selección"), nullptr, &highlight)) {
+                Remember();
+                scene.view.highlightSelection = highlight;
+            }
+            ImGui::MenuItem(TR("Show Selected Collider", "Mostrar collider seleccionado"), nullptr, &showColliders);
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Frame Selection", "Enfocar selección"),"F"))FocusSelection();
-            if(ImGui::MenuItem(TR("Reset Panel Layout", "Restablecer diseño")))resetLayout=true;
+            if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección"), "F"))
+                FocusSelection();
+            if (ImGui::MenuItem(TR("Reset Panel Layout", "Restablecer diseño")))
+                resetLayout = true;
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu(TR("Assets", "Recursos"))) {
-            if(ImGui::MenuItem(TR("Refresh Assets", "Actualizar recursos"))){assets.Scan();ClearThumbnails();}
+        if (ImGui::BeginMenu(TR("Assets", "Recursos"))) {
+            if (ImGui::MenuItem(TR("Refresh Assets", "Actualizar recursos"))) {
+                assets.Scan();
+                ClearThumbnails();
+            }
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("All Assets", "Todos los recursos"))){assetTab=0;ImGui::SetWindowFocus("###Assets");}
-            if(ImGui::MenuItem(TR("Browse Models", "Ver modelos"))){assetTab=1;ImGui::SetWindowFocus("###Assets");}
-            if(ImGui::MenuItem(TR("Browse Textures", "Ver texturas"))){assetTab=2;ImGui::SetWindowFocus("###Assets");}
-            if(ImGui::MenuItem(TR("Browse Prefabs", "Ver prefabs"))){assetTab=3;ImGui::SetWindowFocus("###Assets");}
-            if(ImGui::MenuItem(TR("Browse Scenes", "Ver escenas"))){assetTab=4;ImGui::SetWindowFocus("###Assets");}
-            if(ImGui::MenuItem(TR("Browse Scripts", "Ver scripts"))){assetTab=5;ImGui::SetWindowFocus("###Assets");}
+            if (ImGui::MenuItem(TR("All Assets", "Todos los recursos"))) {
+                assetTab = 0;
+                ImGui::SetWindowFocus("###Assets");
+            }
+            if (ImGui::MenuItem(TR("Browse Models", "Ver modelos"))) {
+                assetTab = 1;
+                ImGui::SetWindowFocus("###Assets");
+            }
+            if (ImGui::MenuItem(TR("Browse Textures", "Ver texturas"))) {
+                assetTab = 2;
+                ImGui::SetWindowFocus("###Assets");
+            }
+            if (ImGui::MenuItem(TR("Browse Prefabs", "Ver prefabs"))) {
+                assetTab = 3;
+                ImGui::SetWindowFocus("###Assets");
+            }
+            if (ImGui::MenuItem(TR("Browse Scenes", "Ver escenas"))) {
+                assetTab = 4;
+                ImGui::SetWindowFocus("###Assets");
+            }
+            if (ImGui::MenuItem(TR("Browse Scripts", "Ver scripts"))) {
+                assetTab = 5;
+                ImGui::SetWindowFocus("###Assets");
+            }
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu(TR("GameObject", "Objeto"))) {
-            if(ImGui::MenuItem(TR("Create Cube", "Crear cubo"))){Remember();AddMesh("builtin:cube",{0,0,0});}
-            if(ImGui::MenuItem(TR("Create Player FPS", "Crear jugador FPS")))CreatePlayer();
+        if (ImGui::BeginMenu(TR("GameObject", "Objeto"))) {
+            if (ImGui::MenuItem(TR("Create Cube", "Crear cubo"))) {
+                Remember();
+                AddMesh("builtin:cube", {0, 0, 0});
+            }
+            if (ImGui::MenuItem(TR("Create Player FPS", "Crear jugador FPS")))
+                CreatePlayer();
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Create Directional Light", "Crear luz direccional")))CreateLight(LightType::Directional);
-            if(ImGui::MenuItem(TR("Create Point Light", "Crear luz puntual")))CreateLight(LightType::Point);
-            if(ImGui::MenuItem(TR("Create Spot Light", "Crear foco (Spot)")))CreateLight(LightType::Spot);
+            if (ImGui::MenuItem(TR("Create Directional Light", "Crear luz direccional")))
+                CreateLight(LightType::Directional);
+            if (ImGui::MenuItem(TR("Create Point Light", "Crear luz puntual")))
+                CreateLight(LightType::Point);
+            if (ImGui::MenuItem(TR("Create Spot Light", "Crear foco (Spot)")))
+                CreateLight(LightType::Spot);
             ImGui::Separator();
-            if(ImGui::MenuItem(TR("Create Empty Object", "Crear objeto vacío"))){Remember();GameObject o;o.name="Empty Object";o.mesh.clear();selected=scene.Add(o);SendObjectToCollab(selected);}
+            if (ImGui::MenuItem(TR("Create Empty Object", "Crear objeto vacío"))) {
+                Remember();
+                GameObject o;
+                o.name = "Empty Object";
+                o.mesh.clear();
+                selected = scene.Add(o);
+                SendObjectToCollab(selected);
+            }
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu(TR("Preferences", "Preferencias"))) {
-            if (ImGui::MenuItem(TR("Theme & Language...", "Tema e idioma..."))) showPreferences = true;
+        if (ImGui::BeginMenu(TR("Preferences", "Preferencias"))) {
+            if (ImGui::MenuItem(TR("Theme & Language...", "Tema e idioma...")))
+                showPreferences = true;
             ImGui::Separator();
             if (ImGui::BeginMenu(TR("Language", "Idioma"))) {
                 if (ImGui::MenuItem("English", nullptr, prefs.language == EditorLanguage::English)) {
-                    prefs.language = EditorLanguage::English; prefs.Save();
+                    prefs.language = EditorLanguage::English;
+                    prefs.Save();
                 }
                 if (ImGui::MenuItem("Español", nullptr, prefs.language == EditorLanguage::Spanish)) {
-                    prefs.language = EditorLanguage::Spanish; prefs.Save();
+                    prefs.language = EditorLanguage::Spanish;
+                    prefs.Save();
                 }
                 ImGui::EndMenu();
             }
@@ -2266,14 +2670,16 @@ void Editor::Shell() {
                 for (int i = 0; i < 6; ++i) {
                     const auto pr = static_cast<ThemePreset>(i);
                     if (ImGui::MenuItem(PresetName(pr), nullptr, prefs.themePreset == pr)) {
-                        prefs.ApplyPreset(pr); ApplyEditorTheme(); prefs.Save();
+                        prefs.ApplyPreset(pr);
+                        ApplyEditorTheme();
+                        prefs.Save();
                     }
                 }
                 ImGui::EndMenu();
             }
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu(TR("Help", "Ayuda"))) {
+        if (ImGui::BeginMenu(TR("Help", "Ayuda"))) {
             ImGui::MenuItem("Zeal Engine 3D Editor", nullptr, false, false);
             ImGui::Separator();
             ImGui::MenuItem(TR("WASD + Right Mouse: Navigate", "WASD + Clic derecho: Navegar"), nullptr, false, false);
@@ -2288,7 +2694,7 @@ void Editor::Shell() {
     // Sleek layered Toolbar
     const float toolbarHeight = 42.0f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.bgToolbar);
-    ImGui::BeginChild("Toolbar",{0,toolbarHeight},ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("Toolbar", {0, toolbarHeight}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     {
         auto* draw = ImGui::GetWindowDrawList();
         const ImVec2 winMin = ImGui::GetWindowPos();
@@ -2306,63 +2712,77 @@ void Editor::Shell() {
         const float nameW = std::clamp(ImGui::CalcTextSize(sceneTag.c_str()).x + 34.0f, 96.0f, 210.0f);
         const ImVec2 pillPos = ImGui::GetCursorScreenPos();
         auto* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(pillPos, {pillPos.x + nameW, pillPos.y + 28.0f}, ImGui::GetColorU32(pal.bgCard), pal.rounding);
-        draw->AddRect(pillPos, {pillPos.x + nameW, pillPos.y + 28.0f}, ImGui::GetColorU32(pal.borderSubtle), pal.rounding);
+        draw->AddRectFilled(pillPos, {pillPos.x + nameW, pillPos.y + 28.0f}, ImGui::GetColorU32(pal.bgCard),
+                            pal.rounding);
+        draw->AddRect(pillPos, {pillPos.x + nameW, pillPos.y + 28.0f}, ImGui::GetColorU32(pal.borderSubtle),
+                      pal.rounding);
         RebelUI::DrawIcon(*draw, RebelUI::Icon::Scene, {pillPos.x + 14.0f, pillPos.y + 14.0f}, 13.0f,
                           ImGui::GetColorU32(dirty ? pal.warnAmber : pal.textSecondary));
         const ImVec4 clip{pillPos.x + 24.0f, pillPos.y, pillPos.x + nameW - 6.0f, pillPos.y + 28.0f};
         draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {pillPos.x + 26.0f, pillPos.y + 6.0f},
-                      ImGui::GetColorU32(dirty ? pal.warnAmber : pal.textPrimary),
-                      sceneTag.c_str(), nullptr, 0.0f, &clip);
+                      ImGui::GetColorU32(dirty ? pal.warnAmber : pal.textPrimary), sceneTag.c_str(), nullptr, 0.0f,
+                      &clip);
         ImGui::Dummy({nameW, 28.0f});
     }
     ImGui::SameLine(0.0f, 8.0f);
-    if (RebelUI::Button(TR("Save", "Guardar"), {0.0f, 28.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) SaveScene();
+    if (RebelUI::Button(TR("Save", "Guardar"), {0.0f, 28.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Save))
+        SaveScene();
     ImGui::SameLine(0.0f, 6.0f);
     ImGui::BeginDisabled(undo.empty());
-    if (RebelUI::IconButton("##UndoBtn", RebelUI::Icon::Undo, TR("Undo (Ctrl+Z)", "Deshacer (Ctrl+Z)"), {28.0f, 28.0f}, RebelUI::Kind::Utility)) Undo();
+    if (RebelUI::IconButton("##UndoBtn", RebelUI::Icon::Undo, TR("Undo (Ctrl+Z)", "Deshacer (Ctrl+Z)"), {28.0f, 28.0f},
+                            RebelUI::Kind::Utility))
+        Undo();
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 2.0f);
     ImGui::BeginDisabled(redo.empty());
-    if (RebelUI::IconButton("##RedoBtn", RebelUI::Icon::Redo, TR("Redo (Ctrl+Y)", "Rehacer (Ctrl+Y)"), {28.0f, 28.0f}, RebelUI::Kind::Utility)) Redo();
+    if (RebelUI::IconButton("##RedoBtn", RebelUI::Icon::Redo, TR("Redo (Ctrl+Y)", "Rehacer (Ctrl+Y)"), {28.0f, 28.0f},
+                            RebelUI::Kind::Utility))
+        Redo();
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
     // Center Transport Capsule: Play / Pause / Stop
     const bool compiling = scriptBuild.valid();
-    const float capsuleW = compiling ? 212.0f: 148.0f;
+    const float capsuleW = compiling ? 212.0f : 148.0f;
     const float centerX = std::max(360.0f, (ImGui::GetWindowWidth() - capsuleW) * 0.5f);
     {
         const ImVec2 capPos{ImGui::GetWindowPos().x + centerX - 4.0f, ImGui::GetWindowPos().y + 4.0f};
         auto* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(capPos, {capPos.x + capsuleW + 8.0f, capPos.y + 34.0f}, ImGui::GetColorU32(pal.bgCard), 17.0f);
-        draw->AddRect(capPos, {capPos.x + capsuleW + 8.0f, capPos.y + 34.0f}, ImGui::GetColorU32(pal.borderSubtle), 17.0f);
+        draw->AddRectFilled(capPos, {capPos.x + capsuleW + 8.0f, capPos.y + 34.0f}, ImGui::GetColorU32(pal.bgCard),
+                            17.0f);
+        draw->AddRect(capPos, {capPos.x + capsuleW + 8.0f, capPos.y + 34.0f}, ImGui::GetColorU32(pal.borderSubtle),
+                      17.0f);
     }
     ImGui::SetCursorPos({centerX, 7.0f});
     ImGui::BeginDisabled(compiling);
     if (compiling) {
         RebelUI::Button(TR("Compiling...", "Compilando..."), {106.0f, 28.0f}, RebelUI::Kind::Primary);
     } else if (!playing) {
-        if (RebelUI::IconButton("##PlayBtn", RebelUI::Icon::Play, TR("Play Scene", "Ejecutar escena"), {34.0f, 28.0f}, RebelUI::Kind::Play)) {
+        if (RebelUI::IconButton("##PlayBtn", RebelUI::Icon::Play, TR("Play Scene", "Ejecutar escena"), {34.0f, 28.0f},
+                                RebelUI::Kind::Play)) {
             StartPlay();
         }
     } else {
-        if (RebelUI::IconButton("##PlayActiveBtn", RebelUI::Icon::Play, TR("Playing", "En ejecución"), {34.0f, 28.0f}, RebelUI::Kind::Play, true)) {
-            if (paused) paused = false;
+        if (RebelUI::IconButton("##PlayActiveBtn", RebelUI::Icon::Play, TR("Playing", "En ejecución"), {34.0f, 28.0f},
+                                RebelUI::Kind::Play, true)) {
+            if (paused)
+                paused = false;
         }
     }
 
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 4.0f);
     ImGui::BeginDisabled(!playing);
-    if (RebelUI::IconButton("##PauseBtn", RebelUI::Icon::Pause, paused ? TR("Resume", "Reanudar") : TR("Pause", "Pausar"),
-                            {32.0f, 28.0f}, RebelUI::Kind::Toggle, paused)) {
+    if (RebelUI::IconButton("##PauseBtn", RebelUI::Icon::Pause,
+                            paused ? TR("Resume", "Reanudar") : TR("Pause", "Pausar"), {32.0f, 28.0f},
+                            RebelUI::Kind::Toggle, paused)) {
         paused = !paused;
-        if (paused) ReleasePlayerInput();
+        if (paused)
+            ReleasePlayerInput();
     }
 
     ImGui::SameLine(0.0f, 4.0f);
-    if (RebelUI::Button(">|##StepBtn", { 32.0f, 28.0f }, RebelUI::Kind::Secondary)) {
+    if (RebelUI::Button(">|##StepBtn", {32.0f, 28.0f}, RebelUI::Kind::Secondary)) {
         if (!paused) {
             paused = true;
             ReleasePlayerInput();
@@ -2373,8 +2793,8 @@ void Editor::Shell() {
         ImGui::SetTooltip("%s", TR("Step One Frame", "Avanzar un fotograma"));
     }
     ImGui::SameLine(0.0f, 4.0f);
-    if (RebelUI::IconButton("##StopBtn", RebelUI::Icon::Stop, TR("Stop", "Detener"),
-                            {32.0f, 28.0f}, playing ? RebelUI::Kind::Primary : RebelUI::Kind::Utility)) {
+    if (RebelUI::IconButton("##StopBtn", RebelUI::Icon::Stop, TR("Stop", "Detener"), {32.0f, 28.0f},
+                            playing ? RebelUI::Kind::Primary : RebelUI::Kind::Utility)) {
         StopPlay();
     }
     ImGui::EndDisabled();
@@ -2387,32 +2807,32 @@ void Editor::Shell() {
     const float flashW = ImGui::CalcTextSize(flashLabel).x + 36.0f;
     const float rightTotalW = collabW + 6.0f + flashW + 6.0f + 28.0f;
     const float rightStartX = std::max(centerX + capsuleW + 16.0f, ImGui::GetWindowWidth() - rightTotalW - 12.0f);
-    ImGui::SetCursorPos({ rightStartX, 7.0f });
+    ImGui::SetCursorPos({rightStartX, 7.0f});
     // Guardamos la posición en pantalla antes de dibujar el botón para pintar encima el puntito de estado.
     const bool collabActive = peerBridge.IsActive()
-        ? (peerBridge.IsReady() && (collabServer.IsRunning() || collab.IsConnected()))
-        : (collabServer.IsRunning() || collab.IsConnected());
-    const bool collabPending = (peerBridge.IsActive() && !peerBridge.IsReady()) || collab.IsConnecting() || collab.IsReconnecting();
+                                  ? (peerBridge.IsReady() && (collabServer.IsRunning() || collab.IsConnected()))
+                                  : (collabServer.IsRunning() || collab.IsConnected());
+    const bool collabPending =
+        (peerBridge.IsActive() && !peerBridge.IsReady()) || collab.IsConnecting() || collab.IsReconnecting();
     const ImVec2 collabBtnPos = ImGui::GetCursorScreenPos();
-    if (RebelUI::Button(collabLabel, { collabW, 28.0f }, RebelUI::Kind::Secondary, collabActive)) {
+    if (RebelUI::Button(collabLabel, {collabW, 28.0f}, RebelUI::Kind::Secondary, collabActive)) {
         ImGui::OpenPopup("CollabPopup");
     }
     // Puntito de estado a la izquierda del botón (verde = host/conectado, ámbar = conectando, gris = desconectado).
-    const ImVec4 dotCol = collabActive ? pal.playGreen
-        : collabPending ? pal.warnAmber
-        : pal.textMuted;
-    ImGui::GetWindowDrawList()->AddCircleFilled(
-        { collabBtnPos.x + 11.0f, collabBtnPos.y + 14.0f }, 4.0f, ImGui::GetColorU32(dotCol), 12);
+    const ImVec4 dotCol = collabActive ? pal.playGreen : collabPending ? pal.warnAmber : pal.textMuted;
+    ImGui::GetWindowDrawList()->AddCircleFilled({collabBtnPos.x + 11.0f, collabBtnPos.y + 14.0f}, 4.0f,
+                                                ImGui::GetColorU32(dotCol), 12);
     // Dibuja el contenido del popup si está abierto.
     CollabPopUp();
     ImGui::SameLine(0.0f, 6.0f);
     ImGui::BeginDisabled(playing);
-    if (RebelUI::Button(flashLabel, { flashW, 28.0f }, RebelUI::Kind::Secondary, false, RebelUI::Icon::Flashlight)) ToggleFlashlight();
+    if (RebelUI::Button(flashLabel, {flashW, 28.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Flashlight))
+        ToggleFlashlight();
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 6.0f);
     if (RebelUI::IconButton("##PrefsBtn", RebelUI::Icon::Settings,
-        TR("Preferences (Colors & Language)", "Preferencias (Colores e Idioma)"),
-        { 28.0f, 28.0f }, RebelUI::Kind::Secondary, showPreferences)) {
+                            TR("Preferences (Colors & Language)", "Preferencias (Colores e Idioma)"), {28.0f, 28.0f},
+                            RebelUI::Kind::Secondary, showPreferences)) {
         showPreferences = !showPreferences;
     }
 
@@ -2423,25 +2843,26 @@ void Editor::Shell() {
     // DockSpace
     const float statusBarHeight = 24.0f;
     const auto dock = ImGui::GetID("ZealEditorDockV2");
-    if(!ImGui::DockBuilderGetNode(dock)||resetLayout) {
-        resetLayout=false;
+    if (!ImGui::DockBuilderGetNode(dock) || resetLayout) {
+        resetLayout = false;
         ImGui::DockBuilderRemoveNode(dock);
-        ImGui::DockBuilderAddNode(dock,ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(dock,{ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - statusBarHeight});
-        ImGuiID center=dock,left=0,right=0,bottom=0,console=0;
-        ImGui::DockBuilderSplitNode(center,ImGuiDir_Left,.18f,&left,&center);
-        ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,.27f,&right,&center);
-        ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,.30f,&bottom,&center);
-        ImGui::DockBuilderSplitNode(bottom,ImGuiDir_Right,.32f,&console,&bottom);
-        ImGui::DockBuilderDockWindow("###Hierarchy",left);
-        ImGui::DockBuilderDockWindow("###SceneSettings",right);
-        ImGui::DockBuilderDockWindow("###Inspector",right);
-        ImGui::DockBuilderDockWindow("###Scene",center);
-        ImGui::DockBuilderDockWindow("###Assets",bottom);
-        ImGui::DockBuilderDockWindow("###Console",console);
+        ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(
+            dock, {ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - statusBarHeight});
+        ImGuiID center = dock, left = 0, right = 0, bottom = 0, console = 0;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, .18f, &left, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, .27f, &right, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, .30f, &bottom, &center);
+        ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, .32f, &console, &bottom);
+        ImGui::DockBuilderDockWindow("###Hierarchy", left);
+        ImGui::DockBuilderDockWindow("###SceneSettings", right);
+        ImGui::DockBuilderDockWindow("###Inspector", right);
+        ImGui::DockBuilderDockWindow("###Scene", center);
+        ImGui::DockBuilderDockWindow("###Assets", bottom);
+        ImGui::DockBuilderDockWindow("###Console", console);
         ImGui::DockBuilderFinish(dock);
     }
-    ImGui::DockSpace(dock,{0,-statusBarHeight});
+    ImGui::DockSpace(dock, {0, -statusBarHeight});
 
     // Sleek Status Bar at the bottom
     ImGui::SetCursorPos({0, ImGui::GetWindowHeight() - statusBarHeight});
@@ -2459,9 +2880,9 @@ void Editor::Shell() {
     const auto* selObj = activeScene.Find(selected);
     ImGui::TextColored(pal.textPrimary, "FPS: %.1f", fps);
     ImGui::SameLine(0.0f, 4.0f);
-    ImGui::TextColored(pal.textMuted, "(%.1f ms)  |  %zu %s  |  %s: %s",
-        ms, activeScene.objects.size(), TR("Objects", "Objetos"),
-        TR("Selected", "Seleccionado"), selObj ? selObj->name.c_str() : TR("None", "Ninguno"));
+    ImGui::TextColored(pal.textMuted, "(%.1f ms)  |  %zu %s  |  %s: %s", ms, activeScene.objects.size(),
+                       TR("Objects", "Objetos"), TR("Selected", "Seleccionado"),
+                       selObj ? selObj->name.c_str() : TR("None", "Ninguno"));
 
     // Right status shortcuts: Accent preset + Language quick toggle
     const std::string accentText = std::string(TR("Accent: ", "Acento: ")) + PresetName(prefs.themePreset);
@@ -2476,7 +2897,8 @@ void Editor::Shell() {
         }
         ImGui::SameLine(0.0f, 4.0f);
         if (RebelUI::Button(langText, {0.0f, 20.0f}, RebelUI::Kind::Utility)) {
-            prefs.language = (prefs.language == EditorLanguage::English) ? EditorLanguage::Spanish : EditorLanguage::English;
+            prefs.language =
+                (prefs.language == EditorLanguage::English) ? EditorLanguage::Spanish : EditorLanguage::English;
             prefs.Save();
         }
     }
@@ -2501,39 +2923,58 @@ void Editor::Hierarchy() {
     const ImVec2 searchPos = ImGui::GetCursorScreenPos();
     ImGui::SetNextItemWidth(searchW);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {24.0f, 5.0f});
-    ImGui::InputTextWithHint("##HierarchyFilter", TR("Search objects...", "Buscar objetos..."), hierarchyFilter, sizeof(hierarchyFilter));
+    ImGui::InputTextWithHint("##HierarchyFilter", TR("Search objects...", "Buscar objetos..."), hierarchyFilter,
+                             sizeof(hierarchyFilter));
     ImGui::PopStyleVar();
     RebelUI::DrawIcon(*ImGui::GetWindowDrawList(), RebelUI::Icon::Search,
                       {searchPos.x + 12.0f, searchPos.y + ImGui::GetFrameHeight() * 0.5f}, 12.0f,
                       ImGui::GetColorU32(pal.textMuted));
 
     ImGui::SameLine(0.0f, 6.0f);
-    if (RebelUI::Button(createLabel, {createW, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Plus)) {
+    if (RebelUI::Button(createLabel, {createW, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary, false,
+                        RebelUI::Icon::Plus)) {
         ImGui::OpenPopup("CrearObjeto");
     }
-    if(ImGui::BeginPopup("CrearObjeto")) {
-        if(ImGui::MenuItem(TR("Cube", "Cubo"))){Remember();AddMesh("builtin:cube",{0,0,0});}
-        if(ImGui::MenuItem(TR("Player FPS", "Jugador FPS")))CreatePlayer();
+    if (ImGui::BeginPopup("CrearObjeto")) {
+        if (ImGui::MenuItem(TR("Cube", "Cubo"))) {
+            Remember();
+            AddMesh("builtin:cube", {0, 0, 0});
+        }
+        if (ImGui::MenuItem(TR("Player FPS", "Jugador FPS")))
+            CreatePlayer();
         ImGui::Separator();
-        if(ImGui::MenuItem(TR("Directional Light", "Luz direccional")))CreateLight(LightType::Directional);
-        if(ImGui::MenuItem(TR("Point Light", "Luz puntual")))CreateLight(LightType::Point);
-        if(ImGui::MenuItem(TR("Spot Light", "Foco (Spot)")))CreateLight(LightType::Spot);
+        if (ImGui::MenuItem(TR("Directional Light", "Luz direccional")))
+            CreateLight(LightType::Directional);
+        if (ImGui::MenuItem(TR("Point Light", "Luz puntual")))
+            CreateLight(LightType::Point);
+        if (ImGui::MenuItem(TR("Spot Light", "Foco (Spot)")))
+            CreateLight(LightType::Spot);
         ImGui::Separator();
-        if(ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))){Remember();GameObject o;o.name="Empty Object";o.mesh.clear();selected=scene.Add(o);SendObjectToCollab(selected);}
+        if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))) {
+            Remember();
+            GameObject o;
+            o.name = "Empty Object";
+            o.mesh.clear();
+            selected = scene.Add(o);
+            SendObjectToCollab(selected);
+        }
         ImGui::EndPopup();
     }
     ImGui::Spacing();
 
     ImGui::BeginChild("ObjectList", {0, 0});
-    uint32_t duplicate=0, remove=0, reparent=0, newParent=0;
+    uint32_t duplicate = 0, remove = 0, reparent = 0, newParent = 0;
     const float rowH = 26.0f;
 
     std::function<void(uint32_t, int)> draw = [&](uint32_t parent, int depth) {
-        for(auto& object : scene.objects) {
+        for (auto& object : scene.objects) {
             const bool searching = hierarchyFilter[0] != 0;
-            if (searching ? !Contains(object.name, hierarchyFilter) : object.parent != parent) continue;
-            const bool hasChildren = !searching && std::any_of(scene.objects.begin(), scene.objects.end(),
-                [&](const GameObject& child) { return child.parent == object.id; });
+            if (searching ? !Contains(object.name, hierarchyFilter) : object.parent != parent)
+                continue;
+            const bool hasChildren =
+                !searching && std::any_of(scene.objects.begin(), scene.objects.end(), [&](const GameObject& child) {
+                    return child.parent == object.id;
+                });
             const bool isSelected = IsSelected(object.id);
 
             ImGui::PushID(static_cast<int>(object.id));
@@ -2548,9 +2989,8 @@ void Editor::Hierarchy() {
 
             const float eyeAreaW = 28.0f;
             const float indent = depth * 14.0f;
-            const auto lockOwner = (!playing && IsObjectLockedByOther(object.id))
-                ? CollabLockOwnerInfo(object.id)
-                : std::nullopt;
+            const auto lockOwner =
+                (!playing && IsObjectLockedByOther(object.id)) ? CollabLockOwnerInfo(object.id) : std::nullopt;
             float lockBadgeW = 0.0f;
             if (lockOwner) {
                 const ImVec2 ownerSz = ImGui::CalcTextSize(lockOwner->name.c_str());
@@ -2567,24 +3007,23 @@ void Editor::Hierarchy() {
                     isOpen = !isOpen;
                     storage->SetBool(openKey, isOpen);
                 } else {
-                    if (ImGui::GetIO().KeyCtrl)
-                    {
+                    if (ImGui::GetIO().KeyCtrl) {
                         ToggleSelection(object.id);
-                    }
-                    else
-                    {
+                    } else {
                         SelectSingle(object.id);
                     }
-                    if (ImGui::IsMouseDoubleClicked(0)) FocusSelection();
+                    if (ImGui::IsMouseDoubleClicked(0))
+                        FocusSelection();
                 }
             }
             if (rowHovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 if (lockOwner) {
-                    ImGui::SetTooltip("%s\n%s %s", object.name.c_str(),
-                                      TR("Locked by", "Bloqueado por"), lockOwner->name.c_str());
+                    ImGui::SetTooltip("%s\n%s %s", object.name.c_str(), TR("Locked by", "Bloqueado por"),
+                                      lockOwner->name.c_str());
                 } else {
                     ImGui::SetTooltip("%s\n%s", object.name.c_str(),
-                                      TR("Double-click to frame. Drag to reparent.", "Doble clic para enfocar. Arrastra para emparentar."));
+                                      TR("Double-click to frame. Drag to reparent.",
+                                         "Doble clic para enfocar. Arrastra para emparentar."));
                 }
             }
 
@@ -2603,18 +3042,25 @@ void Editor::Hierarchy() {
             }
             if (ImGui::BeginPopupContextItem("##ObjCtx")) {
                 selected = object.id;
-                if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección"))) FocusSelection();
+                if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección")))
+                    FocusSelection();
                 ImGui::BeginDisabled(lockOwner.has_value());
-                if (ImGui::MenuItem(TR("Duplicate", "Duplicar"))) duplicate = object.id;
-                if (ImGui::MenuItem(TR("Delete Object and Children", "Eliminar objeto e hijos"))) remove = object.id;
-                if (object.parent && ImGui::MenuItem(TR("Move to Root", "Mover a la raíz"))) { reparent = object.id; newParent = 0; }
+                if (ImGui::MenuItem(TR("Duplicate", "Duplicar")))
+                    duplicate = object.id;
+                if (ImGui::MenuItem(TR("Delete Object and Children", "Eliminar objeto e hijos")))
+                    remove = object.id;
+                if (object.parent && ImGui::MenuItem(TR("Move to Root", "Mover a la raíz"))) {
+                    reparent = object.id;
+                    newParent = 0;
+                }
                 ImGui::EndDisabled();
                 ImGui::EndPopup();
             }
 
             // Row background + crimson left selection indicator
             if (isSelected) {
-                drawList->AddRectFilled(rowMin, rowMax, ImGui::GetColorU32(rowHovered ? pal.accentSoftHover : pal.accentSoft), 4.0f);
+                drawList->AddRectFilled(rowMin, rowMax,
+                                        ImGui::GetColorU32(rowHovered ? pal.accentSoftHover : pal.accentSoft), 4.0f);
                 drawList->AddRectFilled(rowMin, {rowMin.x + 3.0f, rowMax.y}, ImGui::GetColorU32(pal.accent), 2.0f);
             } else if (rowHovered) {
                 drawList->AddRectFilled(rowMin, rowMax, ImGui::GetColorU32(pal.bgCardHeader), 4.0f);
@@ -2626,32 +3072,44 @@ void Editor::Hierarchy() {
                 const float ax = rowMin.x + indent + 10.0f;
                 const ImU32 caretCol = ImGui::GetColorU32(pal.textMuted);
                 if (isOpen) {
-                    drawList->AddTriangleFilled({ax - 3.5f, cy - 2.0f}, {ax + 3.5f, cy - 2.0f}, {ax, cy + 2.5f}, caretCol);
+                    drawList->AddTriangleFilled({ax - 3.5f, cy - 2.0f}, {ax + 3.5f, cy - 2.0f}, {ax, cy + 2.5f},
+                                                caretCol);
                 } else {
-                    drawList->AddTriangleFilled({ax - 2.0f, cy - 3.5f}, {ax + 2.5f, cy}, {ax - 2.0f, cy + 3.5f}, caretCol);
+                    drawList->AddTriangleFilled({ax - 2.0f, cy - 3.5f}, {ax + 2.5f, cy}, {ax - 2.0f, cy + 3.5f},
+                                                caretCol);
                 }
             }
 
             // Object type icon
             RebelUI::Icon objIcon = RebelUI::Icon::Cube;
             ImVec4 iconTint = pal.textSecondary;
-            if (object.player) { objIcon = RebelUI::Icon::Player; iconTint = {0.42f, 0.85f, 0.65f, 1.0f}; }
-            else if (object.camera) { objIcon = RebelUI::Icon::Camera; iconTint = {0.42f, 0.76f, 0.96f, 1.0f}; }
-            else if (object.light) { objIcon = RebelUI::Icon::Light; iconTint = {0.98f, 0.82f, 0.36f, 1.0f}; }
-            else if (object.mesh.empty()) { objIcon = RebelUI::Icon::Empty; iconTint = pal.textMuted; }
-            if (!object.visible) iconTint.w *= 0.45f;
+            if (object.player) {
+                objIcon = RebelUI::Icon::Player;
+                iconTint = {0.42f, 0.85f, 0.65f, 1.0f};
+            } else if (object.camera) {
+                objIcon = RebelUI::Icon::Camera;
+                iconTint = {0.42f, 0.76f, 0.96f, 1.0f};
+            } else if (object.light) {
+                objIcon = RebelUI::Icon::Light;
+                iconTint = {0.98f, 0.82f, 0.36f, 1.0f};
+            } else if (object.mesh.empty()) {
+                objIcon = RebelUI::Icon::Empty;
+                iconTint = pal.textMuted;
+            }
+            if (!object.visible)
+                iconTint.w *= 0.45f;
 
             const float iconX = rowMin.x + indent + 24.0f;
             RebelUI::DrawIcon(*drawList, objIcon, {iconX, cy}, 13.0f, ImGui::GetColorU32(iconTint));
 
             // Object name (clipped cleanly before lock badge & eye button)
-            ImVec4 textCol = isSelected ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f}
-                           : object.visible ? pal.textPrimary : pal.textMuted;
+            ImVec4 textCol = isSelected       ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f}
+                             : object.visible ? pal.textPrimary
+                                              : pal.textMuted;
             const ImVec2 nameSize = ImGui::CalcTextSize(object.name.c_str());
             const ImVec4 textClip{iconX + 12.0f, rowMin.y, rowMax.x - eyeAreaW - lockBadgeW - 4.0f, rowMax.y};
-            drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                              {iconX + 13.0f, cy - nameSize.y * 0.5f}, ImGui::GetColorU32(textCol),
-                              object.name.c_str(), nullptr, 0.0f, &textClip);
+            drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {iconX + 13.0f, cy - nameSize.y * 0.5f},
+                              ImGui::GetColorU32(textCol), object.name.c_str(), nullptr, 0.0f, &textClip);
 
             // Collab remote lock badge pill (if locked by another peer)
             if (lockOwner) {
@@ -2659,22 +3117,19 @@ void Editor::Hierarchy() {
                 const float badgeH = 18.0f;
                 const ImVec2 bMin{rowMax.x - eyeAreaW - badgeW - 2.0f, cy - badgeH * 0.5f};
                 const ImVec2 bMax{bMin.x + badgeW, bMin.y + badgeH};
-                const ImU32 peerCol = IM_COL32(
-                    static_cast<int>(lockOwner->color.x * 255.0f),
-                    static_cast<int>(lockOwner->color.y * 255.0f),
-                    static_cast<int>(lockOwner->color.z * 255.0f), 255);
-                const ImU32 pillBg = IM_COL32(
-                    static_cast<int>(lockOwner->color.x * 255.0f),
-                    static_cast<int>(lockOwner->color.y * 255.0f),
-                    static_cast<int>(lockOwner->color.z * 255.0f), 42);
+                const ImU32 peerCol = IM_COL32(static_cast<int>(lockOwner->color.x * 255.0f),
+                                               static_cast<int>(lockOwner->color.y * 255.0f),
+                                               static_cast<int>(lockOwner->color.z * 255.0f), 255);
+                const ImU32 pillBg = IM_COL32(static_cast<int>(lockOwner->color.x * 255.0f),
+                                              static_cast<int>(lockOwner->color.y * 255.0f),
+                                              static_cast<int>(lockOwner->color.z * 255.0f), 42);
                 drawList->AddRectFilled(bMin, bMax, pillBg, 4.0f);
                 drawList->AddRect(bMin, bMax, peerCol, 4.0f, 0, 1.0f);
                 drawList->AddCircleFilled({bMin.x + 7.5f, cy}, 3.0f, peerCol, 10);
                 const ImVec4 bClip{bMin.x + 13.0f, bMin.y, bMax.x - 4.0f, bMax.y};
                 const float fontSz = ImGui::GetFontSize() * 0.85f;
-                drawList->AddText(ImGui::GetFont(), fontSz,
-                                  {bMin.x + 13.5f, cy - fontSz * 0.5f}, IM_COL32(238, 242, 248, 240),
-                                  lockOwner->name.c_str(), nullptr, 0.0f, &bClip);
+                drawList->AddText(ImGui::GetFont(), fontSz, {bMin.x + 13.5f, cy - fontSz * 0.5f},
+                                  IM_COL32(238, 242, 248, 240), lockOwner->name.c_str(), nullptr, 0.0f, &bClip);
             }
 
             // Right-aligned visibility Eye icon button
@@ -2682,7 +3137,8 @@ void Editor::Hierarchy() {
             ImGui::BeginDisabled(lockOwner.has_value());
             ImGui::PushStyleColor(ImGuiCol_Text, object.visible ? pal.textSecondary : pal.textMuted);
             if (RebelUI::IconButton("##Vis", object.visible ? RebelUI::Icon::Eye : RebelUI::Icon::EyeOff,
-                                    object.visible ? TR("Hide object", "Ocultar objeto") : TR("Show object", "Mostrar objeto"),
+                                    object.visible ? TR("Hide object", "Ocultar objeto")
+                                                   : TR("Show object", "Mostrar objeto"),
                                     {22.0f, 22.0f}, RebelUI::Kind::Utility)) {
                 Remember();
                 object.visible = !object.visible;
@@ -2702,28 +3158,39 @@ void Editor::Hierarchy() {
     draw(0, 0);
     ImGui::EndChild();
 
-    if(duplicate){selected=duplicate;DuplicateSelection();}
-    if(remove){selected=remove;DeleteSelection();}
-    if(reparent) {
+    if (duplicate) {
+        selected = duplicate;
+        DuplicateSelection();
+    }
+    if (remove) {
+        selected = remove;
+        DeleteSelection();
+    }
+    if (reparent) {
         if (IsObjectLockedByOther(reparent)) {
             const auto owner = CollabLockOwnerInfo(reparent);
             Log("Collab: cannot reparent — locked by " + (owner ? owner->name : std::string("another user")) + ".");
         } else {
-            Scene candidate=scene;
-            if(candidate.SetParent(reparent,newParent)){Remember();scene=std::move(candidate);SendObjectToCollab(reparent);}
-            else Log("Cannot keep the world transform under this parent.");
+            Scene candidate = scene;
+            if (candidate.SetParent(reparent, newParent)) {
+                Remember();
+                scene = std::move(candidate);
+                SendObjectToCollab(reparent);
+            } else
+                Log("Cannot keep the world transform under this parent.");
         }
     }
     ImGui::End();
 }
+
 void Editor::Inspector() {
     using namespace ZealUI;
     const auto pal = BuildPalette();
     const std::string title = PanelTitle("Inspector", "Inspector", "Inspector");
     ImGui::Begin(title.c_str());
 
-    auto* object=(playing?playScene:scene).Find(selected);
-    if(!object) {
+    auto* object = (playing ? playScene : scene).Find(selected);
+    if (!object) {
         ImGui::Spacing();
         ImGui::TextColored(pal.textMuted, "%s",
                            TR("Select an object in the Scene view or Hierarchy.",
@@ -2733,9 +3200,8 @@ void Editor::Inspector() {
     }
 
     const uint32_t inspectedId = object->id;
-    const auto lockOwner = (!playing && IsObjectLockedByOther(inspectedId))
-        ? CollabLockOwnerInfo(inspectedId)
-        : std::nullopt;
+    const auto lockOwner =
+        (!playing && IsObjectLockedByOther(inspectedId)) ? CollabLockOwnerInfo(inspectedId) : std::nullopt;
     const bool lockedByOther = lockOwner.has_value();
     const bool trackCollabDiff = !playing && !lockedByOther && IsInCollabSession();
     const std::string beforeObjectJson = trackCollabDiff ? Scene::EncodeObjectJson(*object) : std::string();
@@ -2747,21 +3213,19 @@ void Editor::Inspector() {
         const float bH = 26.0f;
         const ImVec2 bMax{bMin.x + bW, bMin.y + bH};
         auto* dl = ImGui::GetWindowDrawList();
-        const ImU32 peerCol = IM_COL32(
-            static_cast<int>(lockOwner->color.x * 255.0f),
-            static_cast<int>(lockOwner->color.y * 255.0f),
-            static_cast<int>(lockOwner->color.z * 255.0f), 255);
-        const ImU32 bannerBg = IM_COL32(
-            static_cast<int>(lockOwner->color.x * 255.0f),
-            static_cast<int>(lockOwner->color.y * 255.0f),
-            static_cast<int>(lockOwner->color.z * 255.0f), 46);
+        const ImU32 peerCol =
+            IM_COL32(static_cast<int>(lockOwner->color.x * 255.0f), static_cast<int>(lockOwner->color.y * 255.0f),
+                     static_cast<int>(lockOwner->color.z * 255.0f), 255);
+        const ImU32 bannerBg =
+            IM_COL32(static_cast<int>(lockOwner->color.x * 255.0f), static_cast<int>(lockOwner->color.y * 255.0f),
+                     static_cast<int>(lockOwner->color.z * 255.0f), 46);
         dl->AddRectFilled(bMin, bMax, bannerBg, 5.0f);
         dl->AddRect(bMin, bMax, peerCol, 5.0f, 0, 1.1f);
         dl->AddCircleFilled({bMin.x + 12.0f, bMin.y + bH * 0.5f}, 4.0f, peerCol, 12);
-        const std::string msg = std::string(TR("Locked by ", "Bloqueado por "))
-            + lockOwner->name + TR(" — read only", " — solo lectura");
-        dl->AddText({bMin.x + 22.0f, bMin.y + (bH - ImGui::GetTextLineHeight()) * 0.5f},
-                    IM_COL32(244, 246, 250, 255), msg.c_str());
+        const std::string msg =
+            std::string(TR("Locked by ", "Bloqueado por ")) + lockOwner->name + TR(" — read only", " — solo lectura");
+        dl->AddText({bMin.x + 22.0f, bMin.y + (bH - ImGui::GetTextLineHeight()) * 0.5f}, IM_COL32(244, 246, 250, 255),
+                    msg.c_str());
         ImGui::Dummy({bW, bH});
         ImGui::Spacing();
     }
@@ -2785,8 +3249,10 @@ void Editor::Inspector() {
         const float actionBtnsW = 28.0f * 2.0f + 4.0f + 6.0f;
         ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - actionBtnsW));
         const bool renamed = ImGui::InputText("##ObjectName", name, sizeof(name));
-        if (ImGui::IsItemActivated()) Remember();
-        if (renamed) object->name = name;
+        if (ImGui::IsItemActivated())
+            Remember();
+        if (renamed)
+            object->name = name;
 
         ImGui::SameLine(0.0f, 6.0f);
         if (RebelUI::IconButton("##DupObj", RebelUI::Icon::Duplicate, TR("Duplicate (Ctrl+D)", "Duplicar (Ctrl+D)"),
@@ -2815,19 +3281,22 @@ void Editor::Inspector() {
         char tagBuf[64];
         Zeal::Platform::CopyString(tagBuf, object->tag);
         ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x));
-        const bool tagEdited = ImGui::InputTextWithHint("##ObjectTag", TR("Untagged", "Sin etiqueta"), tagBuf, sizeof(tagBuf));
-        if (ImGui::IsItemActivated()) Remember();
-        if (tagEdited) object->tag = tagBuf;
+        const bool tagEdited =
+            ImGui::InputTextWithHint("##ObjectTag", TR("Untagged", "Sin etiqueta"), tagBuf, sizeof(tagBuf));
+        if (ImGui::IsItemActivated())
+            Remember();
+        if (tagEdited)
+            object->tag = tagBuf;
     }
 
     ImGui::Spacing();
 
     // Transform Component Card
     {
-        const char* trTitle = object->parent
-            ? TR("Local Transform", "Transformación local")
-            : TR("Transform", "Transformación");
-        const auto card = RebelUI::BeginComponentCard("Transform", trTitle, RebelUI::Icon::Transform, nullptr, true, true, false);
+        const char* trTitle =
+            object->parent ? TR("Local Transform", "Transformación local") : TR("Transform", "Transformación");
+        const auto card =
+            RebelUI::BeginComponentCard("Transform", trTitle, RebelUI::Icon::Transform, nullptr, true, true, false);
         if (card.resetClicked) {
             Remember();
             object->transform = Transform{};
@@ -2841,8 +3310,10 @@ void Editor::Inspector() {
 
                 glm::vec3 newPosition = object->transform.position;
                 bool posActivated = false;
-                const bool posChanged = RebelUI::DrawVec3Row(TR("Position", "Posición"), newPosition, 0.0f, 0.05f, 0.0f, 0.0f, "%.3f", &posActivated);
-                if (posActivated) Remember();
+                const bool posChanged = RebelUI::DrawVec3Row(TR("Position", "Posición"), newPosition, 0.0f, 0.05f, 0.0f,
+                                                             0.0f, "%.3f", &posActivated);
+                if (posActivated)
+                    Remember();
                 if (posChanged) {
                     SetTransformCommand command{};
                     command.objectId = object->id;
@@ -2854,8 +3325,10 @@ void Editor::Inspector() {
                 }
                 glm::vec3 newRotation = object->transform.rotation;
                 bool rotActivated = false;
-                const bool rotChanged = RebelUI::DrawVec3Row(TR("Rotation", "Rotación"), newRotation, 0.0f, 0.5f, 0.0f, 0.0f, "%.2f", &rotActivated);
-                if (rotActivated) Remember();
+                const bool rotChanged = RebelUI::DrawVec3Row(TR("Rotation", "Rotación"), newRotation, 0.0f, 0.5f, 0.0f,
+                                                             0.0f, "%.2f", &rotActivated);
+                if (rotActivated)
+                    Remember();
                 if (rotChanged) {
                     SetLocalRotation(object->transform, newRotation);
                     SendTransformToCollab(object->id, object->transform);
@@ -2863,8 +3336,10 @@ void Editor::Inspector() {
                 }
                 glm::vec3 newScale = object->transform.scale;
                 bool scaleActivated = false;
-                const bool scaleChanged = RebelUI::DrawVec3Row(TR("Scale", "Escala"), newScale, 1.0f, 0.05f, MinimumScale, 10000.f, "%.3f", &scaleActivated);
-                if (scaleActivated) Remember();
+                const bool scaleChanged = RebelUI::DrawVec3Row(TR("Scale", "Escala"), newScale, 1.0f, 0.05f,
+                                                               MinimumScale, 10000.f, "%.3f", &scaleActivated);
+                if (scaleActivated)
+                    Remember();
                 if (scaleChanged) {
                     SetLocalScale(object->transform, glm::max(newScale, glm::vec3(MinimumScale)));
                     SendTransformToCollab(object->id, object->transform);
@@ -2876,8 +3351,10 @@ void Editor::Inspector() {
         }
     }
 
-    if (object->light) LightInspector(*object);
-    if (object->camera) CameraInspector(*object);
+    if (object->light)
+        LightInspector(*object);
+    if (object->camera)
+        CameraInspector(*object);
 
     // Mesh Renderer Component Card (with visual Mesh & Texture slots + Drag & Drop!)
     if (!object->mesh.empty()) {
@@ -2921,41 +3398,50 @@ void Editor::Inspector() {
 
                 RebelUI::PropertyLabel(TR("Color", "Color"));
                 glm::vec4 color = object->color;
-                const bool colorChanged = ImGui::ColorEdit3("##MeshColor", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
-                if (ImGui::IsItemActivated()) Remember();
-                if (colorChanged) object->color = color;
+                const bool colorChanged =
+                    ImGui::ColorEdit3("##MeshColor", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (colorChanged)
+                    object->color = color;
                 ImGui::SameLine();
-                ImGui::TextColored(pal.textMuted, "#%02X%02X%02X",
-                                   static_cast<int>(object->color.x * 255.0f),
+                ImGui::TextColored(pal.textMuted, "#%02X%02X%02X", static_cast<int>(object->color.x * 255.0f),
                                    static_cast<int>(object->color.y * 255.0f),
                                    static_cast<int>(object->color.z * 255.0f));
 
                 RebelUI::PropertyLabel(TR("Emission", "Emisión"));
                 float emission = object->emission;
                 const bool emissionChanged = ImGui::SliderFloat("##Emission", &emission, 0.0f, 10.0f, "%.2f");
-                if (ImGui::IsItemActivated()) Remember();
-                if (emissionChanged && std::isfinite(emission)) object->emission = std::clamp(emission, 0.0f, 100.0f);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (emissionChanged && std::isfinite(emission))
+                    object->emission = std::clamp(emission, 0.0f, 100.0f);
 
                 RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
                 float cutoff = object->alphaCutoff;
                 const bool cutoffChanged = ImGui::SliderFloat("##AlphaCutoff", &cutoff, 0.0f, 1.0f, "%.2f");
-                if (ImGui::IsItemActivated()) Remember();
-                if (cutoffChanged) object->alphaCutoff = cutoff;
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (cutoffChanged)
+                    object->alphaCutoff = cutoff;
 
                 // Mesh Slot with Drag & Drop + Picker
                 RebelUI::PropertyLabel(TR("Mesh", "Malla"));
                 {
                     const std::string meshName = object->mesh == "builtin:cube"
-                        ? std::string(TR("Cube (Built-in)", "Cubo (Integrado)"))
-                        : std::filesystem::path(object->mesh).filename().string();
+                                                     ? std::string(TR("Cube (Built-in)", "Cubo (Integrado)"))
+                                                     : std::filesystem::path(object->mesh).filename().string();
                     const float pickW = 28.0f;
                     const float slotW = std::max(60.0f, ImGui::GetContentRegionAvail().x - pickW - 4.0f);
-                    if (RebelUI::Button((meshName + "##MeshSlot").c_str(), {slotW, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary)) {
+                    if (RebelUI::Button((meshName + "##MeshSlot").c_str(), {slotW, ImGui::GetFrameHeight()},
+                                        RebelUI::Kind::Secondary)) {
                         assetPickerFilter[0] = 0;
                         ImGui::OpenPopup("##MeshPickerPopup");
                     }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", object->mesh.c_str(),
-                                                                 TR("Click to choose or drag a model here.", "Haz clic para elegir o arrastra un modelo aquí."));
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s\n%s", object->mesh.c_str(),
+                                          TR("Click to choose or drag a model here.",
+                                             "Haz clic para elegir o arrastra un modelo aquí."));
                     if (ImGui::BeginDragDropTarget()) {
                         if (const auto* payload = ImGui::AcceptDragDropPayload("ENGINE_MESH")) {
                             Remember();
@@ -2971,11 +3457,14 @@ void Editor::Inspector() {
                     }
                     if (ImGui::BeginPopup("##MeshPickerPopup")) {
                         ImGui::SetNextItemWidth(200.0f);
-                        ImGui::InputTextWithHint("##MeshSearch", TR("Search meshes...", "Buscar mallas..."), assetPickerFilter, sizeof(assetPickerFilter));
+                        ImGui::InputTextWithHint("##MeshSearch", TR("Search meshes...", "Buscar mallas..."),
+                                                 assetPickerFilter, sizeof(assetPickerFilter));
                         ImGui::Separator();
                         for (const auto& entry : assets.Entries()) {
-                            if (entry.kind != AssetKind::Mesh) continue;
-                            if (assetPickerFilter[0] && !Contains(entry.label, assetPickerFilter)) continue;
+                            if (entry.kind != AssetKind::Mesh)
+                                continue;
+                            if (assetPickerFilter[0] && !Contains(entry.label, assetPickerFilter))
+                                continue;
                             if (ImGui::Selectable(entry.label.c_str(), object->mesh == entry.key)) {
                                 Remember();
                                 object->mesh = entry.key;
@@ -2991,11 +3480,13 @@ void Editor::Inspector() {
                     try {
                         int normals = assets.GetNormalsMode(object->mesh) == NormalsMode::Smooth ? 1 : 0;
                         const char* items = Preferences().language == EditorLanguage::Spanish
-                            ? "Usar normales OBJ\0Recalcular suaves\0"
-                            : "Use OBJ normals\0Recalculate smooth\0";
+                                                ? "Usar normales OBJ\0Recalcular suaves\0"
+                                                : "Use OBJ normals\0Recalculate smooth\0";
                         if (ImGui::Combo("##Normales", &normals, items)) {
-                            assets.SetNormalsMode(object->mesh, normals == 1 ? NormalsMode::Smooth : NormalsMode::Preserve);
-                            Log("Updated normals for all instances of " + std::filesystem::path(object->mesh).stem().string() + ".");
+                            assets.SetNormalsMode(object->mesh,
+                                                  normals == 1 ? NormalsMode::Smooth : NormalsMode::Preserve);
+                            Log("Updated normals for all instances of " +
+                                std::filesystem::path(object->mesh).stem().string() + ".");
                         }
                     } catch (const std::exception& e) {
                         ImGui::TextWrapped("%s", e.what());
@@ -3015,7 +3506,8 @@ void Editor::Inspector() {
                         RebelUI::DrawCheckerboard(*draw, slotPos, slotMax, 8.0f, 4.0f);
                         const GLuint texId = assets.GetTexture(object->texture, false);
                         if (texId) {
-                            draw->AddImageRounded(static_cast<ImTextureID>(texId), slotPos, slotMax, {0, 0}, {1, 1}, IM_COL32_WHITE, 4.0f);
+                            draw->AddImageRounded(static_cast<ImTextureID>(texId), slotPos, slotMax, {0, 0}, {1, 1},
+                                                  IM_COL32_WHITE, 4.0f);
                         }
                     } else {
                         draw->AddRectFilled(slotPos, slotMax, ImGui::GetColorU32(pal.bgInput), 4.0f);
@@ -3032,8 +3524,11 @@ void Editor::Inspector() {
                     }
                     if (ImGui::IsItemHovered()) {
                         ImGui::SetTooltip("%s\n%s",
-                                          object->texture.empty() ? TR("Solid Color (No Texture)", "Color sólido (Sin textura)") : object->texture.c_str(),
-                                          TR("Click to choose or drag a texture here.", "Haz clic para elegir o arrastra una textura aquí."));
+                                          object->texture.empty()
+                                              ? TR("Solid Color (No Texture)", "Color sólido (Sin textura)")
+                                              : object->texture.c_str(),
+                                          TR("Click to choose or drag a texture here.",
+                                             "Haz clic para elegir o arrastra una textura aquí."));
                     }
                     if (ImGui::BeginDragDropTarget()) {
                         if (const auto* payload = ImGui::AcceptDragDropPayload("ENGINE_TEXTURE")) {
@@ -3046,17 +3541,19 @@ void Editor::Inspector() {
                     ImGui::SameLine(0.0f, 8.0f);
                     ImGui::BeginGroup();
                     const std::string texLabel = object->texture.empty()
-                        ? std::string(TR("Solid Color", "Color sólido"))
-                        : std::filesystem::path(object->texture).filename().string();
-                    ImGui::TextColored(object->texture.empty() ? pal.textMuted : pal.textPrimary, "%s", texLabel.c_str());
+                                                     ? std::string(TR("Solid Color", "Color sólido"))
+                                                     : std::filesystem::path(object->texture).filename().string();
+                    ImGui::TextColored(object->texture.empty() ? pal.textMuted : pal.textPrimary, "%s",
+                                       texLabel.c_str());
                     if (RebelUI::SmallButton(TR("Select...", "Elegir..."))) {
                         assetPickerFilter[0] = 0;
                         ImGui::OpenPopup("##TexturePickerPopup");
                     }
                     if (!object->texture.empty()) {
                         ImGui::SameLine(0.0f, 4.0f);
-                        if (RebelUI::IconButton("##ClearTex", RebelUI::Icon::Close, TR("Remove texture", "Quitar textura"),
-                                                {22.0f, 22.0f}, RebelUI::Kind::Destructive)) {
+                        if (RebelUI::IconButton("##ClearTex", RebelUI::Icon::Close,
+                                                TR("Remove texture", "Quitar textura"), {22.0f, 22.0f},
+                                                RebelUI::Kind::Destructive)) {
                             Remember();
                             object->texture.clear();
                         }
@@ -3065,17 +3562,21 @@ void Editor::Inspector() {
 
                     if (ImGui::BeginPopup("##TexturePickerPopup")) {
                         ImGui::SetNextItemWidth(220.0f);
-                        ImGui::InputTextWithHint("##TexSearch", TR("Search textures...", "Buscar texturas..."), assetPickerFilter, sizeof(assetPickerFilter));
+                        ImGui::InputTextWithHint("##TexSearch", TR("Search textures...", "Buscar texturas..."),
+                                                 assetPickerFilter, sizeof(assetPickerFilter));
                         ImGui::Separator();
-                        if (ImGui::Selectable(TR("None (Solid Color)", "Ninguna (Color sólido)"), object->texture.empty())) {
+                        if (ImGui::Selectable(TR("None (Solid Color)", "Ninguna (Color sólido)"),
+                                              object->texture.empty())) {
                             Remember();
                             object->texture.clear();
                             ImGui::CloseCurrentPopup();
                         }
                         int pickerBudget = 2;
                         for (const auto& entry : assets.Entries()) {
-                            if (entry.kind != AssetKind::Texture) continue;
-                            if (assetPickerFilter[0] && !Contains(entry.label, assetPickerFilter)) continue;
+                            if (entry.kind != AssetKind::Texture)
+                                continue;
+                            if (assetPickerFilter[0] && !Contains(entry.label, assetPickerFilter))
+                                continue;
                             ImGui::PushID(entry.key.c_str());
                             const auto* th = GetThumbnail(entry, pickerBudget);
                             if (th && th->texture) {
@@ -3103,24 +3604,34 @@ void Editor::Inspector() {
         }
     }
 
-    if (object->collider) ColliderInspector(*object);
-    if (object->rigidBody) RigidBodyInspector(*object);
-    if (object->player) PlayerInspector(*object);
+    if (object->skinnedMesh)
+        SkinnedMeshInspector(*object);
+    if (object->animator)
+        AnimatorInspector(*object);
+    if (object->collider)
+        ColliderInspector(*object);
+    if (object->rigidBody)
+        RigidBodyInspector(*object);
+    if (object->player)
+        PlayerInspector(*object);
 
     // Scripts
     for (size_t index = 0; index < object->scripts.size(); ++index) {
         ImGui::PushID(static_cast<int>(index));
         const std::string& scriptName = object->scripts[index];
-        const auto card = RebelUI::BeginComponentCard(scriptName.c_str(), scriptName.c_str(),
-                                                      RebelUI::Icon::Script, nullptr, true, false, true);
+        const auto card = RebelUI::BeginComponentCard(scriptName.c_str(), scriptName.c_str(), RebelUI::Icon::Script,
+                                                      nullptr, true, false, true);
         if (card.open) {
-            if (RebelUI::Button(TR("Open Script", "Abrir script"), {0.0f, 24.0f}, RebelUI::Kind::Utility, false, RebelUI::Icon::Script)) {
+            if (RebelUI::Button(TR("Open Script", "Abrir script"), {0.0f, 24.0f}, RebelUI::Kind::Utility, false,
+                                RebelUI::Icon::Script)) {
                 const auto& entries = assets.Entries();
                 const auto item = std::find_if(entries.begin(), entries.end(), [&](const AssetEntry& e) {
                     return e.kind == AssetKind::Script && e.label == scriptName;
                 });
-                if (item != entries.end()) OpenScript(item->key);
-                else Log("Source file not found for " + scriptName + " in Scripts.");
+                if (item != entries.end())
+                    OpenScript(item->key);
+                else
+                    Log("Source file not found for " + scriptName + " in Scripts.");
             }
             if (!playing) {
                 const auto& types = liveScripts.Types();
@@ -3128,7 +3639,9 @@ void Editor::Inspector() {
                 if (type != types.end()) {
                     ImGui::Spacing();
                     auto preview = type->second(ScriptGameObject(scene, object->id));
-                    ScriptInspectorFields inspector(scene, assets, *object, scriptName, [this]() { Remember(); });
+                    ScriptInspectorFields inspector(scene, assets, *object, scriptName, [this]() {
+                        Remember();
+                    });
                     preview->SerializeFields(inspector);
                 }
             }
@@ -3148,11 +3661,13 @@ void Editor::Inspector() {
 
     // Save as Prefab card (collapsed by default so Inspector stays clean)
     {
-        const auto card = RebelUI::BeginComponentCard("PrefabCard", TR("Prefab", "Prefab"), RebelUI::Icon::Prefab, nullptr, false, false, false);
+        const auto card = RebelUI::BeginComponentCard("PrefabCard", TR("Prefab", "Prefab"), RebelUI::Icon::Prefab,
+                                                      nullptr, false, false, false);
         if (card.open) {
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputText("##PrefabNombre", prefabName, sizeof(prefabName));
-            if (RebelUI::Button(TR("Save Prefab", "Guardar prefab"), {ImGui::GetContentRegionAvail().x, 26.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) {
+            if (RebelUI::Button(TR("Save Prefab", "Guardar prefab"), {ImGui::GetContentRegionAvail().x, 26.0f},
+                                RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) {
                 SavePrefab();
             }
             ImGui::TextDisabled("%s", TR("Drag the prefab from Content Browser to instantiate.",
@@ -3182,33 +3697,58 @@ void Editor::Inspector() {
 
         ImGui::TextDisabled("%s", TR("Components", "Componentes"));
         if (!object->light && matches("Light Luz") && ImGui::MenuItem(TR("Light", "Luz"))) {
-            Remember(); object->light = LightComponent{};
+            Remember();
+            object->light = LightComponent{};
         }
         if (!object->collider && matches("Collider Colision") && ImGui::MenuItem(TR("Collider", "Collider"))) {
-            Remember(); object->collider = ColliderComponent{};
-            object->collider->type = (object->mesh == "builtin:cube" || object->mesh.empty()) ? ColliderType::Box : ColliderType::Mesh;
+            Remember();
+            object->collider = ColliderComponent{};
+            object->collider->type =
+                (object->mesh == "builtin:cube" || object->mesh.empty()) ? ColliderType::Box : ColliderType::Mesh;
         }
-        if (!object->rigidBody && matches("RigidBody Cuerpo Rigido Fisica") && ImGui::MenuItem(TR("RigidBody", "RigidBody"))) {
-            Remember(); object->rigidBody = RigidBodyComponent{};
+        if (!object->rigidBody && matches("RigidBody Cuerpo Rigido Fisica") &&
+            ImGui::MenuItem(TR("RigidBody", "RigidBody"))) {
+            Remember();
+            object->rigidBody = RigidBodyComponent{};
         }
         if (!object->camera && matches("Camera Camara") && ImGui::MenuItem(TR("Camera", "Cámara"))) {
-            Remember(); object->camera = CameraComponent{}; object->camera->main = false;
+            Remember();
+            object->camera = CameraComponent{};
+            object->camera->main = false;
         }
-        if (object->camera && !object->player && matches("Player FPS Jugador") && ImGui::MenuItem(TR("Player FPS", "Jugador FPS"))) {
-            Remember(); object->player = PlayerComponent{}; object->camera->fov = 74;
+        if (object->camera && !object->player && matches("Player FPS Jugador") &&
+            ImGui::MenuItem(TR("Player FPS", "Jugador FPS"))) {
+            Remember();
+            object->player = PlayerComponent{};
+            object->camera->fov = 74;
         }
-        if (object->mesh.empty() && matches("Mesh Renderer Cube Malla") && ImGui::MenuItem(TR("Mesh Renderer (Cube)", "Malla (Cubo)"))) {
-            Remember(); object->mesh = "builtin:cube";
+        if (object->mesh.empty() && matches("Mesh Renderer Cube Malla") &&
+            ImGui::MenuItem(TR("Mesh Renderer (Cube)", "Malla (Cubo)"))) {
+            Remember();
+            object->mesh = "builtin:cube";
+        }
+        if (!object->skinnedMesh && matches("Skinned Mesh glTF GLB Esqueleto") &&
+            ImGui::MenuItem(TR("Skinned Mesh (glTF)", "Malla Esquelética (glTF)"))) {
+            Remember();
+            object->skinnedMesh = SkinnedMeshRendererComponent{};
+        }
+        if (!object->animator && matches("Animator Animacion Clips") && ImGui::MenuItem(TR("Animator", "Animador"))) {
+            Remember();
+            object->animator = AnimatorComponent{};
         }
 
         ImGui::Separator();
         ImGui::TextDisabled("%s", TR("Scripts", "Scripts"));
         for (const AssetEntry& entry : assets.Entries()) {
-            if (entry.kind != AssetKind::Script) continue;
+            if (entry.kind != AssetKind::Script)
+                continue;
             const std::string& scriptName = entry.label;
-            if (!matches(scriptName.c_str())) continue;
-            const bool alreadyAssigned = std::find(object->scripts.begin(), object->scripts.end(), scriptName) != object->scripts.end();
-            if (alreadyAssigned) continue;
+            if (!matches(scriptName.c_str()))
+                continue;
+            const bool alreadyAssigned =
+                std::find(object->scripts.begin(), object->scripts.end(), scriptName) != object->scripts.end();
+            if (alreadyAssigned)
+                continue;
             if (ImGui::MenuItem(scriptName.c_str())) {
                 Remember();
                 object->scripts.push_back(scriptName);
@@ -3220,24 +3760,31 @@ void Editor::Inspector() {
         ImGui::EndPopup();
     }
 
-    if (createScript) { newScriptName[0] = 0; ImGui::OpenPopup("New C++ Script"); }
+    if (createScript) {
+        newScriptName[0] = 0;
+        ImGui::OpenPopup("New C++ Script");
+    }
     if (ImGui::BeginPopupModal("New C++ Script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::InputText(TR("Name", "Nombre"), newScriptName, sizeof(newScriptName));
-        ImGui::TextDisabled("%s", TR("Save your script. Play compiles your changes.",
-                                     "Guarda tu script. Play compila los cambios."));
+        ImGui::TextDisabled(
+            "%s", TR("Save your script. Play compiles your changes.", "Guarda tu script. Play compila los cambios."));
         ImGui::Spacing();
         if (RebelUI::Button(TR("Create, Attach and Open", "Crear, adjuntar y abrir"), {}, RebelUI::Kind::Primary)) {
             try {
                 CreateScriptSource(assets.Root(), newScriptName);
-                Remember(); object->scripts.emplace_back(newScriptName);
+                Remember();
+                object->scripts.emplace_back(newScriptName);
                 Log(std::string("Created script at Scripts/Script_") + newScriptName + ".cpp");
                 ImGui::CloseCurrentPopup();
                 assets.Scan();
                 OpenScript(std::string("Scripts/Script_") + newScriptName + ".cpp");
-            } catch (const std::exception& e) { Log(e.what()); }
+            } catch (const std::exception& e) {
+                Log(e.what());
+            }
         }
         ImGui::SameLine();
-        if (RebelUI::Button(TR("Cancel", "Cancelar"), {}, RebelUI::Kind::Secondary)) ImGui::CloseCurrentPopup();
+        if (RebelUI::Button(TR("Cancel", "Cancelar"), {}, RebelUI::Kind::Secondary))
+            ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -3252,6 +3799,7 @@ void Editor::Inspector() {
     }
     ImGui::End();
 }
+
 void Editor::Assets() {
     using namespace ZealUI;
     const auto pal = BuildPalette();
@@ -3267,7 +3815,8 @@ void Editor::Assets() {
     for (const auto& e : entries) {
         ++counts[0];
         const int idx = static_cast<int>(e.kind) + 1;
-        if (idx >= 1 && idx <= 5) ++counts[idx];
+        if (idx >= 1 && idx <= 5)
+            ++counts[idx];
     }
 
     const float sidebarW = std::min(150.0f, std::max(116.0f, ImGui::GetContentRegionAvail().x * 0.22f));
@@ -3282,15 +3831,15 @@ void Editor::Assets() {
         draw->AddLine({wPos.x + wSz.x - 1.0f, wPos.y}, {wPos.x + wSz.x - 1.0f, wPos.y + wSz.y},
                       ImGui::GetColorU32(pal.borderSubtle), 1.0f);
 
-        struct CatDef { const char* en; const char* es; RebelUI::Icon icon; };
-        const CatDef cats[6] = {
-            {"All Assets", "Todos",     RebelUI::Icon::AllAssets},
-            {"Models",     "Modelos",   RebelUI::Icon::Cube},
-            {"Textures",   "Texturas",  RebelUI::Icon::Texture},
-            {"Prefabs",    "Prefabs",   RebelUI::Icon::Prefab},
-            {"Scenes",     "Escenas",   RebelUI::Icon::Scene},
-            {"Scripts",    "Scripts",   RebelUI::Icon::Script}
+        struct CatDef {
+            const char* en;
+            const char* es;
+            RebelUI::Icon icon;
         };
+        const CatDef cats[6] = {
+            {"All Assets", "Todos", RebelUI::Icon::AllAssets}, {"Models", "Modelos", RebelUI::Icon::Cube},
+            {"Textures", "Texturas", RebelUI::Icon::Texture},  {"Prefabs", "Prefabs", RebelUI::Icon::Prefab},
+            {"Scenes", "Escenas", RebelUI::Icon::Scene},       {"Scripts", "Scripts", RebelUI::Icon::Script}};
 
         ImGui::SetCursorPos({6.0f, 8.0f});
         for (int i = 0; i < 6; ++i) {
@@ -3310,11 +3859,10 @@ void Editor::Assets() {
             if (active) {
                 draw->AddRectFilled(rowMin, {rowMin.x + rowW, rowMin.y + rowH},
                                     ImGui::GetColorU32(hovered ? pal.accentSoftHover : pal.accentSoft), 4.0f);
-                draw->AddRectFilled(rowMin, {rowMin.x + 3.0f, rowMin.y + rowH},
-                                    ImGui::GetColorU32(pal.accent), 2.0f);
+                draw->AddRectFilled(rowMin, {rowMin.x + 3.0f, rowMin.y + rowH}, ImGui::GetColorU32(pal.accent), 2.0f);
             } else if (hovered) {
-                draw->AddRectFilled(rowMin, {rowMin.x + rowW, rowMin.y + rowH},
-                                    ImGui::GetColorU32(pal.bgCardHeader), 4.0f);
+                draw->AddRectFilled(rowMin, {rowMin.x + rowW, rowMin.y + rowH}, ImGui::GetColorU32(pal.bgCardHeader),
+                                    4.0f);
             }
 
             const float cy = rowMin.y + rowH * 0.5f;
@@ -3332,7 +3880,8 @@ void Editor::Assets() {
             draw->AddText({rowMin.x + rowW - cntSz.x - 7.0f, cy - cntSz.y * 0.5f},
                           ImGui::GetColorU32(active ? pal.textSecondary : pal.textMuted), countBuf);
 
-            if (i + 1 < 6) ImGui::Dummy({0.0f, 2.0f});
+            if (i + 1 < 6)
+                ImGui::Dummy({0.0f, 2.0f});
         }
     }
     ImGui::EndChild();
@@ -3342,7 +3891,8 @@ void Editor::Assets() {
 
     // Right Content Area
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.0f, 8.0f});
-    ImGui::BeginChild("##AssetMain", {0.0f, 0.0f}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("##AssetMain", {0.0f, 0.0f}, ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar();
 
     // Top bar: Search + Refresh + Thumbnail Size Slider
@@ -3388,7 +3938,8 @@ void Editor::Assets() {
         ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 104.0f));
         ImGui::InputText("##EscenaNombre", sceneName, sizeof(sceneName));
         ImGui::SameLine(0.0f, 6.0f);
-        if (RebelUI::Button(TR("Save", "Guardar"), {96.0f, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) {
+        if (RebelUI::Button(TR("Save", "Guardar"), {96.0f, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary, false,
+                            RebelUI::Icon::Save)) {
             SaveScene();
         }
     }
@@ -3407,8 +3958,10 @@ void Editor::Assets() {
 
     if (ImGui::BeginTable("AssetCardGrid", cols, ImGuiTableFlags_ScrollY, ImGui::GetContentRegionAvail())) {
         for (const auto& e : entries) {
-            if (assetTab != 0 && (static_cast<int>(e.kind) + 1) != assetTab) continue;
-            if (filter[0] != 0 && !Contains(e.label, filter) && !Contains(e.key, filter)) continue;
+            if (assetTab != 0 && (static_cast<int>(e.kind) + 1) != assetTab)
+                continue;
+            if (filter[0] != 0 && !Contains(e.label, filter) && !Contains(e.key, filter))
+                continue;
 
             ImGui::TableNextColumn();
             ImGui::PushID(e.key.c_str());
@@ -3426,8 +3979,12 @@ void Editor::Assets() {
             }
 
             // Card container
-            const ImU32 cardBg = ImGui::GetColorU32(isSelected ? pal.accentSoft : hovered ? pal.bgCardHeader : pal.bgCard);
-            const ImU32 cardBorder = ImGui::GetColorU32(isSelected ? pal.accent : hovered ? pal.borderStrong : pal.borderSubtle);
+            const ImU32 cardBg = ImGui::GetColorU32(isSelected ? pal.accentSoft
+                                                    : hovered  ? pal.bgCardHeader
+                                                               : pal.bgCard);
+            const ImU32 cardBorder = ImGui::GetColorU32(isSelected ? pal.accent
+                                                        : hovered  ? pal.borderStrong
+                                                                   : pal.borderSubtle);
             const float borderThickness = isSelected ? 1.6f : 1.0f;
             draw->AddRectFilled(p, pMax, cardBg, pal.rounding + 1.0f);
             draw->AddRect(p, pMax, cardBorder, pal.rounding + 1.0f, 0, borderThickness);
@@ -3441,10 +3998,19 @@ void Editor::Assets() {
             // Type accent strip color
             ImU32 typeStrip = IM_COL32(235, 130, 52, 230); // Mesh orange
             RebelUI::Icon fallbackIcon = RebelUI::Icon::Cube;
-            if (e.kind == AssetKind::Texture) { typeStrip = IM_COL32(72, 152, 232, 230); fallbackIcon = RebelUI::Icon::Texture; }
-            else if (e.kind == AssetKind::Prefab) { typeStrip = IM_COL32(48, 185, 135, 230); fallbackIcon = RebelUI::Icon::Prefab; }
-            else if (e.kind == AssetKind::Scene) { typeStrip = ImGui::GetColorU32(pal.accent); fallbackIcon = RebelUI::Icon::Scene; }
-            else if (e.kind == AssetKind::Script) { typeStrip = IM_COL32(82, 204, 230, 230); fallbackIcon = RebelUI::Icon::Script; }
+            if (e.kind == AssetKind::Texture) {
+                typeStrip = IM_COL32(72, 152, 232, 230);
+                fallbackIcon = RebelUI::Icon::Texture;
+            } else if (e.kind == AssetKind::Prefab) {
+                typeStrip = IM_COL32(48, 185, 135, 230);
+                fallbackIcon = RebelUI::Icon::Prefab;
+            } else if (e.kind == AssetKind::Scene) {
+                typeStrip = ImGui::GetColorU32(pal.accent);
+                fallbackIcon = RebelUI::Icon::Scene;
+            } else if (e.kind == AssetKind::Script) {
+                typeStrip = IM_COL32(82, 204, 230, 230);
+                fallbackIcon = RebelUI::Icon::Script;
+            }
 
             // Studio gradient backdrop (or checkerboard for textures)
             if (e.kind == AssetKind::Texture) {
@@ -3465,16 +4031,23 @@ void Editor::Assets() {
                 float drawH = maxH;
                 if (thumb->aspect > 1.0f) {
                     drawH = maxW / thumb->aspect;
-                    if (drawH > maxH) { drawH = maxH; drawW = maxH * thumb->aspect; }
+                    if (drawH > maxH) {
+                        drawH = maxH;
+                        drawW = maxH * thumb->aspect;
+                    }
                 } else if (thumb->aspect > 0.0f) {
                     drawW = maxH * thumb->aspect;
-                    if (drawW > maxW) { drawW = maxW; drawH = maxW / thumb->aspect; }
+                    if (drawW > maxW) {
+                        drawW = maxW;
+                        drawH = maxW / thumb->aspect;
+                    }
                 }
                 const ImVec2 imgMin{prevMin.x + (prevW - drawW) * 0.5f, prevMin.y + (prevH - drawH) * 0.5f};
                 const ImVec2 imgMax{imgMin.x + drawW, imgMin.y + drawH};
                 const ImVec2 uv0 = thumb->flipY ? ImVec2{0.0f, 1.0f} : ImVec2{0.0f, 0.0f};
                 const ImVec2 uv1 = thumb->flipY ? ImVec2{1.0f, 0.0f} : ImVec2{1.0f, 1.0f};
-                draw->AddImageRounded(static_cast<ImTextureID>(thumb->texture), imgMin, imgMax, uv0, uv1, IM_COL32_WHITE, 3.0f);
+                draw->AddImageRounded(static_cast<ImTextureID>(thumb->texture), imgMin, imgMax, uv0, uv1,
+                                      IM_COL32_WHITE, 3.0f);
             } else {
                 const float cx = (prevMin.x + prevMax.x) * 0.5f;
                 const float cy = (prevMin.y + prevMax.y) * 0.5f;
@@ -3497,10 +4070,13 @@ void Editor::Assets() {
             const ImVec4 labelClip{labelMin.x, labelMin.y, labelMax.x, labelMax.y};
             const ImVec2 singleSz = ImGui::CalcTextSize(e.label.c_str());
             const float textX = singleSz.x < labelWrapW ? (labelMin.x + (labelWrapW - singleSz.x) * 0.5f) : labelMin.x;
-            const float textY = singleSz.x < labelWrapW ? (labelMin.y + std::max(0.0f, (labelMax.y - labelMin.y - singleSz.y * 0.92f) * 0.45f)) : labelMin.y;
+            const float textY =
+                singleSz.x < labelWrapW
+                    ? (labelMin.y + std::max(0.0f, (labelMax.y - labelMin.y - singleSz.y * 0.92f) * 0.45f))
+                    : labelMin.y;
             draw->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.92f, {textX, textY},
-                          ImGui::GetColorU32(isSelected ? ImVec4{1, 1, 1, 1} : pal.textPrimary),
-                          e.label.c_str(), nullptr, labelWrapW, &labelClip);
+                          ImGui::GetColorU32(isSelected ? ImVec4{1, 1, 1, 1} : pal.textPrimary), e.label.c_str(),
+                          nullptr, labelWrapW, &labelClip);
 
             if (hovered) {
                 ImGui::SetTooltip("%s\n%s", e.key.c_str(),
@@ -3509,16 +4085,23 @@ void Editor::Assets() {
             }
 
             auto activateAsset = [&]() {
-                if (e.kind == AssetKind::Script) OpenScript(e.key);
-                else if (e.kind == AssetKind::Scene) OpenScene(assets.Path(e.key));
-                else if (e.kind == AssetKind::Mesh) { Remember(); AddMesh(e.key, {0, 0, 0}); }
-                else if (e.kind == AssetKind::Prefab) AddPrefab(e.key, {0, 0, 0});
+                if (e.kind == AssetKind::Script)
+                    OpenScript(e.key);
+                else if (e.kind == AssetKind::Scene)
+                    OpenScene(assets.Path(e.key));
+                else if (e.kind == AssetKind::Mesh) {
+                    Remember();
+                    AddMesh(e.key, {0, 0, 0});
+                } else if (e.kind == AssetKind::Prefab)
+                    AddPrefab(e.key, {0, 0, 0});
                 else if (e.kind == AssetKind::Texture && scene.Find(selected)) {
                     if (IsObjectLockedByOther(selected)) {
                         const auto owner = CollabLockOwnerInfo(selected);
-                        Log("Collab: cannot assign texture — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+                        Log("Collab: cannot assign texture — locked by " +
+                            (owner ? owner->name : std::string("another user")) + ".");
                     } else {
-                        Remember(); scene.Find(selected)->texture = e.key;
+                        Remember();
+                        scene.Find(selected)->texture = e.key;
                         SendObjectToCollab(selected);
                     }
                 }
@@ -3531,14 +4114,16 @@ void Editor::Assets() {
             // Context menu (right-click)
             if (ImGui::BeginPopupContextItem("##AssetCtx")) {
                 selectedAssetKey = e.key;
-                const char* actionText =
-                    e.kind == AssetKind::Mesh ? TR("Add to Scene", "Añadir a la escena") :
-                    e.kind == AssetKind::Prefab ? TR("Instantiate Prefab", "Instanciar prefab") :
-                    e.kind == AssetKind::Texture ? TR("Apply to Selected Object", "Aplicar al objeto seleccionado") :
-                    e.kind == AssetKind::Scene ? TR("Open Scene", "Abrir escena") :
-                    TR("Open Script", "Abrir script");
-                if (ImGui::MenuItem(actionText)) activateAsset();
-                if (e.key != "builtin:cube" && ImGui::MenuItem(TR("Show in File Manager", "Mostrar en el explorador"))) {
+                const char* actionText = e.kind == AssetKind::Mesh     ? TR("Add to Scene", "Añadir a la escena")
+                                         : e.kind == AssetKind::Prefab ? TR("Instantiate Prefab", "Instanciar prefab")
+                                         : e.kind == AssetKind::Texture
+                                             ? TR("Apply to Selected Object", "Aplicar al objeto seleccionado")
+                                         : e.kind == AssetKind::Scene ? TR("Open Scene", "Abrir escena")
+                                                                      : TR("Open Script", "Abrir script");
+                if (ImGui::MenuItem(actionText))
+                    activateAsset();
+                if (e.key != "builtin:cube" &&
+                    ImGui::MenuItem(TR("Show in File Manager", "Mostrar en el explorador"))) {
                     Zeal::Platform::RevealInFileManager(assets.Path(e.key));
                 }
                 ImGui::Separator();
@@ -3551,9 +4136,10 @@ void Editor::Assets() {
 
             // Drag & Drop with visual thumbnail preview
             if (ImGui::BeginDragDropSource()) {
-                const char* payload = e.kind == AssetKind::Mesh ? "ENGINE_MESH" :
-                                      e.kind == AssetKind::Texture ? "ENGINE_TEXTURE" :
-                                      e.kind == AssetKind::Prefab ? "ENGINE_PREFAB" : "ENGINE_SCENE";
+                const char* payload = e.kind == AssetKind::Mesh      ? "ENGINE_MESH"
+                                      : e.kind == AssetKind::Texture ? "ENGINE_TEXTURE"
+                                      : e.kind == AssetKind::Prefab  ? "ENGINE_PREFAB"
+                                                                     : "ENGINE_SCENE";
                 ImGui::SetDragDropPayload(payload, e.key.c_str(), e.key.size() + 1);
                 if (thumb && thumb->texture) {
                     const ImVec2 uv0 = thumb->flipY ? ImVec2{0, 1} : ImVec2{0, 0};
@@ -3575,8 +4161,7 @@ void Editor::Assets() {
     ImGui::End();
 }
 
-void Editor::Console()
-{
+void Editor::Console() {
     using namespace ZealUI;
     const auto pal = BuildPalette();
     const std::string title = PanelTitle("Console", "Consola", "Console");
@@ -3584,20 +4169,24 @@ void Editor::Console()
 
     // Classify messages using the prefixes written by EditorDebugLogHandler
     auto classify = [](const std::string& text) -> int {
-        if (text.rfind("[Error] ", 0) == 0) return 2;
-        if (text.rfind("[Warning] ", 0) == 0) return 1;
+        if (text.rfind("[Error] ", 0) == 0)
+            return 2;
+        if (text.rfind("[Warning] ", 0) == 0)
+            return 1;
         return 0;
-        };
+    };
 
     std::size_t infoCount = 0;
     std::size_t warnCount = assets.messages.size();
     std::size_t errorCount = 0;
-    for (std::size_t i = 0; i < messages.size(); i++)
-    {
+    for (std::size_t i = 0; i < messages.size(); i++) {
         const int sev = classify(messages[i]);
-        if (sev == 2) errorCount++;
-        else if (sev == 1) warnCount++;
-        else infoCount++;
+        if (sev == 2)
+            errorCount++;
+        else if (sev == 1)
+            warnCount++;
+        else
+            infoCount++;
     }
 
     // Filter toggle buttons: INFO / WARN / ERROR
@@ -3605,219 +4194,249 @@ void Editor::Console()
     const std::string warnLabel = "WARN (" + std::to_string(warnCount) + ")##FilterWarn";
     const std::string errorLabel = "ERROR (" + std::to_string(errorCount) + ")##FilterError";
 
-    if (RebelUI::Button(infoLabel.c_str(), { 0.0f, 24.0f },
-        consoleShowInfo ? RebelUI::Kind::Secondary : RebelUI::Kind::Utility))
-    {
+    if (RebelUI::Button(infoLabel.c_str(), {0.0f, 24.0f},
+                        consoleShowInfo ? RebelUI::Kind::Secondary : RebelUI::Kind::Utility)) {
         consoleShowInfo = !consoleShowInfo;
     }
     ImGui::SameLine(0.0f, 4.0f);
-    if (RebelUI::Button(warnLabel.c_str(), { 0.0f, 24.0f },
-        consoleShowWarn ? RebelUI::Kind::Secondary : RebelUI::Kind::Utility))
-    {
+    if (RebelUI::Button(warnLabel.c_str(), {0.0f, 24.0f},
+                        consoleShowWarn ? RebelUI::Kind::Secondary : RebelUI::Kind::Utility)) {
         consoleShowWarn = !consoleShowWarn;
     }
     ImGui::SameLine(0.0f, 4.0f);
-    if (RebelUI::Button(errorLabel.c_str(), { 0.0f, 24.0f },
-        consoleShowError ? RebelUI::Kind::Destructive : RebelUI::Kind::Utility))
-    {
+    if (RebelUI::Button(errorLabel.c_str(), {0.0f, 24.0f},
+                        consoleShowError ? RebelUI::Kind::Destructive : RebelUI::Kind::Utility)) {
         consoleShowError = !consoleShowError;
     }
 
     ImGui::SameLine();
     const float clearW = 68.0f;
     const float targetX = ImGui::GetWindowWidth() - clearW - 10.0f;
-    if (targetX > ImGui::GetCursorPosX() + 8.0f) ImGui::SetCursorPosX(targetX);
-    if (RebelUI::Button(TR("Clear", "Limpiar"), { clearW, 24.0f }, RebelUI::Kind::Secondary)) {
+    if (targetX > ImGui::GetCursorPosX() + 8.0f)
+        ImGui::SetCursorPosX(targetX);
+    if (RebelUI::Button(TR("Clear", "Limpiar"), {clearW, 24.0f}, RebelUI::Kind::Secondary)) {
         messages.clear();
         assets.messages.clear();
     }
     ImGui::Separator();
 
-    ImGui::BeginChild("##ConsoleScroll", { 0.0f, 0.0f });
+    ImGui::BeginChild("##ConsoleScroll", {0.0f, 0.0f});
     auto drawBadgeRow = [&](const char* tag, ImVec4 badgeCol, const std::string& text) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         auto* draw = ImGui::GetWindowDrawList();
         const ImVec2 tSz = ImGui::CalcTextSize(tag);
         const float bw = tSz.x + 10.0f;
         const float bh = tSz.y + 4.0f;
-        draw->AddRectFilled(p, { p.x + bw, p.y + bh }, ImGui::GetColorU32({ badgeCol.x, badgeCol.y, badgeCol.z, 0.22f }), 3.0f);
-        draw->AddRect(p, { p.x + bw, p.y + bh }, ImGui::GetColorU32({ badgeCol.x, badgeCol.y, badgeCol.z, 0.55f }), 3.0f);
-        draw->AddText({ p.x + 5.0f, p.y + 2.0f }, ImGui::GetColorU32(badgeCol), tag);
-        ImGui::Dummy({ bw, bh });
+        draw->AddRectFilled(p, {p.x + bw, p.y + bh}, ImGui::GetColorU32({badgeCol.x, badgeCol.y, badgeCol.z, 0.22f}),
+                            3.0f);
+        draw->AddRect(p, {p.x + bw, p.y + bh}, ImGui::GetColorU32({badgeCol.x, badgeCol.y, badgeCol.z, 0.55f}), 3.0f);
+        draw->AddText({p.x + 5.0f, p.y + 2.0f}, ImGui::GetColorU32(badgeCol), tag);
+        ImGui::Dummy({bw, bh});
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextWrapped("%s", text.c_str());
-        };
+    };
 
     const ImVec4 errorRed(0.92f, 0.28f, 0.30f, 1.0f);
-    for (std::size_t i = 0; i < messages.size(); i++)
-    {
+    for (std::size_t i = 0; i < messages.size(); i++) {
         const int sev = classify(messages[i]);
-        if (sev == 2 && consoleShowError)
-        {
+        if (sev == 2 && consoleShowError) {
             drawBadgeRow("ERROR", errorRed, messages[i].substr(8));
-        }
-        else if (sev == 1 && consoleShowWarn)
-        {
+        } else if (sev == 1 && consoleShowWarn) {
             drawBadgeRow("WARN", pal.warnAmber, messages[i].substr(10));
-        }
-        else if (sev == 0 && consoleShowInfo)
-        {
+        } else if (sev == 0 && consoleShowInfo) {
             drawBadgeRow("INFO", pal.infoBlue, messages[i]);
         }
     }
-    if (consoleShowWarn)
-    {
-        for (std::size_t i = 0; i < assets.messages.size(); i++)
-        {
+    if (consoleShowWarn) {
+        for (std::size_t i = 0; i < assets.messages.size(); i++) {
             drawBadgeRow("WARN", pal.warnAmber, assets.messages[i]);
         }
     }
     ImGui::EndChild();
     ImGui::End();
-
 }
 
 glm::vec3 Editor::PlacementPoint(const ImVec2& mouse) const {
-    const float x=(mouse.x-sceneOrigin.x)/std::max(sceneSize.x,1.f)*2.f-1.f;
-    const float y=1.f-(mouse.y-sceneOrigin.y)/std::max(sceneSize.y,1.f)*2.f;
-    const int px=static_cast<int>((mouse.x-sceneOrigin.x)/std::max(sceneSize.x,1.f)*renderer.Width());
-    const int py=renderer.Height()-1-static_cast<int>((mouse.y-sceneOrigin.y)/std::max(sceneSize.y,1.f)*renderer.Height());
-    if(const auto point=renderer.SurfacePoint(px,py,camera))return *point;
-    const auto inverse=glm::inverse(camera.Projection(sceneSize.x/std::max(sceneSize.y,1.f))*camera.View());
-    auto nearPoint=inverse*glm::vec4(x,y,-1,1);nearPoint/=nearPoint.w;
-    auto farPoint=inverse*glm::vec4(x,y,1,1);farPoint/=farPoint.w;
-    const auto direction=glm::normalize(glm::vec3(farPoint-nearPoint));
-    if(std::abs(direction.y)>.0001f) {
-        const float t=-nearPoint.y/direction.y;
-        if(t>0&&t<500.f)return glm::vec3(nearPoint)+direction*t;
+    const float x = (mouse.x - sceneOrigin.x) / std::max(sceneSize.x, 1.f) * 2.f - 1.f;
+    const float y = 1.f - (mouse.y - sceneOrigin.y) / std::max(sceneSize.y, 1.f) * 2.f;
+    const int px = static_cast<int>((mouse.x - sceneOrigin.x) / std::max(sceneSize.x, 1.f) * renderer.Width());
+    const int py = renderer.Height() - 1 -
+                   static_cast<int>((mouse.y - sceneOrigin.y) / std::max(sceneSize.y, 1.f) * renderer.Height());
+    if (const auto point = renderer.SurfacePoint(px, py, camera))
+        return *point;
+    const auto inverse = glm::inverse(camera.Projection(sceneSize.x / std::max(sceneSize.y, 1.f)) * camera.View());
+    auto nearPoint = inverse * glm::vec4(x, y, -1, 1);
+    nearPoint /= nearPoint.w;
+    auto farPoint = inverse * glm::vec4(x, y, 1, 1);
+    farPoint /= farPoint.w;
+    const auto direction = glm::normalize(glm::vec3(farPoint - nearPoint));
+    if (std::abs(direction.y) > .0001f) {
+        const float t = -nearPoint.y / direction.y;
+        if (t > 0 && t < 500.f)
+            return glm::vec3(nearPoint) + direction * t;
     }
-    return camera.position+camera.Forward()*5.f;
+    return camera.position + camera.Forward() * 5.f;
 }
 
 void Editor::Viewport(float dt) {
     using namespace ZealUI;
     const auto pal = BuildPalette();
     // A scene accepted is prepared on the next frame.
-    if(IsLoading())return;
+    if (IsLoading())
+        return;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
     const std::string title = PanelTitle("Scene", "Escena", "Scene");
     ImGui::Begin(title.c_str());
     ImGui::PopStyleVar();
 
-    sceneOrigin=ImGui::GetCursorScreenPos();sceneSize=ImGui::GetContentRegionAvail();
+    sceneOrigin = ImGui::GetCursorScreenPos();
+    sceneSize = ImGui::GetContentRegionAvail();
 
-    if (sceneSize.x < 1 || sceneSize.y < 1) 
-    {
+    if (sceneSize.x < 1 || sceneSize.y < 1) {
         scriptInput.Reset();
         inputReader.ResetMouse();
         SyncCursorLock();
         ImGui::End();
         return;
     }
-    const bool windowHovered=ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    auto& io=ImGui::GetIO();
-    if(playing&&playerController) {
-        if(playerCaptured&&(ImGui::IsKeyPressed(ImGuiKey_Escape)||paused||
-            nativeWindow&&!glfwGetWindowAttrib(nativeWindow,GLFW_FOCUSED)))ReleasePlayerInput();
-        if(!paused&&!playerCaptured&&windowHovered&&ImGui::IsMouseClicked(0))CapturePlayerInput();
-        playerInput=PlayerInput{};playerInput.yaw=camera.yaw;
-        if(playerCaptured&&!paused) {
-            if(nativeWindow) {
-                double x=0,y=0;glfwGetCursorPos(nativeWindow,&x,&y);
-                if(rawMouseReady) {
-                    const float sensitivity=playerController->Settings().sensitivity;
-                    camera.yaw+=static_cast<float>(x-lastMouseX)*sensitivity;
-                    camera.pitch=std::clamp(camera.pitch-static_cast<float>(y-lastMouseY)*sensitivity,-89.f,89.f);
+    const bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    auto& io = ImGui::GetIO();
+    if (playing && playerController) {
+        if (playerCaptured && (ImGui::IsKeyPressed(ImGuiKey_Escape) || paused ||
+                               nativeWindow && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED)))
+            ReleasePlayerInput();
+        if (!paused && !playerCaptured && windowHovered && ImGui::IsMouseClicked(0))
+            CapturePlayerInput();
+        playerInput = PlayerInput{};
+        playerInput.yaw = camera.yaw;
+        if (playerCaptured && !paused) {
+            if (nativeWindow) {
+                double x = 0, y = 0;
+                glfwGetCursorPos(nativeWindow, &x, &y);
+                if (rawMouseReady) {
+                    const float sensitivity = playerController->Settings().sensitivity;
+                    camera.yaw += static_cast<float>(x - lastMouseX) * sensitivity;
+                    camera.pitch =
+                        std::clamp(camera.pitch - static_cast<float>(y - lastMouseY) * sensitivity, -89.f, 89.f);
                 }
-                lastMouseX=x;lastMouseY=y;rawMouseReady=true;
+                lastMouseX = x;
+                lastMouseY = y;
+                rawMouseReady = true;
             }
-            playerInput.yaw=camera.yaw;
-            playerInput.move.x=(ImGui::IsKeyDown(ImGuiKey_D)?1.f:0.f)-(ImGui::IsKeyDown(ImGuiKey_A)?1.f:0.f);
-            playerInput.move.y=(ImGui::IsKeyDown(ImGuiKey_W)?1.f:0.f)-(ImGui::IsKeyDown(ImGuiKey_S)?1.f:0.f);
-            playerInput.jumpPressed=ImGui::IsKeyPressed(ImGuiKey_Space,false);
-            playerInput.crouch=io.KeyCtrl;playerInput.walk=io.KeyShift;
-            if(ImGui::IsKeyPressed(ImGuiKey_F))ToggleFlashlight();
-            if(ImGui::IsKeyPressed(ImGuiKey_R))playerController->Respawn();
+            playerInput.yaw = camera.yaw;
+            playerInput.move.x =
+                (ImGui::IsKeyDown(ImGuiKey_D) ? 1.f : 0.f) - (ImGui::IsKeyDown(ImGuiKey_A) ? 1.f : 0.f);
+            playerInput.move.y =
+                (ImGui::IsKeyDown(ImGuiKey_W) ? 1.f : 0.f) - (ImGui::IsKeyDown(ImGuiKey_S) ? 1.f : 0.f);
+            playerInput.jumpPressed = ImGui::IsKeyPressed(ImGuiKey_Space, false);
+            playerInput.crouch = io.KeyCtrl;
+            playerInput.walk = io.KeyShift;
+            if (ImGui::IsKeyPressed(ImGuiKey_F))
+                ToggleFlashlight();
+            if (ImGui::IsKeyPressed(ImGuiKey_R))
+                playerController->Respawn();
         }
-    }else {
-        if(!ImGui::IsMouseDown(1))navigating=false;
-        if(windowHovered&&ImGui::IsMouseClicked(1))navigating=true;
-        if(navigating) {
-            camera.yaw+=io.MouseDelta.x*.20f;camera.pitch=std::clamp(camera.pitch-io.MouseDelta.y*.20f,-89.f,89.f);
-            const auto forward=camera.Forward(),right=glm::normalize(glm::cross(forward,glm::vec3(0,1,0)));
+    } else {
+        if (!ImGui::IsMouseDown(1))
+            navigating = false;
+        if (windowHovered && ImGui::IsMouseClicked(1))
+            navigating = true;
+        if (navigating) {
+            camera.yaw += io.MouseDelta.x * .20f;
+            camera.pitch = std::clamp(camera.pitch - io.MouseDelta.y * .20f, -89.f, 89.f);
+            const auto forward = camera.Forward(), right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0)));
             glm::vec3 movement(0);
-            if(ImGui::IsKeyDown(ImGuiKey_W))movement+=forward;if(ImGui::IsKeyDown(ImGuiKey_S))movement-=forward;
-            if(ImGui::IsKeyDown(ImGuiKey_D))movement+=right;if(ImGui::IsKeyDown(ImGuiKey_A))movement-=right;
-            if(ImGui::IsKeyDown(ImGuiKey_E))movement.y+=1;if(ImGui::IsKeyDown(ImGuiKey_Q))movement.y-=1;
-            if(glm::length(movement)>.001f)camera.position+=glm::normalize(movement)*camera.speed*(io.KeyShift?3.f:1.f)*dt;
+            if (ImGui::IsKeyDown(ImGuiKey_W))
+                movement += forward;
+            if (ImGui::IsKeyDown(ImGuiKey_S))
+                movement -= forward;
+            if (ImGui::IsKeyDown(ImGuiKey_D))
+                movement += right;
+            if (ImGui::IsKeyDown(ImGuiKey_A))
+                movement -= right;
+            if (ImGui::IsKeyDown(ImGuiKey_E))
+                movement.y += 1;
+            if (ImGui::IsKeyDown(ImGuiKey_Q))
+                movement.y -= 1;
+            if (glm::length(movement) > .001f)
+                camera.position += glm::normalize(movement) * camera.speed * (io.KeyShift ? 3.f : 1.f) * dt;
         }
-        if(windowHovered&&!navigating&&ImGui::IsMouseDragging(2)) {
-            const auto right=glm::normalize(glm::cross(camera.Forward(),glm::vec3(0,1,0)));
-            camera.position-=right*io.MouseDelta.x*.015f;camera.position+=glm::vec3(0,1,0)*io.MouseDelta.y*.015f;
+        if (windowHovered && !navigating && ImGui::IsMouseDragging(2)) {
+            const auto right = glm::normalize(glm::cross(camera.Forward(), glm::vec3(0, 1, 0)));
+            camera.position -= right * io.MouseDelta.x * .015f;
+            camera.position += glm::vec3(0, 1, 0) * io.MouseDelta.y * .015f;
         }
-        if(windowHovered&&io.MouseWheel!=0&&!ImGui::IsAnyItemActive())
-            camera.position+=camera.Forward()*io.MouseWheel*std::max(1.f,camera.speed*.3f);
-        if(playing&&windowHovered&&!io.WantTextInput&&ImGui::IsKeyPressed(ImGuiKey_F))ToggleFlashlight();
+        if (windowHovered && io.MouseWheel != 0 && !ImGui::IsAnyItemActive())
+            camera.position += camera.Forward() * io.MouseWheel * std::max(1.f, camera.speed * .3f);
+        if (playing && windowHovered && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
+            ToggleFlashlight();
     }
-  
+
     // Allow Escape or losing window focus to release a script-requested cursor lock.
     if (scriptCursorLocked && (ImGui::IsKeyPressed(ImGuiKey_Escape) || paused ||
-        (nativeWindow != nullptr && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED))))
-    {
+                               (nativeWindow != nullptr && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED)))) {
         scriptInput.SetCursorLocked(false);
         SyncCursorLock();
     }
 
     const bool cursorCaptured = playerCaptured || scriptCursorLocked;
     const bool viewportFocused = cursorCaptured || ImGui::IsWindowFocused();
-    const bool gameReceivesInput = playing && !paused && !pendingPlayer.valid() &&
-        viewportFocused && !io.AppFocusLost && !io.WantTextInput && !navigating &&
-        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    const bool gameReceivesInput =
+        playing && !paused && !pendingPlayer.valid() && viewportFocused && !io.AppFocusLost && !io.WantTextInput &&
+        !navigating && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
-    if (gameReceivesInput)
-    {
+    if (gameReceivesInput) {
         const ImVec2 sceneEnd(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
         const bool mouseInScene = windowHovered && ImGui::IsMouseHoveringRect(sceneOrigin, sceneEnd);
         const Vector2 viewportOrigin(sceneOrigin.x, sceneOrigin.y);
         scriptInput.Advance(inputReader.Sample(cursorCaptured || mouseInScene, viewportOrigin));
-    }
-    else
-    {
+    } else {
         scriptInput.Reset();
         inputReader.ResetMouse();
     }
 
     TickPlay(dt);
     SyncCursorLock();
-    const auto& visibleScene=RenderScene();
-    renderer.Resize(static_cast<int>(sceneSize.x),static_cast<int>(sceneSize.y));
-    renderer.Draw(visibleScene,assets,camera,playing?0:selected,playing?false:scene.view.showGrid);
-    if (!paused)
-    {
+    if (!playing) {
+        UpdateEditSkinPalettes();
+    }
+    const auto& visibleScene = RenderScene();
+    renderer.Resize(static_cast<int>(sceneSize.x), static_cast<int>(sceneSize.y));
+    renderer.Draw(visibleScene, assets, camera, playing ? 0 : selected, playing ? false : scene.view.showGrid,
+                  &skinPalettes);
+    if (!paused) {
         Debug::TickDraw(dt);
     }
     if (!playing && !sceneThumbCaptured && !scenePath.empty()) {
         CaptureActiveSceneThumbnail();
     }
-    ImGui::Image(static_cast<ImTextureID>(renderer.ColorTexture()),sceneSize,{0,1},{1,0});
+    ImGui::Image(static_cast<ImTextureID>(renderer.ColorTexture()), sceneSize, {0, 1}, {1, 0});
 
     // Attach Drag & Drop and hover detection directly to the 3D scene image!
     const bool imageHovered = ImGui::IsItemHovered();
-    if(!playing&&ImGui::BeginDragDropTarget()) {
-        if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_MESH")){Remember();AddMesh(static_cast<const char*>(p->Data),PlacementPoint(io.MousePos));}
-        if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_PREFAB"))AddPrefab(static_cast<const char*>(p->Data),PlacementPoint(io.MousePos));
-        if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_TEXTURE")) {
-            if(auto* obj=scene.Find(selected)) {
+    if (!playing && ImGui::BeginDragDropTarget()) {
+        if (const auto* p = ImGui::AcceptDragDropPayload("ENGINE_MESH")) {
+            Remember();
+            AddMesh(static_cast<const char*>(p->Data), PlacementPoint(io.MousePos));
+        }
+        if (const auto* p = ImGui::AcceptDragDropPayload("ENGINE_PREFAB"))
+            AddPrefab(static_cast<const char*>(p->Data), PlacementPoint(io.MousePos));
+        if (const auto* p = ImGui::AcceptDragDropPayload("ENGINE_TEXTURE")) {
+            if (auto* obj = scene.Find(selected)) {
                 if (IsObjectLockedByOther(obj->id)) {
                     const auto owner = CollabLockOwnerInfo(obj->id);
-                    Log("Collab: cannot assign texture — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+                    Log("Collab: cannot assign texture — locked by " +
+                        (owner ? owner->name : std::string("another user")) + ".");
                 } else {
-                    Remember();obj->texture=static_cast<const char*>(p->Data);SendObjectToCollab(obj->id);
+                    Remember();
+                    obj->texture = static_cast<const char*>(p->Data);
+                    SendObjectToCollab(obj->id);
                 }
             }
         }
-        if(const auto* p=ImGui::AcceptDragDropPayload("ENGINE_SCENE"))OpenScene(assets.Path(static_cast<const char*>(p->Data)));
+        if (const auto* p = ImGui::AcceptDragDropPayload("ENGINE_SCENE"))
+            OpenScene(assets.Path(static_cast<const char*>(p->Data)));
         ImGui::EndDragDropTarget();
     }
 
@@ -3834,11 +4453,14 @@ void Editor::Viewport(float dt) {
         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {6.0f, 4.0f});
 
-        if (ImGui::BeginChild("##ViewportHUD", {hudWidth, hudHeight}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar)) {
-            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) hudHovered = true;
+        if (ImGui::BeginChild("##ViewportHUD", {hudWidth, hudHeight}, ImGuiChildFlags_Borders,
+                              ImGuiWindowFlags_NoScrollbar)) {
+            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+                hudHovered = true;
             const ImVec2 btnSz{28.0f, 26.0f};
             if (RebelUI::IconButton("##HudMove", RebelUI::Icon::Move, TR("Move [W]", "Mover [W]"), btnSz,
-                                    operation == ImGuizmo::TRANSLATE ? RebelUI::Kind::Primary : RebelUI::Kind::Utility)) {
+                                    operation == ImGuizmo::TRANSLATE ? RebelUI::Kind::Primary
+                                                                     : RebelUI::Kind::Utility)) {
                 operation = ImGuizmo::TRANSLATE;
             }
             ImGui::SameLine(0.0f, 3.0f);
@@ -3856,7 +4478,8 @@ void Editor::Viewport(float dt) {
             ImGui::SameLine(0.0f, 6.0f);
             {
                 const ImVec2 sp = ImGui::GetCursorScreenPos();
-                ImGui::GetWindowDrawList()->AddLine({sp.x, sp.y + 3.0f}, {sp.x, sp.y + 23.0f}, ImGui::GetColorU32(pal.borderStrong));
+                ImGui::GetWindowDrawList()->AddLine({sp.x, sp.y + 3.0f}, {sp.x, sp.y + 23.0f},
+                                                    ImGui::GetColorU32(pal.borderStrong));
                 ImGui::Dummy({1.0f, 26.0f});
             }
             ImGui::SameLine(0.0f, 6.0f);
@@ -3878,8 +4501,8 @@ void Editor::Viewport(float dt) {
                 ImGui::DragFloat("##HUD_Snap", &snapValue, 0.1f, 0.1f, 100.0f, "%.1f");
             }
             ImGui::SameLine(0.0f, 3.0f);
-            if (RebelUI::IconButton("##HudGrid", RebelUI::Icon::Grid, TR("Toggle Grid", "Alternar rejilla"),
-                                    btnSz, RebelUI::Kind::Utility, scene.view.showGrid)) {
+            if (RebelUI::IconButton("##HudGrid", RebelUI::Icon::Grid, TR("Toggle Grid", "Alternar rejilla"), btnSz,
+                                    RebelUI::Kind::Utility, scene.view.showGrid)) {
                 Remember();
                 scene.view.showGrid = !scene.view.showGrid;
             }
@@ -3889,131 +4512,149 @@ void Editor::Viewport(float dt) {
         ImGui::PopStyleColor(2);
     }
 
-    if(playing&&playerController) {
-        auto* draw=ImGui::GetWindowDrawList();
-        const ImVec2 center(sceneOrigin.x+sceneSize.x*.5f,sceneOrigin.y+sceneSize.y*.5f);
-        draw->AddLine({center.x-5,center.y},{center.x+5,center.y},IM_COL32(240,245,240,220));
-        draw->AddLine({center.x,center.y-5},{center.x,center.y+5},IM_COL32(240,245,240,220));
-        const std::string status=std::string(playerCaptured?"FPS":TR("Click to control", "Clic para controlar"))+"  |  "+
-            (playerController->Grounded()?TR("Ground", "Suelo"):TR("Airborne", "Aire"))+"  |  "+
-            (playerController->Crouched()?TR("Crouched", "Agachado"):TR("Standing", "De pie"));
-        draw->AddText({sceneOrigin.x+12,sceneOrigin.y+12},IM_COL32(245,245,235,255),status.c_str());
+    if (playing && playerController) {
+        auto* draw = ImGui::GetWindowDrawList();
+        const ImVec2 center(sceneOrigin.x + sceneSize.x * .5f, sceneOrigin.y + sceneSize.y * .5f);
+        draw->AddLine({center.x - 5, center.y}, {center.x + 5, center.y}, IM_COL32(240, 245, 240, 220));
+        draw->AddLine({center.x, center.y - 5}, {center.x, center.y + 5}, IM_COL32(240, 245, 240, 220));
+        const std::string status =
+            std::string(playerCaptured ? "FPS" : TR("Click to control", "Clic para controlar")) + "  |  " +
+            (playerController->Grounded() ? TR("Ground", "Suelo") : TR("Airborne", "Aire")) + "  |  " +
+            (playerController->Crouched() ? TR("Crouched", "Agachado") : TR("Standing", "De pie"));
+        draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 12}, IM_COL32(245, 245, 235, 255), status.c_str());
     }
 
     const bool hovered = imageHovered && !hudHovered;
-    auto* object=scene.Find(selected);
-    if(object&&!navigating&&!playing&&!IsObjectLockedByOther(object->id)) {
-        const auto view=camera.View(),projection=camera.Projection(sceneSize.x/sceneSize.y);
-        auto matrix=scene.WorldMatrix(object->id);
-        ImGuizmo::SetOrthographic(false);ImGuizmo::SetDrawlist();ImGuizmo::SetRect(sceneOrigin.x,sceneOrigin.y,sceneSize.x,sceneSize.y);
-        const float amount=operation==ImGuizmo::ROTATE?15.f:snapValue;
-        const float steps[]={amount,amount,amount};
-        const bool changed=ImGuizmo::Manipulate(glm::value_ptr(view),glm::value_ptr(projection),operation,
-            local?ImGuizmo::LOCAL:ImGuizmo::WORLD,glm::value_ptr(matrix),nullptr,snap?steps:nullptr);
-        const bool usingGizmo=ImGuizmo::IsUsing();
-        if(usingGizmo&&!gizmoWasUsing)Remember();
-        if(changed) 
-        {
-            const std::optional<Transform> localTransform =
-                scene.LocalTransformFromWorld(*object, matrix);
+    auto* object = scene.Find(selected);
+    if (object && !navigating && !playing && !IsObjectLockedByOther(object->id)) {
+        const auto view = camera.View(), projection = camera.Projection(sceneSize.x / sceneSize.y);
+        auto matrix = scene.WorldMatrix(object->id);
+        ImGuizmo::SetOrthographic(false);
+        ImGuizmo::SetDrawlist();
+        ImGuizmo::SetRect(sceneOrigin.x, sceneOrigin.y, sceneSize.x, sceneSize.y);
+        const float amount = operation == ImGuizmo::ROTATE ? 15.f : snapValue;
+        const float steps[] = {amount, amount, amount};
+        const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), operation,
+                                                  local ? ImGuizmo::LOCAL : ImGuizmo::WORLD, glm::value_ptr(matrix),
+                                                  nullptr, snap ? steps : nullptr);
+        const bool usingGizmo = ImGuizmo::IsUsing();
+        if (usingGizmo && !gizmoWasUsing)
+            Remember();
+        if (changed) {
+            const std::optional<Transform> localTransform = scene.LocalTransformFromWorld(*object, matrix);
 
-            if (localTransform)
-            {
+            if (localTransform) {
                 SetTransformCommand command{};
                 command.objectId = object->id;
                 command.localTransform = *localTransform;
                 ApplySetTransform(scene, command);
                 SendTransformToCollab(object->id, object->transform);
-            }
-            else
-            {
+            } else {
                 Log("Cannot apply this transform under the current parent.");
             }
         }
-        gizmoWasUsing=usingGizmo;
-    }
-    else
-        gizmoWasUsing=false;
+        gizmoWasUsing = usingGizmo;
+    } else
+        gizmoWasUsing = false;
 
-    uint32_t helperHit=0;
+    uint32_t helperHit = 0;
 
-    if(!playing&&scene.view.showHelpers) {
-        const auto vp=camera.Projection(sceneSize.x/sceneSize.y)*camera.View();
-        auto* draw=ImGui::GetWindowDrawList();
-        draw->PushClipRect(sceneOrigin,{sceneOrigin.x+sceneSize.x,sceneOrigin.y+sceneSize.y},true);
-        for(const auto& helper:scene.objects) {
-            if((!helper.light&&!helper.camera)||!scene.IsVisible(helper.id))continue;
-            const auto clip=vp*scene.WorldMatrix(helper.id)*glm::vec4(0,0,0,1);
-            if(clip.w<=0)continue;
-            const auto ndc=glm::vec3(clip)/clip.w;
-            if(std::abs(ndc.x)>1||std::abs(ndc.y)>1||ndc.z<-1||ndc.z>1)continue;
-            const ImVec2 point(sceneOrigin.x+(ndc.x+1)*.5f*sceneSize.x,sceneOrigin.y+(1-ndc.y)*.5f*sceneSize.y);
-            const bool light=helper.light.has_value();
-            const ImU32 color=light?IM_COL32(255,209,99,255):IM_COL32(107,193,241,255);
-            draw->AddCircleFilled(point,11,IM_COL32(18,21,28,225));
-            draw->AddCircle(point,11,color,18,1.2f);
+    if (!playing && scene.view.showHelpers) {
+        const auto vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(sceneOrigin, {sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y}, true);
+        for (const auto& helper : scene.objects) {
+            if ((!helper.light && !helper.camera) || !scene.IsVisible(helper.id))
+                continue;
+            const auto clip = vp * scene.WorldMatrix(helper.id) * glm::vec4(0, 0, 0, 1);
+            if (clip.w <= 0)
+                continue;
+            const auto ndc = glm::vec3(clip) / clip.w;
+            if (std::abs(ndc.x) > 1 || std::abs(ndc.y) > 1 || ndc.z < -1 || ndc.z > 1)
+                continue;
+            const ImVec2 point(sceneOrigin.x + (ndc.x + 1) * .5f * sceneSize.x,
+                               sceneOrigin.y + (1 - ndc.y) * .5f * sceneSize.y);
+            const bool light = helper.light.has_value();
+            const ImU32 color = light ? IM_COL32(255, 209, 99, 255) : IM_COL32(107, 193, 241, 255);
+            draw->AddCircleFilled(point, 11, IM_COL32(18, 21, 28, 225));
+            draw->AddCircle(point, 11, color, 18, 1.2f);
             RebelUI::DrawIcon(*draw, light ? RebelUI::Icon::Light : RebelUI::Icon::Camera, point, 12.0f, color);
-            const float dx=io.MousePos.x-point.x,dy=io.MousePos.y-point.y;
-            if(hovered&&dx*dx+dy*dy<144.f)helperHit=helper.id;
+            const float dx = io.MousePos.x - point.x, dy = io.MousePos.y - point.y;
+            if (hovered && dx * dx + dy * dy < 144.f)
+                helperHit = helper.id;
         }
         draw->PopClipRect();
     }
 
-    if(!playing&&showColliders)DrawCollisionHelpers();
-    if(!playing)DrawCollabOverlays(glfwGetTime());
+    if (!playing && showColliders)
+        DrawCollisionHelpers();
+    if (!playing)
+        DrawCollabOverlays(glfwGetTime());
 
-    if(!playing&&hovered&&ImGui::IsMouseClicked(0)&&!ImGuizmo::IsOver()&&!ImGuizmo::IsUsing()) {
-        const int x=static_cast<int>((io.MousePos.x-sceneOrigin.x)/sceneSize.x*renderer.Width());
-        const int y=renderer.Height()-1-static_cast<int>((io.MousePos.y-sceneOrigin.y)/sceneSize.y*renderer.Height());
+    if (!playing && hovered && ImGui::IsMouseClicked(0) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
+        const int x = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
+        const int y =
+            renderer.Height() - 1 - static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
         const uint32_t picked = helperHit ? helperHit : renderer.Pick(x, y);
         if (picked != 0 && IsObjectLockedByOther(picked)) {
             const auto owner = CollabLockOwnerInfo(picked);
             Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
         } else {
-            if (io.KeyCtrl && picked != 0)
-            {
+            if (io.KeyCtrl && picked != 0) {
                 ToggleSelection(picked);
-            }
-            else
-            {
+            } else {
                 SelectSingle(picked);
             }
-
         }
     }
 
     PublishCollabPresence(glfwGetTime(), hovered);
 
-    if(!playing&&hovered&&!io.WantTextInput&&ImGui::IsKeyPressed(ImGuiKey_F))FocusSelection();
-    if(!playing) {
+    if (!playing && hovered && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
+        FocusSelection();
+    if (!playing) {
         const char* hint = TR("RMB + WASD: Navigate  |  F: Frame", "Clic der. + WASD: Navegar  |  F: Enfocar");
         const ImVec2 hSz = ImGui::CalcTextSize(hint);
         const ImVec2 pillMin{sceneOrigin.x + 12.0f, sceneOrigin.y + sceneSize.y - 30.0f};
         const ImVec2 pillMax{pillMin.x + hSz.x + 18.0f, pillMin.y + 22.0f};
         auto* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(pillMin, pillMax, ImGui::GetColorU32({pal.bgMenu.x, pal.bgMenu.y, pal.bgMenu.z, 0.78f}), 5.0f);
+        draw->AddRectFilled(pillMin, pillMax, ImGui::GetColorU32({pal.bgMenu.x, pal.bgMenu.y, pal.bgMenu.z, 0.78f}),
+                            5.0f);
         draw->AddText({pillMin.x + 9.0f, pillMin.y + 3.0f}, ImGui::GetColorU32(pal.textSecondary), hint);
     }
     ImGui::End();
 }
-void Editor::Shortcuts() {
-    const auto& io=ImGui::GetIO();
-    if(playing||io.WantTextInput||ImGui::IsAnyItemActive()||navigating||ImGuizmo::IsUsing())return;
-    if(io.KeyCtrl) {
-        if(ImGui::IsKeyPressed(ImGuiKey_S))SaveScene();
-        if(ImGui::IsKeyPressed(ImGuiKey_Z))Undo();
-        if(ImGui::IsKeyPressed(ImGuiKey_Y))Redo();
-        if(ImGui::IsKeyPressed(ImGuiKey_D))DuplicateSelection();
-        if(ImGui::IsKeyPressed(ImGuiKey_C))CopySelection();
-        if(ImGui::IsKeyPressed(ImGuiKey_V))PasteSelection();
 
-    }else {
-        if(ImGui::IsKeyPressed(ImGuiKey_Delete))DeleteSelection();
-        if(ImGui::IsKeyPressed(ImGuiKey_W))operation=ImGuizmo::TRANSLATE;
-        if(ImGui::IsKeyPressed(ImGuiKey_E))operation=ImGuizmo::ROTATE;
-        if(ImGui::IsKeyPressed(ImGuiKey_R))operation=ImGuizmo::SCALE;
+void Editor::Shortcuts() {
+    const auto& io = ImGui::GetIO();
+    if (playing || io.WantTextInput || ImGui::IsAnyItemActive() || navigating || ImGuizmo::IsUsing())
+        return;
+    if (io.KeyCtrl) {
+        if (ImGui::IsKeyPressed(ImGuiKey_S))
+            SaveScene();
+        if (ImGui::IsKeyPressed(ImGuiKey_Z))
+            Undo();
+        if (ImGui::IsKeyPressed(ImGuiKey_Y))
+            Redo();
+        if (ImGui::IsKeyPressed(ImGuiKey_D))
+            DuplicateSelection();
+        if (ImGui::IsKeyPressed(ImGuiKey_C))
+            CopySelection();
+        if (ImGui::IsKeyPressed(ImGuiKey_V))
+            PasteSelection();
+
+    } else {
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete))
+            DeleteSelection();
+        if (ImGui::IsKeyPressed(ImGuiKey_W))
+            operation = ImGuizmo::TRANSLATE;
+        if (ImGui::IsKeyPressed(ImGuiKey_E))
+            operation = ImGuizmo::ROTATE;
+        if (ImGui::IsKeyPressed(ImGuiKey_R))
+            operation = ImGuizmo::SCALE;
     }
 }
+
 void Editor::Frame(float dt) {
     PollCollab();
     PollScriptBuild();
@@ -4021,7 +4662,8 @@ void Editor::Frame(float dt) {
     PrepareResources();
     ImGuizmo::BeginFrame();
     Shell();
-    if(LoadingFrame())return;
+    if (LoadingFrame())
+        return;
     ImGui::BeginDisabled(playing);
     Hierarchy();
     Inspector();
@@ -4059,21 +4701,29 @@ void Editor::SceneSettings() {
 
                 RebelUI::PropertyLabel(TR("Ambient Color", "Color ambiente"));
                 auto color = settings.lighting.ambientColor;
-                const bool changed = ImGui::ColorEdit3("##AmbientCol", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
-                if (ImGui::IsItemActivated()) Remember();
-                if (changed) settings.lighting.ambientColor = color;
+                const bool changed =
+                    ImGui::ColorEdit3("##AmbientCol", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (changed)
+                    settings.lighting.ambientColor = color;
 
                 RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
                 float intensity = settings.lighting.ambientIntensity;
                 const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, 0.0f, 4.0f, "%.2f");
-                if (ImGui::IsItemActivated()) Remember();
-                if (valueChanged && std::isfinite(intensity)) settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (valueChanged && std::isfinite(intensity))
+                    settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
 
                 RebelUI::PropertyLabel(TR("Background", "Fondo"));
                 auto bg = settings.lighting.background;
-                const bool bgChanged = ImGui::ColorEdit3("##SceneBgCol", glm::value_ptr(bg), ImGuiColorEditFlags_NoInputs);
-                if (ImGui::IsItemActivated()) Remember();
-                if (bgChanged) settings.lighting.background = bg;
+                const bool bgChanged =
+                    ImGui::ColorEdit3("##SceneBgCol", glm::value_ptr(bg), ImGuiColorEditFlags_NoInputs);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (bgChanged)
+                    settings.lighting.background = bg;
 
                 ImGui::EndTable();
             }
@@ -4089,8 +4739,14 @@ void Editor::SceneSettings() {
         if (card.toggledEnabled) {
             Scene candidate = settings;
             candidate.dayNight.enabled = cycle;
-            try { candidate.ValidateHierarchy(); candidate.UpdateDayNight(0); Remember(); settings = std::move(candidate); }
-            catch (const std::exception& e) { Log(e.what()); }
+            try {
+                candidate.ValidateHierarchy();
+                candidate.UpdateDayNight(0);
+                Remember();
+                settings = std::move(candidate);
+            } catch (const std::exception& e) {
+                Log(e.what());
+            }
         }
         if (card.open) {
             if (settings.dayNight.enabled) {
@@ -4101,29 +4757,42 @@ void Editor::SceneSettings() {
                     RebelUI::PropertyLabel(TR("Sun Angle", "Ángulo solar"));
                     float angle = settings.dayNight.angle;
                     const bool moved = ImGui::SliderFloat("##Hora", &angle, 0.0f, 360.0f, "%.0f deg");
-                    if (ImGui::IsItemActivated()) Remember();
-                    if (moved && std::isfinite(angle)) { settings.dayNight.angle = angle; settings.UpdateDayNight(0); }
+                    if (ImGui::IsItemActivated())
+                        Remember();
+                    if (moved && std::isfinite(angle)) {
+                        settings.dayNight.angle = angle;
+                        settings.UpdateDayNight(0);
+                    }
 
                     RebelUI::PropertyLabel(TR("Duration", "Duración"));
                     float duration = settings.dayNight.duration;
-                    const bool durationChanged = ImGui::DragFloat("##CycleDur", &duration, 0.5f, 0.1f, 10000.0f, "%.1f s");
-                    if (ImGui::IsItemActivated()) Remember();
-                    if (durationChanged && std::isfinite(duration)) settings.dayNight.duration = std::clamp(duration, 0.1f, 10000.0f);
+                    const bool durationChanged =
+                        ImGui::DragFloat("##CycleDur", &duration, 0.5f, 0.1f, 10000.0f, "%.1f s");
+                    if (ImGui::IsItemActivated())
+                        Remember();
+                    if (durationChanged && std::isfinite(duration))
+                        settings.dayNight.duration = std::clamp(duration, 0.1f, 10000.0f);
 
                     ImGui::EndTable();
                 }
                 ImGui::Spacing();
                 const float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
                 if (RebelUI::Button(TR("Day", "Día"), {btnW, 24.0f}, RebelUI::Kind::Secondary)) {
-                    Remember(); settings.dayNight.angle = 0; settings.UpdateDayNight(0);
+                    Remember();
+                    settings.dayNight.angle = 0;
+                    settings.UpdateDayNight(0);
                 }
                 ImGui::SameLine(0.0f, 6.0f);
                 if (RebelUI::Button(TR("Sunset", "Atardecer"), {btnW, 24.0f}, RebelUI::Kind::Secondary)) {
-                    Remember(); settings.dayNight.angle = 80; settings.UpdateDayNight(0);
+                    Remember();
+                    settings.dayNight.angle = 80;
+                    settings.UpdateDayNight(0);
                 }
                 ImGui::SameLine(0.0f, 6.0f);
                 if (RebelUI::Button(TR("Night", "Noche"), {btnW, 24.0f}, RebelUI::Kind::Secondary)) {
-                    Remember(); settings.dayNight.angle = 180; settings.UpdateDayNight(0);
+                    Remember();
+                    settings.dayNight.angle = 180;
+                    settings.UpdateDayNight(0);
                 }
                 ImGui::Spacing();
                 ImGui::TextDisabled("%s", TR("Play animates the cycle. Stop restores the scene.",
@@ -4173,14 +4842,13 @@ void Editor::SceneSettings() {
     }
 
     if (trackSceneDiff) {
-        const bool lightingChanged =
-            beforeLighting.position != settings.lighting.position ||
-            beforeLighting.background != settings.lighting.background ||
-            beforeLighting.ambientColor != settings.lighting.ambientColor ||
-            beforeLighting.ambientIntensity != settings.lighting.ambientIntensity ||
-            beforeDayNight.enabled != settings.dayNight.enabled ||
-            beforeDayNight.angle != settings.dayNight.angle ||
-            beforeDayNight.duration != settings.dayNight.duration;
+        const bool lightingChanged = beforeLighting.position != settings.lighting.position ||
+                                     beforeLighting.background != settings.lighting.background ||
+                                     beforeLighting.ambientColor != settings.lighting.ambientColor ||
+                                     beforeLighting.ambientIntensity != settings.lighting.ambientIntensity ||
+                                     beforeDayNight.enabled != settings.dayNight.enabled ||
+                                     beforeDayNight.angle != settings.dayNight.angle ||
+                                     beforeDayNight.duration != settings.dayNight.duration;
         if (lightingChanged) {
             SendSceneSnapshotToCollab();
         }
@@ -4191,9 +4859,16 @@ void Editor::LightInspector(GameObject& object) {
     using namespace ZealUI;
     auto& light = *object.light;
     bool enabled = light.enabled;
-    const auto card = RebelUI::BeginComponentCard("Light", TR("Light", "Luz"), RebelUI::Icon::Light, &enabled, true, true, true);
-    if (card.toggledEnabled) { Remember(); light.enabled = enabled; }
-    if (card.resetClicked) { Remember(); light = LightComponent{}; }
+    const auto card =
+        RebelUI::BeginComponentCard("Light", TR("Light", "Luz"), RebelUI::Icon::Light, &enabled, true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        light.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        light = LightComponent{};
+    }
     if (card.open) {
         if (ImGui::BeginTable("##LightProps", 2, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 96.0f);
@@ -4202,12 +4877,13 @@ void Editor::LightInspector(GameObject& object) {
             RebelUI::PropertyLabel(TR("Type", "Tipo"));
             int type = light.type == LightType::Directional ? 0 : light.type == LightType::Point ? 1 : 2;
             const char* typeItems = Preferences().language == EditorLanguage::Spanish
-                ? "Direccional\0Puntual\0Foco (Spot)\0"
-                : "Directional\0Point\0Spot\0";
+                                        ? "Direccional\0Puntual\0Foco (Spot)\0"
+                                        : "Directional\0Point\0Spot\0";
             if (ImGui::Combo("##LightType", &type, typeItems)) {
                 Remember();
                 light.type = type == 0 ? LightType::Directional : type == 1 ? LightType::Point : LightType::Spot;
-                if (light.type != LightType::Directional && (object.id == scene.dayNight.sun || object.id == scene.dayNight.moon)) {
+                if (light.type != LightType::Directional &&
+                    (object.id == scene.dayNight.sun || object.id == scene.dayNight.moon)) {
                     scene.dayNight.enabled = false;
                 }
             }
@@ -4215,41 +4891,60 @@ void Editor::LightInspector(GameObject& object) {
             RebelUI::PropertyLabel(TR("Color", "Color"));
             auto color = light.color;
             const bool changed = ImGui::ColorEdit3("##LightColor", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
-            if (ImGui::IsItemActivated()) Remember();
-            if (changed) light.color = color;
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (changed)
+                light.color = color;
 
-            auto field = [&](const char* label, const char* id, float& destination, float low, float high, float speed) {
+            auto field = [&](const char* label, const char* id, float& destination, float low, float high,
+                             float speed) {
                 RebelUI::PropertyLabel(label);
                 float value = destination;
                 const bool edited = ImGui::DragFloat(id, &value, speed, low, high, "%.2f");
-                if (ImGui::IsItemActivated()) Remember();
-                if (edited && std::isfinite(value)) destination = std::clamp(value, low, high);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (edited && std::isfinite(value))
+                    destination = std::clamp(value, low, high);
             };
             field(TR("Intensity", "Intensidad"), "##Intensidad", light.intensity, 0.0f, 100.0f, 0.05f);
             if (light.type != LightType::Directional) {
                 field(TR("Range", "Alcance"), "##Alcance", light.range, 0.01f, 10000.0f, 0.1f);
             }
             if (light.type == LightType::Spot) {
-                field(TR("Inner Cone", "Cono interno"), "##Interior", light.innerAngle, 0.1f, std::min(light.outerAngle, 89.8f), 0.1f);
+                field(TR("Inner Cone", "Cono interno"), "##Interior", light.innerAngle, 0.1f,
+                      std::min(light.outerAngle, 89.8f), 0.1f);
                 field(TR("Outer Cone", "Cono externo"), "##Exterior", light.outerAngle, light.innerAngle, 89.9f, 0.1f);
                 RebelUI::PropertyLabel(TR("Follow Cam", "Seguir cámara"));
                 bool follow = light.followCamera;
-                if (RebelUI::ToggleSwitch("##FollowCam", &follow)) { Remember(); light.followCamera = follow; }
+                if (RebelUI::ToggleSwitch("##FollowCam", &follow)) {
+                    Remember();
+                    light.followCamera = follow;
+                }
             }
             ImGui::EndTable();
         }
         RebelUI::EndComponentCard();
     }
-    if (card.removeClicked) { Remember(); object.light.reset(); }
+    if (card.removeClicked) {
+        Remember();
+        object.light.reset();
+    }
 }
 
 void Editor::CameraInspector(GameObject& object) {
     using namespace ZealUI;
     auto& component = *object.camera;
     bool enabled = component.enabled;
-    const auto card = RebelUI::BeginComponentCard("Camera", TR("Camera", "Cámara"), RebelUI::Icon::Camera, &enabled, true, true, true);
-    if (card.toggledEnabled) { Remember(); component.enabled = enabled; }
-    if (card.resetClicked) { Remember(); component = CameraComponent{}; }
+    const auto card = RebelUI::BeginComponentCard("Camera", TR("Camera", "Cámara"), RebelUI::Icon::Camera, &enabled,
+                                                  true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        component.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        component = CameraComponent{};
+    }
     if (card.open) {
         if (ImGui::BeginTable("##CameraProps", 2, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 96.0f);
@@ -4259,30 +4954,37 @@ void Editor::CameraInspector(GameObject& object) {
             bool main = component.main;
             if (RebelUI::ToggleSwitch("##MainCam", &main)) {
                 Remember();
-                if (main) for (auto& other : scene.objects) if (other.camera) other.camera->main = false;
+                if (main)
+                    for (auto& other : scene.objects)
+                        if (other.camera)
+                            other.camera->main = false;
                 component.main = main;
             }
 
             RebelUI::PropertyLabel(TR("Field of View", "Campo visión"));
             float fov = component.fov;
             const bool changed = ImGui::SliderFloat("##CamFOV", &fov, 10.0f, 120.0f, "%.0f deg");
-            if (ImGui::IsItemActivated()) Remember();
-            if (changed && std::isfinite(fov)) component.fov = fov;
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (changed && std::isfinite(fov))
+                component.fov = fov;
 
             RebelUI::PropertyLabel(TR("Move Speed", "Velocidad"));
             float speed = component.moveSpeed;
             const bool edited = ImGui::DragFloat("##CamSpeed", &speed, 0.1f, 0.01f, 1000.0f, "%.2f");
-            if (ImGui::IsItemActivated()) Remember();
-            if (edited && std::isfinite(speed)) component.moveSpeed = std::clamp(speed, 0.01f, 1000.0f);
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (edited && std::isfinite(speed))
+                component.moveSpeed = std::clamp(speed, 0.01f, 1000.0f);
 
 
             RebelUI::PropertyLabel(TR("Near Plane", "Plano cercano"));
             float nearP = component.nearPlane;
             const float maxNear = std::max(0.02f, component.farPlane - 0.1f);
             const bool nearEdited = ImGui::DragFloat("##CamNear", &nearP, 0.01f, 0.01f, maxNear, "%.2f");
-            if (ImGui::IsItemActivated()) Remember();
-            if (nearEdited && std::isfinite(nearP))
-            {
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (nearEdited && std::isfinite(nearP)) {
                 component.nearPlane = std::clamp(nearP, 0.01f, maxNear);
             }
 
@@ -4290,9 +4992,9 @@ void Editor::CameraInspector(GameObject& object) {
             float farP = component.farPlane;
             const float minFar = component.nearPlane + 0.1f;
             const bool farEdited = ImGui::DragFloat("##CamFar", &farP, 1.0f, minFar, 10000.0f, "%.1f");
-            if (ImGui::IsItemActivated()) Remember();
-            if (farEdited && std::isfinite(farP))
-            {
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (farEdited && std::isfinite(farP)) {
                 component.farPlane = std::clamp(farP, minFar, 10000.0f);
             }
 
@@ -4300,42 +5002,55 @@ void Editor::CameraInspector(GameObject& object) {
         }
         RebelUI::EndComponentCard();
     }
-    if (card.removeClicked) { Remember(); object.camera.reset(); }
+    if (card.removeClicked) {
+        Remember();
+        object.camera.reset();
+    }
 }
 
 void Editor::CapturePlayerInput() {
-    if(!playing||!playerController||paused)return;
-    auto& io=ImGui::GetIO();restoreKeyboardNav=(io.ConfigFlags&ImGuiConfigFlags_NavEnableKeyboard)!=0;
-    io.ConfigFlags|=ImGuiConfigFlags_NoMouse;io.ConfigFlags&=~ImGuiConfigFlags_NavEnableKeyboard;
-    playerCaptured=true;rawMouseReady=false;navigating=false;
-    if(nativeWindow){
-        glfwSetInputMode(nativeWindow,GLFW_CURSOR,GLFW_CURSOR_DISABLED);
-        if(glfwRawMouseMotionSupported())glfwSetInputMode(nativeWindow,GLFW_RAW_MOUSE_MOTION,GLFW_TRUE);
-    }
-}
-void Editor::ReleasePlayerInput() {
-    if(!playerCaptured)return;
-    playerCaptured=false;rawMouseReady=false;playerInput=PlayerInput{};
-    auto& io=ImGui::GetIO();io.ConfigFlags&=~ImGuiConfigFlags_NoMouse;
-    if(restoreKeyboardNav)io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
-    if(nativeWindow){
-        if(glfwRawMouseMotionSupported())glfwSetInputMode(nativeWindow,GLFW_RAW_MOUSE_MOTION,GLFW_FALSE);
-        glfwSetInputMode(nativeWindow,GLFW_CURSOR,GLFW_CURSOR_NORMAL);
+    if (!playing || !playerController || paused)
+        return;
+    auto& io = ImGui::GetIO();
+    restoreKeyboardNav = (io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+    playerCaptured = true;
+    rawMouseReady = false;
+    navigating = false;
+    if (nativeWindow) {
+        glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        if (glfwRawMouseMotionSupported())
+            glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
     }
 }
 
-void Editor::SyncCursorLock()
-{
+void Editor::ReleasePlayerInput() {
+    if (!playerCaptured)
+        return;
+    playerCaptured = false;
+    rawMouseReady = false;
+    playerInput = PlayerInput{};
+    auto& io = ImGui::GetIO();
+    io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+    if (restoreKeyboardNav)
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    if (nativeWindow) {
+        if (glfwRawMouseMotionSupported())
+            glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+        glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    }
+}
+
+void Editor::SyncCursorLock() {
     // If the built-in FPS PlayerController owns cursor capture let it manage GLFW cursor mode.
-    if (playerCaptured)
-    {
+    if (playerCaptured) {
         scriptCursorLocked = false;
         return;
     }
 
     const bool wantLock = playing && !paused && scriptInput.IsCursorLocked();
-    if (wantLock == scriptCursorLocked)
-    {
+    if (wantLock == scriptCursorLocked) {
         return;
     }
 
@@ -4343,25 +5058,18 @@ void Editor::SyncCursorLock()
     inputReader.ResetMouse();
 
     ImGuiIO& io = ImGui::GetIO();
-    if (wantLock)
-    {
+    if (wantLock) {
         io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
-        if (nativeWindow != nullptr)
-        {
+        if (nativeWindow != nullptr) {
             glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-            if (glfwRawMouseMotionSupported())
-            {
+            if (glfwRawMouseMotionSupported()) {
                 glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
             }
         }
-    }
-    else
-    {
+    } else {
         io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
-        if (nativeWindow != nullptr)
-        {
-            if (glfwRawMouseMotionSupported())
-            {
+        if (nativeWindow != nullptr) {
+            if (glfwRawMouseMotionSupported()) {
                 glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
             }
             glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -4373,73 +5081,149 @@ void Editor::ColliderInspector(GameObject& object) {
     using namespace ZealUI;
     auto& c = *object.collider;
     bool enabled = c.enabled;
-    const auto card = RebelUI::BeginComponentCard("Collider", TR("Collider", "Colisionador"), RebelUI::Icon::Collider, &enabled, true, true, true);
-    if (card.toggledEnabled) { Remember(); c.enabled = enabled; }
-    if (card.resetClicked) { Remember(); c = ColliderComponent{}; }
+    const auto card = RebelUI::BeginComponentCard("Collider", TR("Collider", "Colisionador"), RebelUI::Icon::Collider,
+                                                  &enabled, true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        c.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        c = ColliderComponent{};
+    }
     if (card.open) {
         if (ImGui::BeginTable("##ColliderProps", 2, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 92.0f);
             ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
 
             RebelUI::PropertyLabel(TR("Shape", "Forma"));
-            int type = c.type == ColliderType::Box ? 0 : 1;
-            const char* shapes = Preferences().language == EditorLanguage::Spanish ? "Caja (Box)\0Malla estática\0" : "Box\0Static Mesh\0";
+            int type = static_cast<int>(c.type);
+            const char* shapes =
+                Preferences().language == EditorLanguage::Spanish
+                    ? "Caja (Box)\0Esfera (Sphere)\0Cápsula (Capsule)\0Envolvente (Convex)\0Malla estática (Mesh)\0"
+                    : "Box\0Sphere\0Capsule\0Convex Hull\0Static Mesh\0";
+            ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::Combo("##ColShape", &type, shapes)) {
                 Remember();
-                c.type = type == 0 ? ColliderType::Box : ColliderType::Mesh;
+                c.type = static_cast<ColliderType>(type);
+            }
+
+            RebelUI::PropertyLabel(TR("Is Trigger", "Es Trigger"));
+            bool isTrigger = c.isTrigger;
+            if (RebelUI::ToggleSwitch("##ColTrigger", &isTrigger)) {
+                Remember();
+                c.isTrigger = isTrigger;
+            }
+
+            RebelUI::PropertyLabel(TR("Layer", "Capa"));
+            int layer = static_cast<int>(c.layer);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##ColLayer", &layer, 0.1f, 0, 31)) {
+                if (ImGui::IsItemActivated())
+                    Remember();
+                c.layer = static_cast<std::uint32_t>(std::clamp(layer, 0, 31));
+            }
+
+            auto editedCenter = c.center;
+            bool centerActivated = false;
+            const bool centerChanged = RebelUI::DrawVec3Row(TR("Center", "Centro"), editedCenter, 0.0f, 0.02f, 0.0f,
+                                                            0.0f, "%.2f", &centerActivated);
+            if (centerActivated)
+                Remember();
+            if (centerChanged) {
+                if (std::isfinite(editedCenter.x) && std::isfinite(editedCenter.y) && std::isfinite(editedCenter.z)) {
+                    c.center = editedCenter;
+                }
             }
 
             if (c.type == ColliderType::Box) {
                 RebelUI::PropertyLabel(TR("Fit to Mesh", "Ajustar malla"));
                 bool automatic = c.useMeshBounds;
-                if (RebelUI::ToggleSwitch("##FitMesh", &automatic)) { Remember(); c.useMeshBounds = automatic; }
-
-                auto editedCenter = c.center;
-                bool centerActivated = false;
-                const bool centerChanged = RebelUI::DrawVec3Row(TR("Center", "Centro"), editedCenter, 0.0f, 0.02f, 0.0f, 0.0f, "%.2f", &centerActivated);
-                if (centerActivated) Remember();
-                if (centerChanged) {
-                    if (std::isfinite(editedCenter.x) && std::isfinite(editedCenter.y) && std::isfinite(editedCenter.z)) {
-                        c.center = editedCenter;
-                    }
+                if (RebelUI::ToggleSwitch("##FitMesh", &automatic)) {
+                    Remember();
+                    c.useMeshBounds = automatic;
                 }
+
                 if (!c.useMeshBounds) {
                     auto editedSize = c.size;
                     bool sizeActivated = false;
-                    const bool sizeChanged = RebelUI::DrawVec3Row(TR("Size", "Tamaño"), editedSize, 1.0f, 0.02f, 0.001f, 10000.0f, "%.2f", &sizeActivated);
-                    if (sizeActivated) Remember();
+                    const bool sizeChanged = RebelUI::DrawVec3Row(TR("Size", "Tamaño"), editedSize, 1.0f, 0.02f, 0.001f,
+                                                                  10000.0f, "%.2f", &sizeActivated);
+                    if (sizeActivated)
+                        Remember();
                     if (sizeChanged) {
                         if (std::isfinite(editedSize.x) && std::isfinite(editedSize.y) && std::isfinite(editedSize.z)) {
                             c.size = glm::clamp(editedSize, glm::vec3(0.001f), glm::vec3(10000.0f));
                         }
                     }
                 }
+            } else if (c.type == ColliderType::Sphere) {
+                RebelUI::PropertyLabel(TR("Radius", "Radio"));
+                float r = c.radius;
+                ImGui::SetNextItemWidth(-1.0f);
+                const bool edited = ImGui::DragFloat("##ColRadius", &r, 0.02f, 0.01f, 1000.0f, "%.2f");
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (edited && std::isfinite(r))
+                    c.radius = std::clamp(r, 0.01f, 1000.0f);
+            } else if (c.type == ColliderType::Capsule) {
+                RebelUI::PropertyLabel(TR("Radius", "Radio"));
+                float r = c.radius;
+                ImGui::SetNextItemWidth(-1.0f);
+                const bool rEdited = ImGui::DragFloat("##ColCapRadius", &r, 0.02f, 0.01f, 1000.0f, "%.2f");
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (rEdited && std::isfinite(r))
+                    c.radius = std::clamp(r, 0.01f, 1000.0f);
+
+                RebelUI::PropertyLabel(TR("Height", "Altura"));
+                float h = c.height;
+                const float minH = std::max(0.02f, c.radius * 2.0f + 0.02f);
+                ImGui::SetNextItemWidth(-1.0f);
+                const bool hEdited = ImGui::DragFloat("##ColCapHeight", &h, 0.02f, minH, 1000.0f, "%.2f");
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (hEdited && std::isfinite(h))
+                    c.height = std::clamp(h, minH, 1000.0f);
             }
             ImGui::EndTable();
         }
-        if (c.type != ColliderType::Box) {
-            ImGui::TextDisabled("%s", TR("Uses mesh triangles for ramps and uneven surfaces.",
-                                         "Usa triángulos de malla para rampas y superficies irregulares."));
+        if (c.type == ColliderType::Mesh) {
+            ImGui::TextDisabled("%s", TR("Uses mesh triangles for static ramps and uneven surfaces.",
+                                         "Usa triángulos de malla para rampas y superficies estáticas."));
+        } else if (c.type == ColliderType::ConvexHull) {
+            ImGui::TextDisabled("%s", TR("Generates a convex hull from the object mesh (supports Dynamic).",
+                                         "Genera una envolvente convexa desde la malla (soporta Dynamic)."));
         }
         RebelUI::EndComponentCard();
     }
-    if (card.removeClicked) { Remember(); object.collider.reset(); }
+    if (card.removeClicked) {
+        Remember();
+        object.collider.reset();
+    }
 }
 
 void Editor::RigidBodyInspector(GameObject& object) {
     using namespace ZealUI;
     auto& rb = *object.rigidBody;
     bool enabled = rb.enabled;
-    const auto card = RebelUI::BeginComponentCard("RigidBody", TR("RigidBody", "RigidBody"), RebelUI::Icon::Cube, &enabled, true, true, true);
-    if (card.toggledEnabled) { Remember(); rb.enabled = enabled; }
-    if (card.resetClicked) { Remember(); rb = RigidBodyComponent{}; }
+    const auto card = RebelUI::BeginComponentCard("RigidBody", TR("RigidBody", "RigidBody"), RebelUI::Icon::Cube,
+                                                  &enabled, true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        rb.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        rb = RigidBodyComponent{};
+    }
     if (card.open) {
         if (ImGui::BeginTable("##RigidBodyProps", 2, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
             ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
 
             RebelUI::PropertyLabel(TR("Body Type", "Tipo cuerpo"));
-            const char* types[] = { "Static", "Kinematic", "Dynamic" };
+            const char* types[] = {"Static", "Kinematic", "Dynamic"};
             int typeIndex = static_cast<int>(rb.bodyType);
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::Combo("##RBType", &typeIndex, types, 3)) {
@@ -4452,9 +5236,11 @@ void Editor::RigidBodyInspector(GameObject& object) {
                 float val = dest;
                 ImGui::SetNextItemWidth(-1.0f);
                 const bool edited = ImGui::DragFloat(id, &val, speed, low, high, "%.2f");
-                if (ImGui::IsItemActivated()) Remember();
-                if (edited && std::isfinite(val)) dest = std::clamp(val, low, high);
-                };
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (edited && std::isfinite(val))
+                    dest = std::clamp(val, low, high);
+            };
 
             dragFloat(TR("Friction", "Fricción"), "##RBFriction", rb.friction, 0.02f, 0.0f, 10.0f);
             dragFloat(TR("Restitution", "Rebote"), "##RBRestitution", rb.restitution, 0.02f, 0.0f, 1.0f);
@@ -4466,48 +5252,309 @@ void Editor::RigidBodyInspector(GameObject& object) {
 
                 RebelUI::PropertyLabel(TR("Use Gravity", "Usar gravedad"));
                 bool useG = rb.useGravity;
-                if (RebelUI::ToggleSwitch("##RBUseGrav", &useG)) { Remember(); rb.useGravity = useG; }
+                if (RebelUI::ToggleSwitch("##RBUseGrav", &useG)) {
+                    Remember();
+                    rb.useGravity = useG;
+                }
 
                 if (rb.useGravity) {
-                    dragFloat(TR("Gravity Scale", "Escala grav."), "##RBGravScale", rb.gravityScale, 0.05f, -10.0f, 10.0f);
+                    dragFloat(TR("Gravity Scale", "Escala grav."), "##RBGravScale", rb.gravityScale, 0.05f, -10.0f,
+                              10.0f);
                 }
 
                 RebelUI::PropertyLabel(TR("CCD (Fast)", "CCD (Rápido)"));
                 bool ccd = rb.continuousCollision;
-                if (RebelUI::ToggleSwitch("##RBCCD", &ccd)) { Remember(); rb.continuousCollision = ccd; }
+                if (RebelUI::ToggleSwitch("##RBCCD", &ccd)) {
+                    Remember();
+                    rb.continuousCollision = ccd;
+                }
 
                 RebelUI::PropertyLabel(TR("Freeze Pos", "Bloq. Pos"));
                 bool fpx = rb.freezePosX, fpy = rb.freezePosY, fpz = rb.freezePosZ;
-                if (ImGui::Checkbox("X##FPX", &fpx)) { Remember(); rb.freezePosX = fpx; }
+                if (ImGui::Checkbox("X##FPX", &fpx)) {
+                    Remember();
+                    rb.freezePosX = fpx;
+                }
                 ImGui::SameLine(0.0f, 6.0f);
-                if (ImGui::Checkbox("Y##FPY", &fpy)) { Remember(); rb.freezePosY = fpy; }
+                if (ImGui::Checkbox("Y##FPY", &fpy)) {
+                    Remember();
+                    rb.freezePosY = fpy;
+                }
                 ImGui::SameLine(0.0f, 6.0f);
-                if (ImGui::Checkbox("Z##FPZ", &fpz)) { Remember(); rb.freezePosZ = fpz; }
+                if (ImGui::Checkbox("Z##FPZ", &fpz)) {
+                    Remember();
+                    rb.freezePosZ = fpz;
+                }
 
                 RebelUI::PropertyLabel(TR("Freeze Rot", "Bloq. Rot"));
                 bool frx = rb.freezeRotX, fry = rb.freezeRotY, frz = rb.freezeRotZ;
-                if (ImGui::Checkbox("X##FRX", &frx)) { Remember(); rb.freezeRotX = frx; }
+                if (ImGui::Checkbox("X##FRX", &frx)) {
+                    Remember();
+                    rb.freezeRotX = frx;
+                }
                 ImGui::SameLine(0.0f, 6.0f);
-                if (ImGui::Checkbox("Y##FRY", &fry)) { Remember(); rb.freezeRotY = fry; }
+                if (ImGui::Checkbox("Y##FRY", &fry)) {
+                    Remember();
+                    rb.freezeRotY = fry;
+                }
                 ImGui::SameLine(0.0f, 6.0f);
-                if (ImGui::Checkbox("Z##FRZ", &frz)) { Remember(); rb.freezeRotZ = frz; }
+                if (ImGui::Checkbox("Z##FRZ", &frz)) {
+                    Remember();
+                    rb.freezeRotZ = frz;
+                }
             }
 
             ImGui::EndTable();
         }
         RebelUI::EndComponentCard();
     }
-    if (card.removeClicked) { Remember(); object.rigidBody.reset(); }
+    if (card.removeClicked) {
+        Remember();
+        object.rigidBody.reset();
+    }
 }
 
+
+void Editor::UpdateEditSkinPalettes() {
+    skinPalettes.clear();
+    for (const GameObject& object : scene.objects) {
+        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
+            continue;
+        if (!object.animator || !object.animator->enabled)
+            continue;
+        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
+        if (!asset || asset->clips.empty())
+            continue;
+        const std::string clip =
+            !object.animator->clipName.empty() ? object.animator->clipName : asset->clips.front().name;
+        AnimatorInstance preview;
+        if (preview.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop)) {
+            skinPalettes[object.id] = preview.GetSkinMatrices();
+        }
+    }
+}
+
+void Editor::SkinnedMeshInspector(GameObject& object) {
+    using namespace ZealUI;
+    auto& sm = *object.skinnedMesh;
+    bool enabled = sm.enabled;
+    const auto card = RebelUI::BeginComponentCard("SkinnedMesh", TR("Skinned Mesh (glTF)", "Malla Esquelética (glTF)"),
+                                                  RebelUI::Icon::Cube, &enabled, true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        sm.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        sm = SkinnedMeshRendererComponent{};
+    }
+    if (card.open) {
+        if (ImGui::BeginTable("##SkinnedMeshProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            RebelUI::PropertyLabel(TR("glTF Asset", "Asset glTF"));
+            ImGui::SetNextItemWidth(-1.0f);
+            const std::string preview = sm.modelAsset.empty()
+                                            ? std::string(TR("(None)", "(Ninguno)"))
+                                            : std::filesystem::path(sm.modelAsset).filename().string();
+            if (ImGui::BeginCombo("##SkinnedAsset", preview.c_str())) {
+                if (ImGui::Selectable(TR("(None)", "(Ninguno)"), sm.modelAsset.empty())) {
+                    Remember();
+                    sm.modelAsset.clear();
+                }
+                for (const AssetEntry& entry : assets.Entries()) {
+                    if (entry.kind != AssetKind::Mesh)
+                        continue;
+                    std::string ext = std::filesystem::path(entry.key).extension().string();
+                    for (char& c : ext)
+                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (ext != ".glb" && ext != ".gltf")
+                        continue;
+                    const bool isSelected = (sm.modelAsset == entry.key);
+                    if (ImGui::Selectable(entry.key.c_str(), isSelected)) {
+                        Remember();
+                        sm.modelAsset = entry.key;
+                        if (sm.texture.empty())
+                            sm.texture = assets.MatchingTexture(entry.key);
+                    }
+                    if (isSelected)
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+
+            RebelUI::PropertyLabel(TR("Texture", "Textura"));
+            ImGui::SetNextItemWidth(-1.0f);
+            const std::string texPreview = sm.texture.empty() ? std::string(TR("(None)", "(Ninguna)"))
+                                                              : std::filesystem::path(sm.texture).filename().string();
+            if (ImGui::BeginCombo("##SkinnedTexture", texPreview.c_str())) {
+                if (ImGui::Selectable(TR("(None)", "(Ninguna)"), sm.texture.empty())) {
+                    Remember();
+                    sm.texture.clear();
+                }
+                for (const AssetEntry& entry : assets.Entries()) {
+                    if (entry.kind != AssetKind::Texture)
+                        continue;
+                    const bool isSelected = (sm.texture == entry.key);
+                    if (ImGui::Selectable(entry.key.c_str(), isSelected)) {
+                        Remember();
+                        sm.texture = entry.key;
+                    }
+                    if (isSelected)
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+
+            RebelUI::PropertyLabel(TR("Color", "Color"));
+            glm::vec4 col = sm.color;
+            ImGui::SetNextItemWidth(-1.0f);
+            const bool edited = ImGui::ColorEdit4("##SkinnedColor", &col.x, ImGuiColorEditFlags_NoInputs);
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (edited)
+                sm.color = col;
+
+            if (!sm.modelAsset.empty()) {
+                if (const SkinnedModelAsset* asset = assets.GetSkinnedAsset(sm.modelAsset)) {
+                    RebelUI::PropertyLabel(TR("Info", "Info"));
+                    ImGui::TextDisabled("%zu %s, %zu %s", asset->skeleton.bones.size(), TR("bones", "huesos"),
+                                        asset->clips.size(), TR("clips", "clips"));
+                }
+            }
+
+            ImGui::EndTable();
+        }
+        RebelUI::EndComponentCard();
+    }
+    if (card.removeClicked) {
+        Remember();
+        object.skinnedMesh.reset();
+    }
+}
+
+void Editor::AnimatorInspector(GameObject& object) {
+    using namespace ZealUI;
+    auto& anim = *object.animator;
+    bool enabled = anim.enabled;
+    const auto card = RebelUI::BeginComponentCard("Animator", TR("Animator", "Animador"), RebelUI::Icon::Play, &enabled,
+                                                  true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        anim.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        anim = AnimatorComponent{};
+    }
+    if (card.open) {
+        const SkinnedModelAsset* asset = (object.skinnedMesh && !object.skinnedMesh->modelAsset.empty())
+                                             ? assets.GetSkinnedAsset(object.skinnedMesh->modelAsset)
+                                             : nullptr;
+        float clipDuration = 0.0f;
+
+        if (ImGui::BeginTable("##AnimatorProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            RebelUI::PropertyLabel(TR("Clip", "Clip"));
+            ImGui::SetNextItemWidth(-1.0f);
+            const std::string clipPreview =
+                anim.clipName.empty() ? std::string(TR("(None)", "(Ninguno)")) : anim.clipName;
+            if (ImGui::BeginCombo("##AnimClip", clipPreview.c_str())) {
+                if (ImGui::Selectable(TR("(None)", "(Ninguno)"), anim.clipName.empty())) {
+                    Remember();
+                    anim.clipName.clear();
+                }
+                if (asset) {
+                    for (const AnimationClipAsset& clip : asset->clips) {
+                        const bool isSelected = (anim.clipName == clip.name);
+                        if (ImGui::Selectable(clip.name.c_str(), isSelected)) {
+                            Remember();
+                            anim.clipName = clip.name;
+                            anim.currentTime = 0.0f;
+                        }
+                        if (isSelected)
+                            ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+
+            if (asset && !anim.clipName.empty()) {
+                const int idx = asset->FindClipIndex(anim.clipName.c_str());
+                if (idx >= 0)
+                    clipDuration = asset->clips[static_cast<std::size_t>(idx)].duration;
+            }
+
+            RebelUI::PropertyLabel(TR("Playing", "Reproducir"));
+            bool isPlaying = anim.playing;
+            if (RebelUI::ToggleSwitch("##AnimPlaying", &isPlaying)) {
+                Remember();
+                anim.playing = isPlaying;
+            }
+
+            RebelUI::PropertyLabel(TR("Loop", "Bucle"));
+            bool isLoop = anim.loop;
+            if (RebelUI::ToggleSwitch("##AnimLoop", &isLoop)) {
+                Remember();
+                anim.loop = isLoop;
+            }
+
+            RebelUI::PropertyLabel(TR("Speed", "Velocidad"));
+            float speedVal = anim.speed;
+            ImGui::SetNextItemWidth(-1.0f);
+            const bool speedEdited = ImGui::DragFloat("##AnimSpeed", &speedVal, 0.05f, -5.0f, 5.0f, "%.2f");
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (speedEdited && std::isfinite(speedVal))
+                anim.speed = std::clamp(speedVal, -5.0f, 5.0f);
+
+            RebelUI::PropertyLabel(TR("Time Channel", "Canal Tiempo"));
+            const char* channels[] = {"World", "Player", "Enemies", "Effects", "UI"};
+            int chIdx = std::clamp(static_cast<int>(anim.timeChannel), 0, 4);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##AnimTimeChannel", &chIdx, channels, 5)) {
+                Remember();
+                anim.timeChannel = static_cast<TimeChannelId>(chIdx);
+            }
+
+            RebelUI::PropertyLabel(TR("Scrub Time", "Tiempo"));
+            float scrub = anim.currentTime;
+            const float maxScrub = std::max(clipDuration, 0.01f);
+            ImGui::SetNextItemWidth(-1.0f);
+            const bool scrubEdited = ImGui::SliderFloat("##AnimScrub", &scrub, 0.0f, maxScrub, "%.3f s");
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (scrubEdited && std::isfinite(scrub)) {
+                anim.currentTime = std::clamp(scrub, 0.0f, maxScrub);
+            }
+
+            ImGui::EndTable();
+        }
+        RebelUI::EndComponentCard();
+    }
+    if (card.removeClicked) {
+        Remember();
+        object.animator.reset();
+    }
+}
 
 void Editor::PlayerInspector(GameObject& object) {
     using namespace ZealUI;
     auto& p = *object.player;
     bool enabled = p.enabled;
-    const auto card = RebelUI::BeginComponentCard("Player", TR("Player FPS", "Jugador FPS"), RebelUI::Icon::Player, &enabled, true, true, true);
-    if (card.toggledEnabled) { Remember(); p.enabled = enabled; }
-    if (card.resetClicked) { Remember(); p = PlayerComponent{}; }
+    const auto card = RebelUI::BeginComponentCard("Player", TR("Player FPS", "Jugador FPS"), RebelUI::Icon::Player,
+                                                  &enabled, true, true, true);
+    if (card.toggledEnabled) {
+        Remember();
+        p.enabled = enabled;
+    }
+    if (card.resetClicked) {
+        Remember();
+        p = PlayerComponent{};
+    }
     if (card.open) {
         ImGui::TextDisabled("%s", TR("Object origin marks feet. Camera sits at eye height.",
                                      "El origen marca los pies. La cámara se coloca a la altura de los ojos."));
@@ -4516,11 +5563,14 @@ void Editor::PlayerInspector(GameObject& object) {
             RebelUI::PropertyLabel(label);
             float value = target;
             const bool changed = ImGui::DragFloat(id, &value, speed, low, high, "%.2f");
-            if (ImGui::IsItemActivated()) Remember();
-            if (changed && std::isfinite(value)) target = std::clamp(value, low, high);
+            if (ImGui::IsItemActivated())
+                Remember();
+            if (changed && std::isfinite(value))
+                target = std::clamp(value, low, high);
         };
 
-        if (ImGui::TreeNodeEx(TR("Movement", "Movimiento"), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
+        if (ImGui::TreeNodeEx(TR("Movement", "Movimiento"),
+                              ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
             if (ImGui::BeginTable("##PMove", 2, ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("L", ImGuiTableColumnFlags_WidthFixed, 118.0f);
                 ImGui::TableSetupColumn("V", ImGuiTableColumnFlags_WidthStretch);
@@ -4559,66 +5609,109 @@ void Editor::PlayerInspector(GameObject& object) {
                 p.height = std::max(p.height, 2.0f * p.radius + 0.02f);
                 field(TR("Height", "Altura"), "##PHgt", p.height, 2.0f * p.radius + 0.02f, 4.0f, 0.01f);
                 p.crouchHeight = std::clamp(p.crouchHeight, 2.0f * p.radius + 0.02f, p.height);
-                field(TR("Crouch Height", "Alt. agachado"), "##PCHgt", p.crouchHeight, 2.0f * p.radius + 0.02f, p.height, 0.01f);
+                field(TR("Crouch Height", "Alt. agachado"), "##PCHgt", p.crouchHeight, 2.0f * p.radius + 0.02f,
+                      p.height, 0.01f);
                 p.eyeHeight = std::min(p.eyeHeight, p.height - 0.05f);
                 p.crouchEyeHeight = std::min(p.crouchEyeHeight, p.crouchHeight - 0.05f);
                 field(TR("Eye Height", "Alt. ojos"), "##PEye", p.eyeHeight, 0.1f, p.height - 0.05f, 0.01f);
-                field(TR("Crouch Eyes", "Ojos agachado"), "##PCEye", p.crouchEyeHeight, 0.1f, p.crouchHeight - 0.05f, 0.01f);
+                field(TR("Crouch Eyes", "Ojos agachado"), "##PCEye", p.crouchEyeHeight, 0.1f, p.crouchHeight - 0.05f,
+                      0.01f);
                 ImGui::EndTable();
             }
             ImGui::TreePop();
         }
         RebelUI::EndComponentCard();
     }
-    if (card.removeClicked) { Remember(); object.player.reset(); }
+    if (card.removeClicked) {
+        Remember();
+        object.player.reset();
+    }
 }
 
 void Editor::DrawCollisionHelpers() {
-    const auto* object=scene.Find(selected);if(!object||!scene.IsVisible(selected))return;
-    if(!object->collider&&!object->player)return;
-    const auto vp=camera.Projection(sceneSize.x/sceneSize.y)*camera.View();
-    auto* draw=ImGui::GetWindowDrawList();
-    draw->PushClipRect(sceneOrigin,{sceneOrigin.x+sceneSize.x,sceneOrigin.y+sceneSize.y},true);
-    auto line=[&](glm::vec3 a,glm::vec3 b,ImU32 color){
-        auto ca=vp*glm::vec4(a,1),cb=vp*glm::vec4(b,1);
-        const float da=ca.z+ca.w,db=cb.z+cb.w;
-        if(da<=0&&db<=0)return;
-        if(da<=0)ca=glm::mix(ca,cb,da/(da-db));
-        else if(db<=0)cb=glm::mix(cb,ca,db/(db-da));
-        if(ca.w<=.00001f||cb.w<=.00001f)return;
-        const auto na=glm::vec3(ca)/ca.w,nb=glm::vec3(cb)/cb.w;
-        draw->AddLine({sceneOrigin.x+(na.x+1)*.5f*sceneSize.x,sceneOrigin.y+(1-na.y)*.5f*sceneSize.y},
-            {sceneOrigin.x+(nb.x+1)*.5f*sceneSize.x,sceneOrigin.y+(1-nb.y)*.5f*sceneSize.y},color,1.5f);
+    const auto* object = scene.Find(selected);
+    if (!object || !scene.IsVisible(selected))
+        return;
+    if (!object->collider && !object->player)
+        return;
+    const auto vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(sceneOrigin, {sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y}, true);
+    auto line = [&](glm::vec3 a, glm::vec3 b, ImU32 color) {
+        auto ca = vp * glm::vec4(a, 1), cb = vp * glm::vec4(b, 1);
+        const float da = ca.z + ca.w, db = cb.z + cb.w;
+        if (da <= 0 && db <= 0)
+            return;
+        if (da <= 0)
+            ca = glm::mix(ca, cb, da / (da - db));
+        else if (db <= 0)
+            cb = glm::mix(cb, ca, db / (db - da));
+        if (ca.w <= .00001f || cb.w <= .00001f)
+            return;
+        const auto na = glm::vec3(ca) / ca.w, nb = glm::vec3(cb) / cb.w;
+        draw->AddLine({sceneOrigin.x + (na.x + 1) * .5f * sceneSize.x, sceneOrigin.y + (1 - na.y) * .5f * sceneSize.y},
+                      {sceneOrigin.x + (nb.x + 1) * .5f * sceneSize.x, sceneOrigin.y + (1 - nb.y) * .5f * sceneSize.y},
+                      color, 1.5f);
     };
-    const auto world=scene.WorldMatrix(selected);
-    if(object->collider&&object->collider->enabled){
-        const auto& collider=*object->collider;glm::vec3 minimum(-.5f),maximum(.5f);
-        if((collider.useMeshBounds||collider.type==ColliderType::Mesh)&&!object->mesh.empty()){
-            const auto& mesh=assets.GetModel(object->mesh);minimum=mesh.Min();maximum=mesh.Max();
+    const auto world = scene.WorldMatrix(selected);
+    if (object->collider && object->collider->enabled) {
+        const auto& collider = *object->collider;
+        glm::vec3 minimum(-.5f), maximum(.5f);
+        if ((collider.useMeshBounds || collider.type == ColliderType::Mesh) && !object->mesh.empty()) {
+            const auto& mesh = assets.GetModel(object->mesh);
+            minimum = mesh.Min();
+            maximum = mesh.Max();
         }
-        if(collider.type==ColliderType::Box&&!collider.useMeshBounds){minimum=collider.center-collider.size*.5f;maximum=collider.center+collider.size*.5f;}
-        else{minimum+=collider.center;maximum+=collider.center;}
-        glm::vec3 points[8];for(int i=0;i<8;++i)points[i]=glm::vec3(world*glm::vec4((i&1)?maximum.x:minimum.x,(i&2)?maximum.y:minimum.y,(i&4)?maximum.z:minimum.z,1));
-        const auto color=collider.type==ColliderType::Box?IM_COL32(99,255,151,230):IM_COL32(255,207,99,230);
-        for(int i=0;i<8;++i)for(int bit=1;bit<=4;bit*=2)if(!(i&bit))line(points[i],points[i|bit],color);
-        draw->AddText({sceneOrigin.x+12,sceneOrigin.y+36},color,collider.type==ColliderType::Box?"Box Collider":"Mesh Collider: mesh bounds");
+        if (collider.type == ColliderType::Box && !collider.useMeshBounds) {
+            minimum = collider.center - collider.size * .5f;
+            maximum = collider.center + collider.size * .5f;
+        } else {
+            minimum += collider.center;
+            maximum += collider.center;
+        }
+        glm::vec3 points[8];
+        for (int i = 0; i < 8; ++i)
+            points[i] = glm::vec3(world * glm::vec4((i & 1) ? maximum.x : minimum.x, (i & 2) ? maximum.y : minimum.y,
+                                                    (i & 4) ? maximum.z : minimum.z, 1));
+        const auto color =
+            collider.type == ColliderType::Box ? IM_COL32(99, 255, 151, 230) : IM_COL32(255, 207, 99, 230);
+        for (int i = 0; i < 8; ++i)
+            for (int bit = 1; bit <= 4; bit *= 2)
+                if (!(i & bit))
+                    line(points[i], points[i | bit], color);
+        draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color,
+                      collider.type == ColliderType::Box ? "Box Collider" : "Mesh Collider: mesh bounds");
     }
-    if(object->player&&object->player->enabled){
-        const auto& p=*object->player;const auto feet=glm::vec3(world[3]);const ImU32 color=IM_COL32(100,205,255,230);
-        for(const float h:{p.radius,p.height-p.radius})for(int i=0;i<32;++i){
-            const float a=i*6.2831853f/32,b=(i+1)*6.2831853f/32;
-            line(feet+glm::vec3(p.radius*std::cos(a),h,p.radius*std::sin(a)),feet+glm::vec3(p.radius*std::cos(b),h,p.radius*std::sin(b)),color);
-        }
-        for(int axis=0;axis<2;++axis)for(int side:{-1,1}){
-            glm::vec3 offset(0);offset[axis==0?0:2]=side*p.radius;
-            line(feet+offset+glm::vec3(0,p.radius,0),feet+offset+glm::vec3(0,p.height-p.radius,0),color);
-        }
-        for(int axis=0;axis<2;++axis)for(int upper=0;upper<2;++upper)for(int i=0;i<16;++i){
-            const float a=i*3.14159265f/16,b=(i+1)*3.14159265f/16;
-            auto point=[&](float angle){glm::vec3 v(0);v[axis==0?0:2]=p.radius*std::cos(angle);v.y=(upper?p.height-p.radius:p.radius)+(upper?1:-1)*p.radius*std::sin(angle);return feet+v;};
-            line(point(a),point(b),color);
-        }
-        draw->AddText({sceneOrigin.x+12,sceneOrigin.y+56},color,"Player: standing capsule (meters)");
+    if (object->player && object->player->enabled) {
+        const auto& p = *object->player;
+        const auto feet = glm::vec3(world[3]);
+        const ImU32 color = IM_COL32(100, 205, 255, 230);
+        for (const float h : {p.radius, p.height - p.radius})
+            for (int i = 0; i < 32; ++i) {
+                const float a = i * 6.2831853f / 32, b = (i + 1) * 6.2831853f / 32;
+                line(feet + glm::vec3(p.radius * std::cos(a), h, p.radius * std::sin(a)),
+                     feet + glm::vec3(p.radius * std::cos(b), h, p.radius * std::sin(b)), color);
+            }
+        for (int axis = 0; axis < 2; ++axis)
+            for (int side : {-1, 1}) {
+                glm::vec3 offset(0);
+                offset[axis == 0 ? 0 : 2] = side * p.radius;
+                line(feet + offset + glm::vec3(0, p.radius, 0), feet + offset + glm::vec3(0, p.height - p.radius, 0),
+                     color);
+            }
+        for (int axis = 0; axis < 2; ++axis)
+            for (int upper = 0; upper < 2; ++upper)
+                for (int i = 0; i < 16; ++i) {
+                    const float a = i * 3.14159265f / 16, b = (i + 1) * 3.14159265f / 16;
+                    auto point = [&](float angle) {
+                        glm::vec3 v(0);
+                        v[axis == 0 ? 0 : 2] = p.radius * std::cos(angle);
+                        v.y = (upper ? p.height - p.radius : p.radius) + (upper ? 1 : -1) * p.radius * std::sin(angle);
+                        return feet + v;
+                    };
+                    line(point(a), point(b), color);
+                }
+        draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 56}, color, "Player: standing capsule (meters)");
     }
     draw->PopClipRect();
 }

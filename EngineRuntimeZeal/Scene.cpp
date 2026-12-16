@@ -273,14 +273,23 @@ Json Encode(const GameObject& o)
     if (o.collider)
     {
         const ColliderComponent& c = *o.collider;
-        const char* type = (c.type == ColliderType::Box) ? "box" : "mesh";
+        const char* type = "box";
+        if (c.type == ColliderType::Sphere) type = "sphere";
+        else if (c.type == ColliderType::Capsule) type = "capsule";
+        else if (c.type == ColliderType::ConvexHull) type = "convex";
+        else if (c.type == ColliderType::Mesh) type = "mesh";
 
         data["collider"] = {
             { "type", type },
             { "enabled", c.enabled },
             { "useMeshBounds", c.useMeshBounds },
+            { "isTrigger", c.isTrigger },
             { "center", Vec(c.center) },
-            { "size", Vec(c.size) }
+            { "size", Vec(c.size) },
+            { "radius", c.radius },
+            { "height", c.height },
+            { "layer", c.layer },
+            { "layerMask", c.layerMask }
         };
     }
 
@@ -337,6 +346,30 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.skinnedMesh)
+    {
+        const SkinnedMeshRendererComponent& sm = *o.skinnedMesh;
+        data["skinnedMesh"] = {
+            { "enabled", sm.enabled },
+            { "modelAsset", sm.modelAsset },
+            { "texture", sm.texture },
+            { "color", { sm.color.r, sm.color.g, sm.color.b, sm.color.a } }
+        };
+    }
+
+    if (o.animator)
+    {
+        const AnimatorComponent& anim = *o.animator;
+        data["animator"] = {
+            { "enabled", anim.enabled },
+            { "playing", anim.playing },
+            { "loop", anim.loop },
+            { "speed", anim.speed },
+            { "currentTime", anim.currentTime },
+            { "clipName", anim.clipName },
+            { "timeChannel", anim.timeChannel }
+        };
+    }
 
     return data;
 }
@@ -506,17 +539,38 @@ GameObject Decode(const Json& j)
         ColliderComponent c;
         const std::string type = d.value("type", std::string("box"));
 
-        if (type == "mesh")
+        if (type == "box")
+        {
+            c.type = ColliderType::Box;
+        }
+        else if (type == "sphere")
+        {
+            c.type = ColliderType::Sphere;
+        }
+        else if (type == "capsule")
+        {
+            c.type = ColliderType::Capsule;
+        }
+        else if (type == "convex")
+        {
+            c.type = ColliderType::ConvexHull;
+        }
+        else if (type == "mesh")
         {
             c.type = ColliderType::Mesh;
         }
-        else if (type != "box")
+        else
         {
             throw std::runtime_error("Unknown collider type.");
         }
 
         c.enabled = d.value("enabled", true);
         c.useMeshBounds = d.value("useMeshBounds", true);
+        c.isTrigger = d.value("isTrigger", false);
+        c.radius = Number(d, "radius", c.radius, 0.01f, 1000.0f);
+        c.height = Number(d, "height", c.height, 0.02f, 1000.0f);
+        c.layer = std::min<std::uint32_t>(d.value("layer", 0u), 31u);
+        c.layerMask = d.value("layerMask", 0xFFFFFFFFu);
 
         if (d.contains("center"))
         {
@@ -592,6 +646,38 @@ GameObject Decode(const Json& j)
         rb.freezeRotZ = d.value("freezeRotZ", false);
         o.rigidBody = rb;
     }
+
+    if (j.contains("skinnedMesh"))
+    {
+        const Json& d = j.at("skinnedMesh");
+        SkinnedMeshRendererComponent sm;
+        sm.enabled = d.value("enabled", true);
+        sm.modelAsset = d.value("modelAsset", std::string());
+        sm.texture = d.value("texture", std::string());
+        if (d.contains("color") && d.at("color").is_array() && d.at("color").size() == 4)
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                sm.color[i] = std::clamp(d.at("color").at(i).get<float>(), 0.0f, 1.0f);
+            }
+        }
+        o.skinnedMesh = sm;
+    }
+
+    if (j.contains("animator"))
+    {
+        const Json& d = j.at("animator");
+        AnimatorComponent anim;
+        anim.enabled = d.value("enabled", true);
+        anim.playing = d.value("playing", true);
+        anim.loop = d.value("loop", true);
+        anim.speed = Number(d, "speed", anim.speed, -10.0f, 10.0f);
+        anim.currentTime = Number(d, "currentTime", anim.currentTime, 0.0f, 100000.0f);
+        anim.clipName = d.value("clipName", std::string());
+        anim.timeChannel = d.value("timeChannel", 0u);
+        o.animator = anim;
+    }
+    
 
     return o;
 }

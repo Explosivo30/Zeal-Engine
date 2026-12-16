@@ -231,6 +231,42 @@ const Model& AssetManager::GetModel(const std::string& key) {
     }
     return *meshes.at("builtin:cube"); // Missing external assets never prevent editing.
 }
+const SkinnedModelAsset* AssetManager::GetSkinnedAsset(const std::string& key) {
+    const std::string resolved = ResolveKey(key);
+    if (resolved.empty()) return nullptr;
+    auto found = skinnedAssets.find(resolved);
+    if (found != skinnedAssets.end()) return found->second.get();
+    if (!failedSkinned.count(resolved)) {
+        try {
+            auto asset = std::make_unique<SkinnedModelAsset>(LoadGltfSkinnedAsset(Path(resolved)));
+            const SkinnedModelAsset* ptr = asset.get();
+            skinnedAssets.emplace(resolved, std::move(asset));
+            return ptr;
+        } catch (const std::exception& e) {
+            failedSkinned.insert(resolved);
+            messages.push_back(e.what());
+        }
+    }
+    return nullptr;
+}
+const Model* AssetManager::GetSkinnedModel(const std::string& key) {
+    const std::string resolved = ResolveKey(key);
+    if (resolved.empty()) return nullptr;
+    auto found = skinnedModels.find(resolved);
+    if (found != skinnedModels.end()) return found->second.get();
+    const SkinnedModelAsset* asset = GetSkinnedAsset(resolved);
+    if (!asset || asset->vertices.empty()) return nullptr;
+    try {
+        auto model = std::make_unique<Model>(asset->vertices, asset->indices);
+        const Model* ptr = model.get();
+        skinnedModels.emplace(resolved, std::move(model));
+        return ptr;
+    } catch (const std::exception& e) {
+        failedSkinned.insert(resolved);
+        messages.push_back(e.what());
+        return nullptr;
+    }
+}
 GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     if(key.empty())return textures.at("");
     const auto cacheKey=std::string(sRGB?"srgb:":"raw:")+key;
@@ -295,7 +331,7 @@ void AssetManager::Scan() {
         if (!entry.is_regular_file()) continue;
         const std::string ext=Lower(entry.path().extension().string());
         AssetKind kind;
-        if(ext==".obj") kind=AssetKind::Mesh;
+        if(ext==".obj" || ext==".glb" || ext==".gltf") kind=AssetKind::Mesh;
         else if(ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".tga"||ext==".bmp") kind=AssetKind::Texture;
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
@@ -307,7 +343,7 @@ void AssetManager::Scan() {
         entries.push_back({ key, entry.path().stem().string(), kind, guid });
     }
     std::sort(entries.begin()+1,entries.end(),[](const auto& a,const auto& b){ return a.key<b.key; });
-    failedMeshes.clear(); failedTextures.clear();
+    failedMeshes.clear(); failedSkinned.clear(); failedTextures.clear();
 }
 
 std::string AssetManager::MatchingTexture(const std::string& mesh) const {

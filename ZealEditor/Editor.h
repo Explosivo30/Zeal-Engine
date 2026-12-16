@@ -11,6 +11,7 @@
 #include "CollabServer.h"
 #include "ScriptRunner.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
+#include "../EngineRuntimeZeal/Animation.h"
 
 #include <optional>
 #include <memory>
@@ -110,6 +111,8 @@ private:
   
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
+    std::unordered_map<uint32_t, AnimatorInstance> animators;
+    std::unordered_map<uint32_t, std::vector<glm::mat4>> skinPalettes;
     float physicsAccumulator = 0.0f;
     InputState scriptInput;
     GlfwInputReader inputReader;
@@ -220,7 +223,10 @@ private:
     void CameraInspector(GameObject& object);
     void ColliderInspector(GameObject& object);
     void RigidBodyInspector(GameObject& object);
+    void SkinnedMeshInspector(GameObject& object);
+    void AnimatorInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
+    void UpdateEditSkinPalettes();
     void DrawCollisionHelpers();
     void CapturePlayerInput();
     void ReleasePlayerInput();

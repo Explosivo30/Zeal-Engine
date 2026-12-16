@@ -6,8 +6,19 @@
 
 #include <cstdint>
 #include <memory>
+#include <filesystem>
 
-// Session-owned Jolt physics world (PIMPL hides all Jolt headers from scripts and Editor).
+class ScriptRunner;
+
+struct RaycastHit
+{
+    Vector3 point;
+    Vector3 normal;
+    float distance = 0.0f;
+    uint32_t objectId = 0;
+};
+
+// Jolt physics world PIMPL hide Jolt headers from scripts and Editor
 class PhysicsWorld
 {
 public:
@@ -17,30 +28,34 @@ public:
     PhysicsWorld(const PhysicsWorld&) = delete;
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 
-    // Builds Jolt bodies from all active objects with a Rigidbody or Collider.
-    ENGINE_API void BuildFromScene(const Scene& scene);
+    // Builds Jolt bodies from all active objects with a Rigidbody or Collider
+    ENGINE_API void BuildFromScene(const Scene& scene, const std::filesystem::path& assetRoot = {});
     ENGINE_API void Clear();
 
-    // Flushes queued commands, steps Jolt by fixedDeltaTime, and syncs Dynamic bodies back to Scene.
-    ENGINE_API void Step(Scene& scene, float fixedDeltaTime);
+    // Flushes queued commands steps Jolt by fixedDeltaTime and syncs Dynamic bodies back to Scene
+
+   
+    ENGINE_API void Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner = nullptr);
 
     ENGINE_API void SetGravity(const Vector3& gravity);
     ENGINE_API Vector3 GetGravity() const;
     ENGINE_API std::size_t BodyCount() const;
 
-    // Boundary-safe command queue applied right before each physics step.
+    // Boundary safe command queue applied right before each physics step.
     ENGINE_API void QueueAddForce(uint32_t objectId, const Vector3& force);
     ENGINE_API void QueueAddImpulse(uint32_t objectId, const Vector3& impulse);
     ENGINE_API void QueueSetVelocity(uint32_t objectId, const Vector3& velocity);
     ENGINE_API void QueueMovePosition(uint32_t objectId, const Vector3& position);
     ENGINE_API Vector3 GetVelocity(uint32_t objectId) const;
-
+    ENGINE_API bool Raycast(const Vector3& origin, const Vector3& direction, float maxDistance,
+        RaycastHit& outHit, std::uint32_t layerMask = 0xFFFFFFFFu, bool ignoreTriggers = true) const;
+ 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
 
-// Static gameplay API for C++ scripts (e.g. Physics::AddImpulse(gameObject.Id(), {0, 10, 0})).
+// Static gameplay API for C++ scripts examp Physics::AddImpulse(gameObject.Id(), {0, 10, 0}
 class Physics
 {
 public:
@@ -57,4 +72,6 @@ public:
 
     ENGINE_API static void SetGravity(const Vector3& gravity);
     ENGINE_API static Vector3 GetGravity();
+    ENGINE_API static bool Raycast(const Vector3& origin, const Vector3& direction, float maxDistance, RaycastHit& outHit,
+        std::uint32_t layerMask = 0xFFFFFFFFu, bool ignoreTriggers = true);
 };

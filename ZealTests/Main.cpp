@@ -7,6 +7,7 @@
 #include "../EngineRuntimeZeal/Vector3.h"
 #include "../EngineRuntimeZeal/AssetRegistry.h"
 #include "../EngineRuntimeZeal/SceneManager.h"
+#include "../EngineRuntimeZeal/Animation.h"
 
 #include "Assets.h"
 #include "CollabCommand.h"
@@ -808,6 +809,251 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
         SceneManager::Unbind();
     }
 
+    void TestSkeletalAnimationGltf(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir);
+
+        // Build a minimal valid glTF 2.0 + .bin with 2 bones (Root -> Tip), 1 skinned triangle, and 2 clips (Idle, Move).
+        std::vector<uint8_t> bin;
+        auto appendBytes = [&](const void* data, std::size_t size) -> std::size_t {
+            while (bin.size() % 4 != 0) bin.push_back(0);
+            const std::size_t offset = bin.size();
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            bin.insert(bin.end(), bytes, bytes + size);
+            return offset;
+        };
+
+        // 0: Positions (3 * vec3)
+        const float positions[9] = { 0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,  0.0f, 2.0f, 0.0f };
+        const std::size_t posOff = appendBytes(positions, sizeof(positions));
+
+        // 1: Normals (3 * vec3)
+        const float normals[9] = { 0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f };
+        const std::size_t normOff = appendBytes(normals, sizeof(normals));
+
+        // 2: UVs (3 * vec2)
+        const float uvs[6] = { 0.0f, 0.0f,  1.0f, 0.0f,  0.5f, 1.0f };
+        const std::size_t uvOff = appendBytes(uvs, sizeof(uvs));
+
+        // 3: JOINTS_0 (3 * u16vec4) -> v0/v1 bound to bone 0, v2 bound to bone 1
+        const uint16_t joints[12] = { 0, 0, 0, 0,  0, 0, 0, 0,  1, 0, 0, 0 };
+        const std::size_t jointsOff = appendBytes(joints, sizeof(joints));
+
+        // 4: WEIGHTS_0 (3 * vec4)
+        const float weights[12] = { 1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0 };
+        const std::size_t weightsOff = appendBytes(weights, sizeof(weights));
+
+        // 5: Indices (3 * u16)
+        const uint16_t indices[3] = { 0, 1, 2 };
+        const std::size_t idxOff = appendBytes(indices, sizeof(indices));
+
+        // 6: Inverse Bind Matrices (2 * mat4 column-major)
+        // Root IBM = identity; Tip IBM = translate(0, -2, 0)
+        const glm::mat4 ibms[2] = {
+            glm::mat4(1.0f),
+            glm::mat4(1.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 1.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 1.0f, 0.0f,
+                      0.0f, -2.0f, 0.0f, 1.0f)
+        };
+        const std::size_t ibmOff = appendBytes(ibms, sizeof(ibms));
+
+        // 7: Keyframe timestamps [0.0, 1.0]
+        const float times[2] = { 0.0f, 1.0f };
+        const std::size_t timeOff = appendBytes(times, sizeof(times));
+
+        // 8: Idle Tip translations: (0,2,0) -> (0,2,0)
+        const float idleTrans[6] = { 0.0f, 2.0f, 0.0f,  0.0f, 2.0f, 0.0f };
+        const std::size_t idleOff = appendBytes(idleTrans, sizeof(idleTrans));
+
+        // 9: Move Tip translations: (0,2,0) -> (0,6,0)
+        const float moveTrans[6] = { 0.0f, 2.0f, 0.0f,  0.0f, 6.0f, 0.0f };
+        const std::size_t moveOff = appendBytes(moveTrans, sizeof(moveTrans));
+
+        const std::filesystem::path binPath = dir / "rig.bin";
+        {
+            std::ofstream out(binPath, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+            Require(static_cast<bool>(out), "Write rig.bin");
+        }
+
+        const nlohmann::json gltf = {
+            {"asset", {{"version", "2.0"}}},
+            {"buffers", {{{"uri", "rig.bin"}, {"byteLength", bin.size()}}}},
+            {"bufferViews", {
+                {{"buffer", 0}, {"byteOffset", posOff},     {"byteLength", sizeof(positions)}},
+                {{"buffer", 0}, {"byteOffset", normOff},    {"byteLength", sizeof(normals)}},
+                {{"buffer", 0}, {"byteOffset", uvOff},      {"byteLength", sizeof(uvs)}},
+                {{"buffer", 0}, {"byteOffset", jointsOff},  {"byteLength", sizeof(joints)}},
+                {{"buffer", 0}, {"byteOffset", weightsOff}, {"byteLength", sizeof(weights)}},
+                {{"buffer", 0}, {"byteOffset", idxOff},     {"byteLength", sizeof(indices)}},
+                {{"buffer", 0}, {"byteOffset", ibmOff},     {"byteLength", sizeof(ibms)}},
+                {{"buffer", 0}, {"byteOffset", timeOff},    {"byteLength", sizeof(times)}},
+                {{"buffer", 0}, {"byteOffset", idleOff},    {"byteLength", sizeof(idleTrans)}},
+                {{"buffer", 0}, {"byteOffset", moveOff},    {"byteLength", sizeof(moveTrans)}}
+            }},
+            {"accessors", {
+                {{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}, {"min", {0, 0, 0}}, {"max", {1, 2, 0}}},
+                {{"bufferView", 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+                {{"bufferView", 2}, {"componentType", 5126}, {"count", 3}, {"type", "VEC2"}},
+                {{"bufferView", 3}, {"componentType", 5123}, {"count", 3}, {"type", "VEC4"}},
+                {{"bufferView", 4}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}},
+                {{"bufferView", 5}, {"componentType", 5123}, {"count", 3}, {"type", "SCALAR"}},
+                {{"bufferView", 6}, {"componentType", 5126}, {"count", 2}, {"type", "MAT4"}},
+                {{"bufferView", 7}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}, {"min", {0.0f}}, {"max", {1.0f}}},
+                {{"bufferView", 8}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}},
+                {{"bufferView", 9}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}}
+            }},
+            {"meshes", {{
+                {"name", "SkinnedTri"},
+                {"primitives", {{
+                    {"attributes", {
+                        {"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2},
+                        {"JOINTS_0", 3}, {"WEIGHTS_0", 4}
+                    }},
+                    {"indices", 5}
+                }}}
+            }}},
+            {"skins", {{
+                {"inverseBindMatrices", 6},
+                {"joints", {0, 1}}
+            }}},
+            {"nodes", {
+                {{"name", "Root"}, {"children", {1}}, {"translation", {0.0f, 0.0f, 0.0f}}},
+                {{"name", "Tip"},  {"translation", {0.0f, 2.0f, 0.0f}}},
+                {{"name", "MeshNode"}, {"mesh", 0}, {"skin", 0}}
+            }},
+            {"scenes", {{{"nodes", {0, 2}}}}},
+            {"scene", 0},
+            {"animations", {
+                {
+                    {"name", "Idle"},
+                    {"samplers", {{{"input", 7}, {"output", 8}, {"interpolation", "LINEAR"}}}},
+                    {"channels", {{{"sampler", 0}, {"target", {{"node", 1}, {"path", "translation"}}}}}}
+                },
+                {
+                    {"name", "Move"},
+                    {"samplers", {{{"input", 7}, {"output", 9}, {"interpolation", "LINEAR"}}}},
+                    {"channels", {{{"sampler", 0}, {"target", {{"node", 1}, {"path", "translation"}}}}}}
+                }
+            }}
+        };
+
+        const std::filesystem::path gltfPath = dir / "rig.gltf";
+        {
+            std::ofstream out(gltfPath);
+            out << gltf.dump(2);
+            Require(static_cast<bool>(out), "Write rig.gltf");
+        }
+
+        // 1. Load glTF via cgltf
+        SkinnedModelAsset asset = LoadGltfSkinnedAsset(gltfPath);
+        Require(asset.vertices.size() == 3, "Loaded 3 skinned vertices");
+        Require(asset.indices.size() == 3, "Loaded 3 indices");
+        Require(asset.vertices[2].joints.x == 1u, "Vertex 2 bound to integer joint 1");
+        Require(std::fabs(asset.vertices[2].weights.x - 1.0f) < 0.001f, "Vertex 2 weight normalized to 1");
+        Require(asset.skeleton.bones.size() == 2, "Loaded 2 bones");
+        Require(asset.skeleton.FindBoneIndex("Root") == 0, "Root bone at index 0");
+        Require(asset.skeleton.FindBoneIndex("Tip") == 1, "Tip bone at index 1");
+        Require(asset.skeleton.bones[1].parentIndex == 0, "Tip parent is Root");
+        Require(asset.clips.size() == 2, "Loaded 2 animation clips");
+        Require(asset.FindClipIndex("Idle") == 0 && asset.FindClipIndex("Move") == 1, "Found Idle and Move clips");
+
+        // 2. Random-access EvaluateAtTime (Timeline scrubbing forward & backward)
+        AnimatorInstance animator;
+        Require(animator.EvaluateAtTime(asset, "Move", 0.0f, false), "EvaluateAtTime t=0");
+        Require(std::fabs(animator.GetSkinMatrices()[1][3].y - 0.0f) < 0.001f, "Skin delta at t=0 is 0");
+
+        Require(animator.EvaluateAtTime(asset, "Move", 0.5f, false), "EvaluateAtTime t=0.5");
+        Require(std::fabs(animator.GetSkinMatrices()[1][3].y - 2.0f) < 0.001f, "Skin delta at t=0.5 is +2");
+
+        Require(animator.EvaluateAtTime(asset, "Move", 1.0f, false), "EvaluateAtTime t=1.0");
+        Require(std::fabs(animator.GetSkinMatrices()[1][3].y - 4.0f) < 0.001f, "Skin delta at t=1.0 is +4");
+
+        Require(animator.EvaluateAtTime(asset, "Move", 0.25f, false), "EvaluateAtTime backward scrub t=0.25");
+        Require(std::fabs(animator.GetSkinMatrices()[1][3].y - 1.0f) < 0.001f, "Skin delta at t=0.25 is +1");
+
+        // 3. Socket world transform (GetBoneWorldMatrix)
+        Require(animator.EvaluateAtTime(asset, "Move", 0.5f, false), "EvaluateAtTime for socket");
+        glm::mat4 ownerWorld(1.0f);
+        ownerWorld[3] = glm::vec4(10.0f, 0.0f, 0.0f, 1.0f);
+        const glm::mat4 tipWorld = animator.GetBoneWorldMatrix(asset, "Tip", ownerWorld);
+        Require(std::fabs(tipWorld[3].x - 10.0f) < 0.001f && std::fabs(tipWorld[3].y - 4.0f) < 0.001f,
+            "GetBoneWorldMatrix returns ownerWorld * boneGlobalTransform");
+
+        // 4. CrossFade + AnimationEvent + TimeChannels selective time
+        asset.clips[1].events.push_back(AnimationEvent{ 0.30f, "Footstep" });
+        int eventCount = 0;
+        std::string lastEvent;
+        struct EventCapture { int* count; std::string* last; } capture{ &eventCount, &lastEvent };
+        auto onEvent = [](const char* name, void* ud) {
+            auto* c = static_cast<EventCapture*>(ud);
+            (*c->count)++;
+            *c->last = name ? name : "";
+        };
+
+        Time::Reset();
+        Time::SetChannelScale(TimeChannels::Enemies, 0.5f);
+        animator.Play("Idle", true, 1.0f);
+        animator.CrossFade("Move", 0.5f, true);
+
+        // 5 frames of raw dt = 0.1s -> Enemies channel advances 5 * 0.05s = 0.25s (halfway through 0.5s fade)
+        for (int i = 0; i < 5; ++i) {
+            Time::BeginFrame(0.1f);
+            animator.Update(asset, TimeChannels::Enemies, 1.0f, onEvent, &capture);
+        }
+        Require(animator.IsCrossFading(), "Animator is still crossfading at 0.25s / 0.5s");
+        const float midY = animator.GetSkinMatrices()[1][3].y;
+        Require(midY > 0.1f && midY < 0.9f, "CrossFade blends skin matrix between Idle and Move");
+        Require(eventCount == 0, "Event at 0.30s not yet fired at 0.25s");
+
+        // 5 more frames of raw dt = 0.1s -> Move reaches 0.50s (crosses 0.30s event & completes fade)
+        for (int i = 0; i < 5; ++i) {
+            Time::BeginFrame(0.1f);
+            animator.Update(asset, TimeChannels::Enemies, 1.0f, onEvent, &capture);
+        }
+        Require(!animator.IsCrossFading(), "CrossFade completes at 0.50s");
+        Require(eventCount == 1 && lastEvent == "Footstep", "AnimationEvent fired once when crossing timestamp");
+
+        // Freeze Enemies time channel -> animation freezes
+        const float frozenTime = animator.CurrentTime();
+        Time::SetChannelScale(TimeChannels::Enemies, 0.0f);
+        Time::BeginFrame(0.1f);
+        animator.Update(asset, TimeChannels::Enemies, 1.0f, onEvent, &capture);
+        Require(std::fabs(animator.CurrentTime() - frozenTime) < 0.0001f, "Frozen TimeChannel pauses AnimatorInstance");
+        Time::Reset();
+
+        // 5. Scene JSON round-trip for SkinnedMeshRendererComponent & AnimatorComponent
+        Scene s;
+        GameObject hero;
+        hero.name = "Hero";
+        hero.mesh.clear();
+        hero.skinnedMesh = SkinnedMeshRendererComponent{};
+        hero.skinnedMesh->modelAsset = "Assets/Hero.glb";
+        hero.skinnedMesh->texture = "Assets/Hero.png";
+        hero.skinnedMesh->color = glm::vec4(0.8f, 0.9f, 1.0f, 1.0f);
+        hero.animator = AnimatorComponent{};
+        hero.animator->clipName = "Move";
+        hero.animator->speed = 1.25f;
+        hero.animator->loop = false;
+        hero.animator->playing = true;
+        hero.animator->currentTime = 0.42f;
+        hero.animator->timeChannel = TimeChannels::Effects;
+        s.Add(hero);
+
+        const std::filesystem::path sceneFile = dir / "skinned.zealscene";
+        s.Save(sceneFile);
+        const Scene loaded = Scene::Load(sceneFile);
+        Require(loaded.objects.size() == 1, "Loaded skinned scene has 1 object");
+        const GameObject& loadedHero = loaded.objects[0];
+        Require(loadedHero.skinnedMesh.has_value() && loadedHero.skinnedMesh->modelAsset == "Assets/Hero.glb",
+            "SkinnedMeshRendererComponent round-tripped");
+        Require(loadedHero.animator.has_value() && loadedHero.animator->clipName == "Move"
+            && std::fabs(loadedHero.animator->speed - 1.25f) < 0.001f
+            && loadedHero.animator->timeChannel == TimeChannels::Effects,
+            "AnimatorComponent round-tripped");
+    }
+
 }
 //End of namespace
 
@@ -847,7 +1093,8 @@ int main() {
         {"Input MousePosition, CursorLock & Action Maps", [&] { TestInputAndActionMaps(); }},
         {"Debug Draw Geometry & Lifetimes", [&] { TestDebugDraw(); }},
         {"SceneManager Async Load & DontDestroyOnLoad", [&] { TestSceneManagerAsyncAndDontDestroy(tempRoot / "scenemanager"); }},
-        {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }}
+        {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }},
+        {"glTF Skeletal Animation, CrossFade, TimeChannels & Serialization", [&] { TestSkeletalAnimationGltf(tempRoot / "gltf_anim"); }}
     };
 
     int passed = 0;

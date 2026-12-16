@@ -94,6 +94,8 @@ Renderer::Renderer(const std::filesystem::path& root) {
         result.id=glGetUniformLocation(program,"objectId");result.unlit=glGetUniformLocation(program,"unlit");
         result.rotation=glGetUniformLocation(program,"rotationMatrix");result.light=glGetUniformLocation(program,"sourceLight");
         result.alphaCutoff=glGetUniformLocation(program,"alphaCutoff");
+        result.skinned=glGetUniformLocation(program,"uSkinned");
+        result.joints=glGetUniformLocation(program,"uJoints");
         glUseProgram(program);glUniform1i(glGetUniformLocation(program,"albedo"),0);glUseProgram(0);
         return result;
     };
@@ -169,7 +171,8 @@ void Renderer::Resize(int w,int h) {
     if(!complete) throw std::runtime_error("Could not create the 3D viewport.");
     width=w; height=h;
 }
-void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid) {
+void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid,
+                    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes) {
     if(!width||!height) return;
     glBindFramebuffer(GL_FRAMEBUFFER,fbo); glViewport(0,0,width,height);
     glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
@@ -188,68 +191,103 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
     glUniform3fv(pipeline.light,1,glm::value_ptr(scene.lighting.position));
     glUniformMatrix4fv(pipeline.view,1,GL_FALSE,glm::value_ptr(view));
     glUniformMatrix4fv(pipeline.projection,1,GL_FALSE,glm::value_ptr(projection)); glActiveTexture(GL_TEXTURE0);
+    std::array<glm::mat4, kMaxSkinJoints> jointBuffer{};
     for(const auto& object : scene.objects) {
-        if(object.mesh.empty()||!object.meshVisible||!scene.IsVisible(object.id))continue;
+        if(!scene.IsVisible(object.id))continue;
         if(!object.doubleSided){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
         else glDisable(GL_CULL_FACE);
         const auto model=scene.WorldMatrix(object.id);
-        const Model& mesh=assets.GetModel(object.mesh);
         auto rotation=object.transform;rotation.position=glm::vec3(0);rotation.scale=glm::vec3(1);
         const auto rotationMatrix=rotation.Matrix();
-        glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
-        glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
-        glUniform1f(pipeline.emission,object.emission);
-        glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
-        glUniform4fv(pipeline.tint,1,glm::value_ptr(object.color)); glUniform1ui(pipeline.id,object.id);
-        glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.texture,true)); mesh.Render();
-        if(object.id==selected&&scene.view.highlightSelection) {
-            glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
-            glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); mesh.Render();
-            glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+
+        // Static OBJ mesh pass
+        if(!object.mesh.empty() && object.meshVisible) {
+            const Model& mesh=assets.GetModel(object.mesh);
+            if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,0);
+            glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
+            glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
+            glUniform1f(pipeline.emission,object.emission);
+            glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
+            glUniform4fv(pipeline.tint,1,glm::value_ptr(object.color)); glUniform1ui(pipeline.id,object.id);
+            glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.texture,true)); mesh.Render();
+            if(object.id==selected&&scene.view.highlightSelection) {
+                glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
+                glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); mesh.Render();
+                glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+            }
         }
-        // Render queued Debug::Draw* lines (Pass 1: depth-tested, Pass 2: always on top)
-        const std::vector<DebugLine>& debugLines = Debug::GetDrawLines();
-        if (!debugLines.empty())
+
+        // Skinned glTF/GLB mesh pass
+        if(object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty()) {
+            const Model* skinnedModel = assets.GetSkinnedModel(object.skinnedMesh->modelAsset);
+            if(skinnedModel) {
+                jointBuffer.fill(glm::mat4(1.0f));
+                if(skinPalettes) {
+                    const auto it = skinPalettes->find(object.id);
+                    if(it != skinPalettes->end()) {
+                        const std::size_t count = std::min(it->second.size(), kMaxSkinJoints);
+                        for(std::size_t j = 0; j < count; ++j) jointBuffer[j] = it->second[j];
+                    }
+                }
+                if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,1);
+                if(pipeline.joints>=0) glUniformMatrix4fv(pipeline.joints,static_cast<GLsizei>(kMaxSkinJoints),GL_FALSE,glm::value_ptr(jointBuffer[0]));
+                glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
+                glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
+                glUniform1f(pipeline.emission,object.emission);
+                glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
+                glUniform4fv(pipeline.tint,1,glm::value_ptr(object.skinnedMesh->color)); glUniform1ui(pipeline.id,object.id);
+                glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.skinnedMesh->texture,true));
+                skinnedModel->Render();
+                if(object.id==selected&&scene.view.highlightSelection) {
+                    glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
+                    glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); skinnedModel->Render();
+                    glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+                }
+                if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,0);
+            }
+        }
+    }
+
+    // Render queued Debug::Draw* lines (Pass 1: depth-tested, Pass 2: always on top)
+    const std::vector<DebugLine>& debugLines = Debug::GetDrawLines();
+    if (!debugLines.empty())
+    {
+        std::vector<GridVertex> depthVerts;
+        std::vector<GridVertex> overlayVerts;
+        depthVerts.reserve(debugLines.size() * 2);
+
+        for (std::size_t i = 0; i < debugLines.size(); i++)
         {
-            std::vector<GridVertex> depthVerts;
-            std::vector<GridVertex> overlayVerts;
-            depthVerts.reserve(debugLines.size() * 2);
-
-            for (std::size_t i = 0; i < debugLines.size(); i++)
-            {
-                const DebugLine& line = debugLines[i];
-                const glm::vec3 col(line.color.r, line.color.g, line.color.b);
-                const GridVertex a{ glm::vec3(line.start.x, line.start.y, line.start.z), col };
-                const GridVertex b{ glm::vec3(line.end.x, line.end.y, line.end.z), col };
-                std::vector<GridVertex>& target = line.depthTest ? depthVerts : overlayVerts;
-                target.push_back(a);
-                target.push_back(b);
-            }
-
-            const glm::mat4 vp = projection * view;
-            glUseProgram(gridProgram);
-            glUniformMatrix4fv(glGetUniformLocation(gridProgram, "viewProjection"), 1, GL_FALSE, glm::value_ptr(vp));
-            glBindVertexArray(debugLineVao);
-            glBindBuffer(GL_ARRAY_BUFFER, debugLineVbo);
-
-            if (!depthVerts.empty())
-            {
-                glEnable(GL_DEPTH_TEST);
-                glBufferData(GL_ARRAY_BUFFER, depthVerts.size() * sizeof(GridVertex), depthVerts.data(), GL_STREAM_DRAW);
-                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(depthVerts.size()));
-            }
-            if (!overlayVerts.empty())
-            {
-                glDisable(GL_DEPTH_TEST);
-                glBufferData(GL_ARRAY_BUFFER, overlayVerts.size() * sizeof(GridVertex), overlayVerts.data(), GL_STREAM_DRAW);
-                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(overlayVerts.size()));
-                glEnable(GL_DEPTH_TEST);
-            }
-
-            glBindVertexArray(0);
+            const DebugLine& line = debugLines[i];
+            const glm::vec3 col(line.color.r, line.color.g, line.color.b);
+            const GridVertex a{ glm::vec3(line.start.x, line.start.y, line.start.z), col };
+            const GridVertex b{ glm::vec3(line.end.x, line.end.y, line.end.z), col };
+            std::vector<GridVertex>& target = line.depthTest ? depthVerts : overlayVerts;
+            target.push_back(a);
+            target.push_back(b);
         }
 
+        const glm::mat4 vp = projection * view;
+        glUseProgram(gridProgram);
+        glUniformMatrix4fv(glGetUniformLocation(gridProgram, "viewProjection"), 1, GL_FALSE, glm::value_ptr(vp));
+        glBindVertexArray(debugLineVao);
+        glBindBuffer(GL_ARRAY_BUFFER, debugLineVbo);
 
+        if (!depthVerts.empty())
+        {
+            glEnable(GL_DEPTH_TEST);
+            glBufferData(GL_ARRAY_BUFFER, depthVerts.size() * sizeof(GridVertex), depthVerts.data(), GL_STREAM_DRAW);
+            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(depthVerts.size()));
+        }
+        if (!overlayVerts.empty())
+        {
+            glDisable(GL_DEPTH_TEST);
+            glBufferData(GL_ARRAY_BUFFER, overlayVerts.size() * sizeof(GridVertex), overlayVerts.data(), GL_STREAM_DRAW);
+            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(overlayVerts.size()));
+            glEnable(GL_DEPTH_TEST);
+        }
+
+        glBindVertexArray(0);
     }
     glBindTexture(GL_TEXTURE_2D,0); glUseProgram(0); glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
@@ -375,6 +413,7 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
     }
 
     glUseProgram(modern.program);
+    if (modern.skinned >= 0) glUniform1i(modern.skinned, 0);
     glUniformMatrix4fv(modern.model, 1, GL_FALSE, glm::value_ptr(model));
     glUniformMatrix4fv(modern.view, 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(modern.projection, 1, GL_FALSE, glm::value_ptr(proj));

@@ -28,6 +28,8 @@ public:
     AssetManager(const AssetManager&) = delete;
     AssetManager& operator=(const AssetManager&) = delete;
     ENGINE_API const Model& GetModel(const std::string& key);
+    ENGINE_API const SkinnedModelAsset* GetSkinnedAsset(const std::string& key);
+    ENGINE_API const Model* GetSkinnedModel(const std::string& key);
     ENGINE_API GLuint GetTexture(const std::string& key,bool sRGB=true);
     // Decode on a worker; PumpLoading uploads at most one resource on the GL thread.
     ENGINE_API void Preload(const std::vector<std::string>& meshes,const std::vector<std::string>& textures,bool sRGB);
@@ -56,8 +58,10 @@ private:
     std::filesystem::path root;
     std::vector<AssetEntry> entries;
     std::unordered_map<std::string,std::unique_ptr<Model>> meshes;
+    std::unordered_map<std::string,std::unique_ptr<SkinnedModelAsset>> skinnedAssets;
+    std::unordered_map<std::string,std::unique_ptr<Model>> skinnedModels;
     std::unordered_map<std::string,GLuint> textures;
     std::unordered_map<std::string,NormalsMode> normalsModes;
-    std::unordered_set<std::string> failedMeshes, failedTextures;
+    std::unordered_set<std::string> failedMeshes, failedSkinned, failedTextures;
     AssetRegistry registry;
 };

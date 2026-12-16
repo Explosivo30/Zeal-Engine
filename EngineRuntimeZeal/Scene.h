@@ -36,12 +36,19 @@ struct CameraComponent {
     float fov=60.f,nearPlane=.1f,farPlane=100.f,moveSpeed=3.f;
 };
 
-enum class ColliderType { Box, Mesh };
+enum class ColliderType { Box, Sphere, Capsule, ConvexHull, Mesh };
 
 struct ColliderComponent {
-    ColliderType type=ColliderType::Box;
-    bool enabled=true,useMeshBounds=true;
-    glm::vec3 center{0.f},size{1.f};
+    ColliderType type = ColliderType::Box;
+    bool enabled = true;
+    bool useMeshBounds = true;
+    bool isTrigger = false;
+    glm::vec3 center{ 0.0f };
+    glm::vec3 size{ 1.0f };
+    float radius = 0.5f;
+    float height = 2.0f;
+    std::uint32_t layer = 0;               // Collision layer index (0..31)
+    std::uint32_t layerMask = 0xFFFFFFFFu; // Bitmask of layers this collider interacts with
 };
 
 struct PlayerComponent {
@@ -70,6 +77,25 @@ struct RigidBodyComponent
     bool freezeRotX = false, freezeRotY = false, freezeRotZ = false;
 };
 
+struct SkinnedMeshRendererComponent
+{
+    bool enabled = true;
+    std::string modelAsset; //Typed .glb .gltf assets .fbx
+    std::string texture;
+    glm::vec4 color{ 1.0f };
+};
+
+struct AnimatorComponent
+{
+    bool enabled = true;
+    bool playing = true;
+    bool loop = true;
+    float speed = 1.0f;
+    float currentTime = 0.0f;
+    std::string clipName;
+    std::uint32_t timeChannel = 0; // TimeChannels ::: world for selective time depending on selective time
+};
+
 using FloatFields = std::map<std::string, float>;
 using ObjectFields = std::map<std::string, std::uint32_t>;
 
@@ -94,6 +120,8 @@ struct GameObject {
     std::optional<ColliderComponent> collider;
     std::optional<PlayerComponent> player;
     std::optional<RigidBodyComponent> rigidBody;
+    std::optional<SkinnedMeshRendererComponent> skinnedMesh;
+    std::optional<AnimatorComponent> animator;
 };
 
 struct SceneLighting {

@@ -125,6 +125,14 @@ public:
     virtual void LateUpdate(float) {}
     virtual void OnDisable() {}
     virtual void OnDestroy() {}
+
+    virtual void OnCollisionEnter(ScriptGameObject) {}
+    virtual void OnCollisionStay(ScriptGameObject) {}
+    virtual void OnCollisionExit(ScriptGameObject) {}
+    virtual void OnTriggerEnter(ScriptGameObject) {}
+    virtual void OnTriggerStay(ScriptGameObject) {}
+    virtual void OnTriggerExit(ScriptGameObject) {}
+
     bool IsEnabled() const { return enabled; }
     void SetEnabled(bool value) { enabled = value; }
 

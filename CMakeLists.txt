@@ -138,6 +138,7 @@ set_target_properties(zeal_imgui PROPERTIES FOLDER "Dependencies")
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
 set(ZEAL_RUNTIME_SOURCES
+    EngineRuntimeZeal/Animation.cpp
     EngineRuntimeZeal/AssetRegistry.cpp
     EngineRuntimeZeal/Assets.cpp
     EngineRuntimeZeal/Component.cpp
@@ -147,6 +148,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Model.cpp
     EngineRuntimeZeal/Platform.cpp
     EngineRuntimeZeal/PhysicsWorld.cpp
+    EngineRuntimeZeal/RHI.cpp
     EngineRuntimeZeal/Scene.cpp
     EngineRuntimeZeal/SceneManager.cpp
     EngineRuntimeZeal/ScriptFields.cpp
@@ -157,8 +159,10 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ComponentRegistry.cpp
 )
 set(ZEAL_RUNTIME_HEADERS
+    EngineRuntimeZeal/Animation.h
     EngineRuntimeZeal/AssetRegistry.h
     EngineRuntimeZeal/Assets.h
+    EngineRuntimeZeal/CameraView.h
     EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
@@ -170,6 +174,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/PhysicsWorld.h
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/Quaternion.h
+    EngineRuntimeZeal/RHI.h
     EngineRuntimeZeal/Scene.h
     EngineRuntimeZeal/SceneManager.h
     EngineRuntimeZeal/ScriptFields.h
@@ -196,6 +201,7 @@ target_include_directories(EngineRuntimeZeal PUBLIC
 target_include_directories(EngineRuntimeZeal PRIVATE
     "${ZEAL_DEPS_DIR}/JSON"
     "${ZEAL_DEPS_DIR}/STB/include"
+    "${ZEAL_DEPS_DIR}/cgltf"
 )
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
 target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
