@@ -183,6 +183,7 @@ Json Encode(const GameObject& o)
         { "tag", o.tag },
         { "mesh", o.mesh },
         { "texture", o.texture },
+        { "materials", o.materials},
         { "visible", o.visible },
         { "meshVisible", o.meshVisible },
         { "doubleSided", o.doubleSided },
@@ -439,6 +440,10 @@ GameObject Decode(const Json& j)
     o.tag = j.value("tag", std::string());
     o.mesh = j.value("mesh", std::string("builtin:cube"));
     o.texture = j.value("texture", std::string());
+
+    if (j.contains("materials") && j["materials"].is_array())
+        o.materials = j["materials"].get<std::vector<std::string>>();
+
     o.visible = j.value("visible", true);
     o.meshVisible = j.value("meshVisible", true);
     o.doubleSided = j.value("doubleSided", true);

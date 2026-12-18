@@ -3604,6 +3604,9 @@ void Editor::Inspector() {
         }
     }
 
+
+    if (!object->mesh.empty())
+        MaterialsInspector(*object);
     if (object->skinnedMesh)
         SkinnedMeshInspector(*object);
     if (object->animator)
@@ -3659,7 +3662,7 @@ void Editor::Inspector() {
         ImGui::PopID();
     }
 
-    // Save as Prefab card (collapsed by default so Inspector stays clean)
+    // Save as Prefab card
     {
         const auto card = RebelUI::BeginComponentCard("PrefabCard", TR("Prefab", "Prefab"), RebelUI::Icon::Prefab,
                                                       nullptr, false, false, false);
@@ -5333,6 +5336,199 @@ void Editor::UpdateEditSkinPalettes() {
         }
     }
 }
+
+
+void Editor::MaterialsInspector(GameObject& object) {
+    using namespace ZealUI;
+    const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+        "Materials", TR("Materials (.zealmat)", "Materiales (.zealmat)"), RebelUI::Icon::Cube, nullptr, false, false, true);
+    if (!card.open) {
+        return;
+    }
+
+    const GpuMesh* gpuMesh = assets.GetGpuMesh(object.mesh);
+    const std::size_t slotCount = (gpuMesh && !gpuMesh->MaterialNames().empty()) ? gpuMesh->MaterialNames().size() : 1;
+    if (object.materials.size() < slotCount) {
+        object.materials.resize(slotCount);
+    }
+
+    for (std::size_t slot = 0; slot < slotCount; ++slot) {
+        ImGui::PushID(static_cast<int>(slot));
+        const std::string slotLabel = (gpuMesh && slot < gpuMesh->MaterialNames().size())
+            ? ("Slot " + std::to_string(slot) + ": " + gpuMesh->MaterialNames()[slot])
+            : ("Slot " + std::to_string(slot));
+        ImGui::TextDisabled("%s", slotLabel.c_str());
+
+        std::string& matKey = object.materials[slot];
+        const std::string preview = matKey.empty()
+            ? std::string(TR("(Default PBR)", "(PBR por defecto)"))
+            : std::filesystem::path(matKey).filename().string();
+
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 62.0f);
+        if (ImGui::BeginCombo("##MatSelect", preview.c_str())) {
+            if (ImGui::Selectable(TR("(Default PBR)", "(PBR por defecto)"), matKey.empty())) {
+                Remember();
+                matKey.clear();
+            }
+            for (const AssetEntry& entry : assets.Entries()) {
+                if (entry.kind != AssetKind::Material) continue;
+                const bool isSelected = (matKey == entry.key);
+                if (ImGui::Selectable(entry.key.c_str(), isSelected)) {
+                    Remember();
+                    matKey = entry.key;
+                }
+                if (isSelected) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (RebelUI::Button("+ New", { 56.0f, 0.0f }, RebelUI::Kind::Secondary)) {
+            const std::string baseName = SafeName(object.name.empty() ? "Material" : object.name.c_str()) + "_Slot" + std::to_string(slot);
+            const std::string relPath = "Assets/Materials/" + baseName + ".zealmat";
+            try {
+                MaterialAsset fresh;
+                fresh.name = baseName;
+                fresh.albedoColor = object.color;
+                fresh.albedoMap = object.texture;
+                fresh.doubleSided = object.doubleSided;
+                fresh.Save(assets.Root() / relPath);
+                assets.Scan();
+                Remember();
+                matKey = relPath;
+                Log("Created material: " + relPath);
+            }
+            catch (const std::exception& e) {
+                Log(e.what());
+            }
+        }
+
+        // Inline live editor for the assigned .zealmat asset
+        const MaterialAsset* loaded = matKey.empty() ? nullptr : assets.GetMaterial(matKey);
+        if (loaded && ImGui::BeginTable("##MatProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+            MaterialAsset edited = *loaded;
+            bool changed = false;
+
+            const char* shaders[] = { "StandardPBR", "StylizedToon", "Unlit", "Custom" };
+            int shaderIdx = static_cast<int>(edited.shader);
+            RebelUI::PropertyLabel(TR("Shader", "Shader"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##MatShader", &shaderIdx, shaders, 4)) {
+                edited.shader = static_cast<MaterialShader>(shaderIdx);
+                changed = true;
+            }
+
+            const char* queues[] = { "Opaque", "AlphaCutout", "Transparent" };
+            int queueIdx = static_cast<int>(edited.queue);
+            RebelUI::PropertyLabel(TR("Queue", "Cola"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##MatQueue", &queueIdx, queues, 3)) {
+                edited.queue = static_cast<RenderQueue>(queueIdx);
+                changed = true;
+            }
+
+            RebelUI::PropertyLabel(TR("Albedo", "Albedo"));
+            if (ImGui::ColorEdit4("##MatAlbedo", &edited.albedoColor.x, ImGuiColorEditFlags_NoInputs)) {
+                changed = true;
+            }
+
+            const std::function<void(const char*, const char*, std::string&)> texCombo =
+                [&](const char* label, const char* id, std::string& texKey) {
+                RebelUI::PropertyLabel(label);
+                ImGui::SetNextItemWidth(-1.0f);
+                const std::string p = texKey.empty() ? std::string("(None)") : std::filesystem::path(texKey).filename().string();
+                if (ImGui::BeginCombo(id, p.c_str())) {
+                    if (ImGui::Selectable("(None)", texKey.empty())) { texKey.clear(); changed = true; }
+                    for (const AssetEntry& e : assets.Entries()) {
+                        if (e.kind != AssetKind::Texture) continue;
+                        if (ImGui::Selectable(e.key.c_str(), texKey == e.key)) { texKey = e.key; changed = true; }
+                    }
+                    ImGui::EndCombo();
+                }
+                };
+
+            texCombo("Albedo Map", "##MatAlbedoMap", edited.albedoMap);
+            if (edited.shader != MaterialShader::Unlit) {
+                texCombo("Normal Map", "##MatNormalMap", edited.normalMap);
+            }
+            if (edited.shader == MaterialShader::StandardPBR || edited.shader == MaterialShader::Custom) {
+                texCombo("Metal/Rough", "##MatMRMap", edited.metallicRoughnessMap);
+                texCombo("AO Map", "##MatAOMap", edited.aoMap);
+                RebelUI::PropertyLabel(TR("Metallic", "Metálico"));
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderFloat("##MatMetallic", &edited.metallic, 0.0f, 1.0f, "%.2f");
+                RebelUI::PropertyLabel(TR("Roughness", "Rugosidad"));
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderFloat("##MatRoughness", &edited.roughness, 0.04f, 1.0f, "%.2f");
+            }
+            if (edited.shader == MaterialShader::StylizedToon) {
+                RebelUI::PropertyLabel(TR("Toon Steps", "Bandas Toon"));
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderInt("##MatToonSteps", &edited.toonSteps, 1, 12);
+                RebelUI::PropertyLabel(TR("Smoothness", "Suavizado"));
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderFloat("##MatToonSmooth", &edited.toonSmoothness, 0.001f, 0.5f, "%.3f");
+                RebelUI::PropertyLabel(TR("Rim Color", "Color Borde"));
+                changed |= ImGui::ColorEdit3("##MatRimColor", &edited.rimColor.x, ImGuiColorEditFlags_NoInputs);
+                RebelUI::PropertyLabel(TR("Rim Strength", "Fuerza Borde"));
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderFloat("##MatRimStr", &edited.rimStrength, 0.0f, 2.0f, "%.2f");
+            }
+            if (edited.shader == MaterialShader::Custom) {
+                char fragBuf[256]{};
+                Zeal::Platform::CopyString(fragBuf, edited.customFragmentShader);
+                RebelUI::PropertyLabel("Frag Shader");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputText("##MatCustomFrag", fragBuf, sizeof(fragBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    edited.customFragmentShader = fragBuf;
+                    changed = true;
+                }
+                char vertBuf[256]{};
+                Zeal::Platform::CopyString(vertBuf, edited.customVertexShader);
+                RebelUI::PropertyLabel("Vert Shader");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputText("##MatCustomVert", vertBuf, sizeof(vertBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    edited.customVertexShader = vertBuf;
+                    changed = true;
+                }
+            }
+
+            RebelUI::PropertyLabel(TR("Emissive", "Emisivo"));
+            changed |= ImGui::ColorEdit3("##MatEmissive", &edited.emissiveColor.x, ImGuiColorEditFlags_NoInputs);
+            RebelUI::PropertyLabel(TR("Emissive Int.", "Int. Emisiva"));
+            ImGui::SetNextItemWidth(-1.0f);
+            changed |= ImGui::DragFloat("##MatEmissiveInt", &edited.emissiveIntensity, 0.1f, 0.0f, 50.0f, "%.2f");
+            if (edited.queue == RenderQueue::AlphaCutout) {
+                RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderFloat("##MatCutoff", &edited.alphaCutoff, 0.0f, 1.0f, "%.2f");
+            }
+            RebelUI::PropertyLabel(TR("Double Sided", "Doble cara"));
+            if (RebelUI::ToggleSwitch("##MatDouble", &edited.doubleSided)) {
+                changed = true;
+            }
+
+            if (changed) {
+                try {
+                    edited.Save(assets.Path(matKey));
+                    assets.ReloadMaterial(matKey);
+                }
+                catch (const std::exception& e) {
+                    Log(e.what());
+                }
+            }
+            ImGui::EndTable();
+        }
+        if (slot + 1 < slotCount) {
+            ImGui::Separator();
+        }
+        ImGui::PopID();
+    }
+    RebelUI::EndComponentCard();
+}
+
+
 
 void Editor::SkinnedMeshInspector(GameObject& object) {
     using namespace ZealUI;

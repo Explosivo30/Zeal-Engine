@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "../EngineRuntimeZeal/Debug.h"
+#include "../EngineRuntimeZeal/ZealTime.h"
 
 #include <gtc/matrix_transform.hpp>
 #include <gtc/type_ptr.hpp>
@@ -65,14 +66,37 @@ glm::vec3 EditorCamera::Forward() const {
     const float y=glm::radians(yaw),p=glm::radians(pitch);
     return glm::normalize(glm::vec3(std::cos(y)*std::cos(p),std::sin(p),std::sin(y)*std::cos(p)));
 }
+
+// ZealLight of ZealLighting.glsl std430 is 64 bytes per light
+struct alignas(16) GpuLight {
+    glm::vec4 positionAndType{ 0.0f };
+    glm::vec4 directionAndRange{ 0.0f, -1.0f, 0.0f, 15.0f };
+    glm::vec4 colorAndIntensity{ 1.0f };
+    glm::vec4 spotParams{ 0.98f, 0.96f, 0.0f, 0.0f };
+};
+
+// the 16 bytes of ZealLightsBuffer of ZealLighting.glsl
+struct alignas(16) GpuLightsHeader {
+    int lightCount = 0;
+    int pad0 = 0;
+    int pad1 = 0;
+    int pad2 = 0;
+};
+
 glm::mat4 EditorCamera::View() const { return glm::lookAt(position,position+Forward(),glm::vec3(0,1,0)); }
 glm::mat4 EditorCamera::Projection(float aspect) const { return glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane); }
+
 void EditorCamera::LookAt(const glm::vec3& target) {
     const auto delta=target-position;
     if (glm::length(delta)<.001f) return;
     const auto dir=glm::normalize(delta);
     yaw=glm::degrees(std::atan2(dir.z,dir.x)); pitch=glm::degrees(std::asin(std::clamp(dir.y,-1.f,1.f)));
 }
+
+CameraView EditorCamera::ToCameraView(float aspect, const glm::vec2& viewport, const glm::mat4& prevVP) const {
+    return CameraView::FromPerspective(position, Forward(), fov, aspect, nearPlane, farPlane, viewport, prevVP);
+}
+
 Renderer::Renderer(const std::filesystem::path& root) {
     glGetIntegerv(GL_MAJOR_VERSION,&capabilities.majorVersion);
     glGetIntegerv(GL_MINOR_VERSION,&capabilities.minorVersion);
@@ -96,6 +120,7 @@ Renderer::Renderer(const std::filesystem::path& root) {
         result.alphaCutoff=glGetUniformLocation(program,"alphaCutoff");
         result.skinned=glGetUniformLocation(program,"uSkinned");
         result.joints=glGetUniformLocation(program,"uJoints");
+        result.skinned = glGetUniformLocation(program, "uLodFade");
         glUseProgram(program);glUniform1i(glGetUniformLocation(program,"albedo"),0);glUseProgram(0);
         return result;
     };
@@ -136,6 +161,19 @@ Renderer::Renderer(const std::filesystem::path& root) {
     glBindVertexArray(0);
 
     glGenFramebuffers(1,&fbo); glGenTextures(1,&color); glGenTextures(1,&ids); glGenRenderbuffers(1,&depth);
+
+    cameraUbo.Create(sizeof(CameraUniformData), nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    cameraUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 0);
+
+    //Shaders to load
+    shadersRoot = root / "Shaders";
+    pbrShader.Load(shadersRoot / "StandardPBR.vert", shadersRoot / "StandardPBR.frag");
+    toonShader.Load(shadersRoot / "StandardPBR.vert", shadersRoot / "StylizedToon.frag");
+    unlitShader.Load(shadersRoot / "StandardPBR.vert", shadersRoot / "Unlit.frag");
+
+    // Pre-allocate SSBO for 64 lights (grows automatically if a scene has more)
+    lightsSsbo.Create(sizeof(GpuLightsHeader) + sizeof(GpuLight) * 64, nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    lightsSsbo.BindBase(Zeal::RHI::BufferBindTarget::Storage, 1);
 }
 Renderer::~Renderer() {
     if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
@@ -151,6 +189,89 @@ Renderer::~Renderer() {
     glDeleteProgram(gridProgram);
     glDeleteProgram(modern.program);
 }
+
+void Renderer::UploadLightsSSBO(const Scene& scene, const CameraView& cameraView) {
+    std::vector<GpuLight> gpuLights;
+    for (const GameObject& object : scene.objects) {
+        if (!object.light || !object.light->enabled || !scene.IsVisible(object.id))
+            continue;
+
+        const LightComponent& light = *object.light;
+        const glm::mat4 world = scene.WorldMatrix(object.id);
+        glm::vec3 pos = glm::vec3(world[3]);
+        glm::vec3 dir = glm::normalize(glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f));
+        if (light.followCamera) {
+            pos = cameraView.position;
+            dir = cameraView.forward;
+        }
+
+        GpuLight g;
+        g.positionAndType = glm::vec4(pos, static_cast<float>(light.type));
+        g.directionAndRange = glm::vec4(dir, light.range);
+        g.colorAndIntensity = glm::vec4(light.color, light.intensity);
+        g.spotParams = glm::vec4(
+            std::cos(glm::radians(light.innerAngle)),
+            std::cos(glm::radians(light.outerAngle)),
+            0.0f,
+            0.0f);
+        gpuLights.push_back(g);
+    }
+
+    // Fallback directional key light so empty scenes remain readable
+    if (gpuLights.empty()) {
+        GpuLight sun;
+        const glm::vec3 sunDir = glm::length(scene.lighting.position) > 0.001f
+            ? glm::normalize(-scene.lighting.position)
+            : glm::normalize(glm::vec3(0.5f, -1.0f, -0.35f));
+        sun.positionAndType = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
+        sun.directionAndRange = glm::vec4(sunDir, 1000.0f);
+        sun.colorAndIntensity = glm::vec4(1.0f, 0.98f, 0.95f, 1.8f);
+        gpuLights.push_back(sun);
+    }
+
+    const std::size_t requiredBytes = sizeof(GpuLightsHeader) + gpuLights.size() * sizeof(GpuLight);
+    if (requiredBytes > lightsSsbo.Size()) {
+        lightsSsbo.Create(requiredBytes * 2, nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    }
+
+    GpuLightsHeader header;
+    header.lightCount = static_cast<int>(gpuLights.size());
+    lightsSsbo.Update(0, sizeof(header), &header);
+    lightsSsbo.Update(sizeof(header), gpuLights.size() * sizeof(GpuLight), gpuLights.data());
+    lightsSsbo.BindBase(Zeal::RHI::BufferBindTarget::Storage, 1);
+}
+
+const Zeal::RHI::ShaderProgram* Renderer::ResolveMaterialShader(const MaterialAsset& mat, const std::filesystem::path& projectRoot) {
+    if (mat.shader == MaterialShader::StandardPBR)  return &pbrShader;
+    if (mat.shader == MaterialShader::StylizedToon) return &toonShader;
+    if (mat.shader == MaterialShader::Unlit)        return &unlitShader;
+
+    if (mat.customFragmentShader.empty())
+        return &pbrShader;
+
+    const std::filesystem::path vertPath = mat.customVertexShader.empty()
+        ? (shadersRoot / "StandardPBR.vert")
+        : (projectRoot / mat.customVertexShader);
+    const std::filesystem::path fragPath = projectRoot / mat.customFragmentShader;
+    const std::string cacheKey = vertPath.generic_string() + "|" + fragPath.generic_string();
+
+    const std::unordered_map<std::string, Zeal::RHI::ShaderProgram>::const_iterator found = customShaders.find(cacheKey);
+    if (found != customShaders.end())
+        return found->second.Valid() ? &found->second : &pbrShader;
+
+    Zeal::RHI::ShaderProgram program;
+    try {
+        program.Load(vertPath, fragPath);
+    }
+    catch (const std::exception&) {
+        program.Reset();
+    }
+    const Zeal::RHI::ShaderProgram* ptr = program.Valid() ? nullptr : &pbrShader;
+    const std::pair<std::unordered_map<std::string, Zeal::RHI::ShaderProgram>::iterator, bool> inserted =
+        customShaders.emplace(cacheKey, std::move(program));
+    return ptr ? ptr : &inserted.first->second;
+}
+
 void Renderer::Resize(int w,int h) {
     GLint limit=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
     w=std::clamp(w,1,std::min(limit,4096)); h=std::clamp(h,1,std::min(limit,4096));
@@ -171,27 +292,64 @@ void Renderer::Resize(int w,int h) {
     if(!complete) throw std::runtime_error("Could not create the 3D viewport.");
     width=w; height=h;
 }
-void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid,
-                    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes) {
-    if(!width||!height) return;
-    glBindFramebuffer(GL_FRAMEBUFFER,fbo); glViewport(0,0,width,height);
+void Renderer::Draw(const Scene& scene, AssetManager& assets, const EditorCamera& camera, uint32_t selected, bool grid,
+    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes) {
+    if (!width || !height) return;
+    const float aspect = static_cast<float>(width) / static_cast<float>(height);
+    const CameraView view = camera.ToCameraView(aspect, glm::vec2(width, height), prevViewProjection);
+
+    Draw(scene, assets, view, selected, grid, skinPalettes);
+}
+
+void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& cameraView, uint32_t selected, bool grid,
+    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes) {
+    if (!width || !height) return;
+
+    // Upload shared ZealCamera UBO once for all shaders (binding = 0)
+    const CameraUniformData camUbo = CameraUniformData::FromView(cameraView, Time::ElapsedTime());
+    cameraUbo.Update(0, sizeof(camUbo), &camUbo);
+    cameraUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 0);
+    prevViewProjection = cameraView.viewProjection;
+    UploadLightsSSBO(scene, cameraView);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, width, height);
     glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
     glDisable(GL_CULL_FACE);
-    glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
-    const float background[]={scene.lighting.background.x,scene.lighting.background.y,scene.lighting.background.z,1.f},one=1.f; const GLuint zero[4]={0,0,0,0};
-    glClearBufferfv(GL_COLOR,0,background); glClearBufferuiv(GL_COLOR,1,zero); glClearBufferfv(GL_DEPTH,0,&one);
-    const auto view=camera.View(); const auto projection=camera.Projection(static_cast<float>(width)/height);
-    if(grid) {
-        glUseProgram(gridProgram); const auto vp=projection*view;
-        glUniformMatrix4fv(glGetUniformLocation(gridProgram,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-        glBindVertexArray(gridVao); glDrawArrays(GL_LINES,0,gridCount); glBindVertexArray(0);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    const float background[] = { scene.lighting.background.x, scene.lighting.background.y, scene.lighting.background.z, 1.f }, one = 1.f;
+    const GLuint zero[4] = { 0, 0, 0, 0 };
+    glClearBufferfv(GL_COLOR, 0, background); glClearBufferuiv(GL_COLOR, 1, zero); glClearBufferfv(GL_DEPTH, 0, &one);
+
+    const auto& view = cameraView.view;
+    const auto& projection = cameraView.projection;
+    if (grid)
+    {
+        glUseProgram(gridProgram);
+        glUniformMatrix4fv(glGetUniformLocation(gridProgram, "viewProjection"), 1, GL_FALSE, glm::value_ptr(cameraView.viewProjection));
+        glBindVertexArray(gridVao); glDrawArrays(GL_LINES, 0, gridCount); glBindVertexArray(0);
     }
-    const auto& pipeline=modern;
+    const auto& pipeline = modern;
     glUseProgram(pipeline.program);
-    glUniform3fv(pipeline.light,1,glm::value_ptr(scene.lighting.position));
-    glUniformMatrix4fv(pipeline.view,1,GL_FALSE,glm::value_ptr(view));
-    glUniformMatrix4fv(pipeline.projection,1,GL_FALSE,glm::value_ptr(projection)); glActiveTexture(GL_TEXTURE0);
+    glUniform3fv(pipeline.light, 1, glm::value_ptr(scene.lighting.position));
+    glActiveTexture(GL_TEXTURE0);
     std::array<glm::mat4, kMaxSkinJoints> jointBuffer{};
+
+    struct RenderItem {
+        const GpuMesh* mesh = nullptr;
+        std::size_t lodIndex = 0;
+        std::size_t subMeshIndex = 0;
+        glm::mat4 model{ 1.0f };
+        uint32_t objectId = 0;
+        float lodFade = 0.0f;
+        float distanceSq = 0.0f;
+        bool selectedOutline = false;
+        MaterialAsset material;
+    };
+    std::vector<RenderItem> opaqueQueue;
+    std::vector<RenderItem> cutoutQueue;
+    std::vector<RenderItem> transparentQueue;
+
     for(const auto& object : scene.objects) {
         if(!scene.IsVisible(object.id))continue;
         if(!object.doubleSided){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
@@ -200,20 +358,72 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
         auto rotation=object.transform;rotation.position=glm::vec3(0);rotation.scale=glm::vec3(1);
         const auto rotationMatrix=rotation.Matrix();
 
-        // Static OBJ mesh pass
-        if(!object.mesh.empty() && object.meshVisible) {
-            const Model& mesh=assets.GetModel(object.mesh);
-            if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,0);
-            glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
-            glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
-            glUniform1f(pipeline.emission,object.emission);
-            glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
-            glUniform4fv(pipeline.tint,1,glm::value_ptr(object.color)); glUniform1ui(pipeline.id,object.id);
-            glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.texture,true)); mesh.Render();
-            if(object.id==selected&&scene.view.highlightSelection) {
-                glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
-                glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); mesh.Render();
-                glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+        // Queue static mesh submeshes by material RenderQueue (Opaque / AlphaCutout / Transparent)
+        if (!object.mesh.empty() && object.meshVisible) {
+            if (const GpuMesh* gpuMesh = assets.GetGpuMesh(object.mesh)) {
+                const glm::vec3 worldCenter = glm::vec3(model * glm::vec4(gpuMesh->BoundsCenter(), 1.0f));
+                const float maxScale = std::max({
+                    glm::length(glm::vec3(model[0])),
+                    glm::length(glm::vec3(model[1])),
+                    glm::length(glm::vec3(model[2])),
+                    0.001f
+                    });
+                const float worldRadius = gpuMesh->BoundsRadius() * maxScale;
+                const LodSelection lodSel = SelectLodForCamera(
+                    gpuMesh->Lods(), worldCenter, worldRadius, cameraView.position, cameraView.fovDegrees);
+                const glm::vec3 toCam = worldCenter - cameraView.position;
+                const float distSq = glm::dot(toCam, toCam);
+                const bool isSelected = (object.id == selected && scene.view.highlightSelection);
+
+                std::size_t lodCountToDraw = 1;
+                std::size_t drawLods[2] = { lodSel.primaryLod, lodSel.secondaryLod };
+                float drawFades[2] = { 0.0f, 0.0f };
+                if (lodSel.blend > 0.001f && lodSel.secondaryLod != lodSel.primaryLod) {
+                    lodCountToDraw = 2;
+                    drawFades[0] = lodSel.blend;
+                    drawFades[1] = -lodSel.blend;
+                }
+
+                for (std::size_t p = 0; p < lodCountToDraw; ++p) {
+                    const std::size_t lodIdx = drawLods[p];
+                    const std::vector<SubMesh>& subs = gpuMesh->Lods()[lodIdx].submeshes;
+                    for (std::size_t s = 0; s < subs.size(); ++s) {
+                        const std::uint32_t slot = subs[s].materialSlot;
+                        MaterialAsset mat;
+                        const MaterialAsset* loadedMat = (slot < object.materials.size() && !object.materials[slot].empty())
+                            ? assets.GetMaterial(object.materials[slot]) : nullptr;
+                        if (loadedMat) {
+                            mat = *loadedMat;
+                        }
+                        else {
+                            mat.shader = MaterialShader::StandardPBR;
+                            mat.albedoColor = object.color;
+                            mat.albedoMap = object.texture;
+                            mat.doubleSided = object.doubleSided;
+                            mat.alphaCutoff = object.alphaCutoff;
+                            mat.emissiveColor = glm::vec3(object.color);
+                            mat.emissiveIntensity = object.emission;
+                            mat.queue = (object.color.a < 0.999f) ? RenderQueue::Transparent
+                                : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
+                                : RenderQueue::Opaque;
+                        }
+
+                        RenderItem item;
+                        item.mesh = gpuMesh;
+                        item.lodIndex = lodIdx;
+                        item.subMeshIndex = s;
+                        item.model = model;
+                        item.objectId = object.id;
+                        item.lodFade = drawFades[p];
+                        item.distanceSq = distSq;
+                        item.selectedOutline = (isSelected && p == 0);
+                        item.material = std::move(mat);
+
+                        if (item.material.queue == RenderQueue::Transparent)      transparentQueue.push_back(std::move(item));
+                        else if (item.material.queue == RenderQueue::AlphaCutout) cutoutQueue.push_back(std::move(item));
+                        else opaqueQueue.push_back(std::move(item));
+                    }
+                }
             }
         }
 
@@ -247,6 +457,93 @@ void Renderer::Draw(const Scene& scene,AssetManager& assets,const EditorCamera& 
             }
         }
     }
+    //Ends for scene.objects
+
+
+    const glm::vec3 ambientSky = glm::max(scene.lighting.background * 0.65f + glm::vec3(0.18f), glm::vec3(0.12f));
+    const glm::vec3 ambientGround = glm::vec3(0.08f, 0.07f, 0.07f);
+
+    const auto drawQueue = [&](const std::vector<RenderItem>& queue, bool isTransparent) {
+        if (queue.empty()) return;
+        if (isTransparent) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+        }
+        else {
+            glDisable(GL_BLEND);
+            glDepthMask(GL_TRUE);
+        }
+
+        for (const RenderItem& item : queue) {
+            const MaterialAsset& mat = item.material;
+            if (mat.doubleSided) glDisable(GL_CULL_FACE);
+            else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+
+            const Zeal::RHI::ShaderProgram* shader = ResolveMaterialShader(mat, assets.Root());
+            shader->Bind();
+            shader->SetMat4("uModel", item.model);
+            shader->SetVec4("uAlbedoColor", mat.albedoColor);
+            shader->SetVec3("uEmissiveColor", mat.emissiveColor);
+            shader->SetFloat("uMetallic", mat.metallic);
+            shader->SetFloat("uRoughness", mat.roughness);
+            shader->SetFloat("uAoStrength", mat.aoStrength);
+            shader->SetFloat("uNormalScale", mat.normalScale);
+            shader->SetFloat("uEmissiveIntensity", mat.emissiveIntensity);
+            shader->SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
+            shader->SetInt("uHasNormalMap", mat.normalMap.empty() ? 0 : 1);
+            shader->SetInt("uToonSteps", mat.toonSteps);
+            shader->SetFloat("uToonSmoothness", mat.toonSmoothness);
+            shader->SetVec3("uRimColor", mat.rimColor);
+            shader->SetFloat("uRimStrength", mat.rimStrength);
+            shader->SetFloat("uLodFade", item.lodFade);
+            shader->SetUInt("uObjectId", item.objectId);
+            shader->SetVec3("uAmbientSky", ambientSky);
+            shader->SetVec3("uAmbientGround", ambientGround);
+
+            shader->SetInt("uAlbedoMap", 0);
+            shader->SetInt("uNormalMap", 1);
+            shader->SetInt("uMetallicRoughnessMap", 2);
+            shader->SetInt("uAoMap", 3);
+            shader->SetInt("uEmissiveMap", 4);
+
+            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
+            glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.normalMap, false));
+            glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.metallicRoughnessMap, false));
+            glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.aoMap, false));
+            glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.emissiveMap, true));
+
+            item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
+
+            if (item.selectedOutline) {
+                unlitShader.Bind();
+                unlitShader.SetMat4("uModel", item.model);
+                unlitShader.SetVec4("uAlbedoColor", glm::vec4(1.0f, 0.64f, 0.20f, 1.0f));
+                unlitShader.SetFloat("uEmissiveIntensity", 0.0f);
+                unlitShader.SetFloat("uAlphaCutoff", 0.0f);
+                unlitShader.SetFloat("uLodFade", 0.0f);
+                unlitShader.SetUInt("uObjectId", item.objectId);
+                unlitShader.SetInt("uAlbedoMap", 0);
+                glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, assets.GetTexture("", true));
+                glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+                glEnable(GL_POLYGON_OFFSET_LINE);
+                glPolygonOffset(-1.0f, -1.0f);
+                item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
+                glDisable(GL_POLYGON_OFFSET_LINE);
+                glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            }
+        }
+        };
+
+    drawQueue(opaqueQueue, false);
+    drawQueue(cutoutQueue, false);
+    std::sort(transparentQueue.begin(), transparentQueue.end(),
+        [](const RenderItem& a, const RenderItem& b) { return a.distanceSq > b.distanceSq; });
+    drawQueue(transparentQueue, true);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glActiveTexture(GL_TEXTURE0);
+
 
     // Render queued Debug::Draw* lines (Pass 1: depth-tested, Pass 2: always on top)
     const std::vector<DebugLine>& debugLines = Debug::GetDrawLines();
@@ -390,9 +687,15 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
     glClearBufferfv(GL_COLOR, 0, clearColor);
     glClearBufferfv(GL_DEPTH, 0, &clearDepth);
 
-    const Model& mesh = assets.GetModel(meshKey);
-    const glm::vec3 bMin = mesh.Min();
-    const glm::vec3 bMax = mesh.Max();
+    const GpuMesh* gpuMesh = assets.GetGpuMesh(meshKey);
+    if (!gpuMesh) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteTextures(1, &tex);
+        return 0;
+    }
+    const glm::vec3 bMin = gpuMesh->BoundsMin();
+    const glm::vec3 bMax = gpuMesh->BoundsMax();
+
     const glm::vec3 center = (bMin + bMax) * 0.5f;
     const glm::vec3 extents = bMax - bMin;
     const float radius = std::max(0.15f, glm::length(extents) * 0.5f);
@@ -403,8 +706,11 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
     const float dist = (radius / std::sin(glm::radians(fov * 0.5f))) * 1.18f;
     const glm::vec3 camPos = center + camDir * dist;
 
-    const glm::mat4 view = glm::lookAt(camPos, center, glm::vec3(0.0f, 1.0f, 0.0f));
-    const glm::mat4 proj = glm::perspective(glm::radians(fov), 1.0f, std::max(0.01f, radius * 0.02f), dist + radius * 4.0f);
+    const CameraView thumbCam = CameraView::FromPerspective(
+        camPos, center - camPos, fov, 1.0f, std::max(0.01f, radius * 0.02f), dist + radius * 4.0f, glm::vec2(size, size));
+    const CameraUniformData thumbUbo = CameraUniformData::FromView(thumbCam, 0.0f);
+    cameraUbo.Update(0, sizeof(thumbUbo), &thumbUbo);
+    cameraUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 0);
     const glm::mat4 model(1.0f);
 
     std::string resolvedTex = textureKey;
@@ -414,9 +720,8 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
 
     glUseProgram(modern.program);
     if (modern.skinned >= 0) glUniform1i(modern.skinned, 0);
+    if (modern.lodFade >= 0) glUniform1f(modern.lodFade, 0.0f);
     glUniformMatrix4fv(modern.model, 1, GL_FALSE, glm::value_ptr(model));
-    glUniformMatrix4fv(modern.view, 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(modern.projection, 1, GL_FALSE, glm::value_ptr(proj));
     glUniform4fv(modern.tint, 1, glm::value_ptr(tint));
     glUniform1f(modern.emission, 0.0f);
     glUniform1f(modern.alphaCutoff, 0.05f);
@@ -424,7 +729,7 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
     glUniform1i(modern.unlit, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, assets.GetTexture(resolvedTex, true));
-    mesh.Render();
+    gpuMesh->DrawLod(0);
 
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);

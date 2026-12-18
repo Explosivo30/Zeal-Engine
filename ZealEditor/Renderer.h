@@ -1,6 +1,9 @@
 #pragma once
 #include "Assets.h"
 #include "Scene.h"
+#include "CameraView.h"
+#include "RHI.h"
+
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -28,6 +31,7 @@ struct EditorCamera {
     glm::mat4 View() const;
     glm::mat4 Projection(float aspect) const;
     void LookAt(const glm::vec3& target);
+    CameraView ToCameraView(float aspect, const glm::vec2& viewport, const glm::mat4& prevVP = glm::mat4(1.0f)) const;
 };
 
 class Renderer {
@@ -37,8 +41,13 @@ public:
     Renderer(const Renderer&)=delete;
     Renderer& operator=(const Renderer&)=delete;
     void Resize(int w,int h);
+
     void Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid,
               const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr);
+
+    void Draw(const Scene& scene, AssetManager& assets, const CameraView& cameraView, uint32_t selected, bool grid,
+
+        const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr);
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -54,10 +63,22 @@ private:
     struct Pipeline {
         GLuint program=0;
         GLint model=-1,view=-1,projection=-1,tint=-1,id=-1,unlit=-1,rotation=-1,light=-1,emission=-1,alphaCutoff=-1;
-        GLint skinned=-1,joints=-1;
+        GLint skinned=-1,joints=-1, lodFade = -1;
     };
     GraphicsCapabilities capabilities;
     Pipeline modern;
+    Zeal::RHI::GpuBuffer cameraUbo;
+    glm::mat4 prevViewProjection{ 1.0f };
+    std::filesystem::path shadersRoot;
+    Zeal::RHI::GpuBuffer lightsSsbo;
+    Zeal::RHI::ShaderProgram pbrShader;
+    Zeal::RHI::ShaderProgram toonShader;
+    Zeal::RHI::ShaderProgram unlitShader;
+    std::unordered_map<std::string, Zeal::RHI::ShaderProgram> customShaders;
+
+    void UploadLightsSSBO(const Scene& scene, const CameraView& cameraView);
+    const Zeal::RHI::ShaderProgram* ResolveMaterialShader(const MaterialAsset& mat, const std::filesystem::path& projectRoot);
+
     GLuint gridProgram=0,fbo=0,color=0,ids=0,depth=0,gridVao=0,gridVbo=0, debugLineVao=0, debugLineVbo=0;
     GLuint thumbFbo=0,thumbDepth=0;
     int width=0,height=0,gridCount=0,thumbSize=0;

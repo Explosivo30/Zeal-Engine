@@ -224,6 +224,7 @@ private:
     void ColliderInspector(GameObject& object);
     void RigidBodyInspector(GameObject& object);
     void SkinnedMeshInspector(GameObject& object);
+    void MaterialsInspector(GameObject& object);
     void AnimatorInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
     void UpdateEditSkinPalettes();

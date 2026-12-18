@@ -8,6 +8,10 @@
 #include "../EngineRuntimeZeal/AssetRegistry.h"
 #include "../EngineRuntimeZeal/SceneManager.h"
 #include "../EngineRuntimeZeal/Animation.h"
+#include "../EngineRuntimeZeal/CameraView.h"
+#include "../EngineRuntimeZeal/RHI.h"
+#include "../EngineRuntimeZeal/Mesh.h"
+#include "../EngineRuntimeZeal/Material.h"
 
 #include "Assets.h"
 #include "CollabCommand.h"
@@ -1054,6 +1058,276 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
             "AnimatorComponent round-tripped");
     }
 
+    void TestCameraViewAndRhiTypes()
+    {
+        // Focal length (mm) <-> vertical FOV (deg) round-trip for standard cinema lenses
+        const float lenses[] = { 24.0f, 35.0f, 50.0f, 85.0f };
+        for (float mm : lenses)
+        {
+            const float fov = FocalLengthToFovDegrees(mm);
+            const float back = FovDegreesToFocalLength(fov);
+            Require(std::fabs(back - mm) < 0.001f, "FocalLength <-> FOV round-trip matches");
+        }
+
+        // CameraView + std140 CameraUniformData packing
+        CameraView cam = CameraView::FromPerspective(
+            glm::vec3(3.0f, 5.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+            50.0f, 16.0f / 9.0f, 0.1f, 500.0f, glm::vec2(1920.0f, 1080.0f));
+        cam.focusDistance = 12.5f;
+        cam.aperture = 1.8f;
+        cam.jitter = glm::vec2(0.25f, -0.25f);
+
+        const CameraUniformData ubo = CameraUniformData::FromView(cam, 4.5f);
+        Require(sizeof(CameraUniformData) == 384, "CameraUniformData std140 size is 384 bytes");
+        Require(std::fabs(ubo.positionAndNear.x - 3.0f) < 0.001f && std::fabs(ubo.positionAndNear.w - 0.1f) < 0.001f,
+            "positionAndNear packed accurately");
+        Require(std::fabs(ubo.forwardAndFar.z + 1.0f) < 0.001f && std::fabs(ubo.forwardAndFar.w - 500.0f) < 0.001f,
+            "forwardAndFar packed accurately");
+        Require(std::fabs(ubo.viewportAndJitter.x - 1920.0f) < 0.001f && std::fabs(ubo.viewportAndJitter.z - 0.25f) < 0.001f,
+            "viewportAndJitter packed accurately");
+        Require(std::fabs(ubo.lensParams.y - 12.5f) < 0.001f && std::fabs(ubo.lensParams.w - 4.5f) < 0.001f,
+            "lensParams packed accurately");
+
+        const glm::mat4 identityCheck = ubo.invViewProjection * ubo.viewProjection;
+        Require(std::fabs(identityCheck[0][0] - 1.0f) < 0.001f && std::fabs(identityCheck[3][3] - 1.0f) < 0.001f,
+            "invViewProjection is true inverse of viewProjection");
+
+        // RHI RAII default-constructed & move safety without a GL context
+        Zeal::RHI::GpuBuffer bufA;
+        Require(!bufA.Valid() && bufA.Size() == 0, "Default GpuBuffer is empty");
+        Zeal::RHI::GpuBuffer bufB(std::move(bufA));
+        Require(!bufB.Valid(), "Moved empty GpuBuffer remains invalid");
+
+        Zeal::RHI::Texture2D tex;
+        Zeal::RHI::Cubemap cube;
+        Zeal::RHI::Framebuffer fbo;
+        Zeal::RHI::ShaderProgram prog;
+        Zeal::RHI::ComputeShader comp;
+        Require(!tex.Valid() && !cube.Valid() && !fbo.Valid() && !prog.Valid() && !comp.Valid(),
+            "Default RHI handles are invalid and destruct cleanly without GL");
+    }
+
+    void TestGltfStaticMeshAndTangents(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir);
+
+        // Build a static glTF 2.0 + .bin with 2 materials ("Wood", "Metal"), 2 nodes (node 1 translated +5 in X), and NO tangents
+        std::vector<uint8_t> bin;
+        auto appendBytes = [&](const void* data, std::size_t size) -> std::size_t {
+            while (bin.size() % 4 != 0) bin.push_back(0);
+            const std::size_t offset = bin.size();
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            bin.insert(bin.end(), bytes, bytes + size);
+            return offset;
+        };
+
+        const float positions[9] = { 0.0f, 0.0f, 0.0f,  2.0f, 0.0f, 0.0f,  0.0f, 2.0f, 0.0f };
+        const std::size_t posOff = appendBytes(positions, sizeof(positions));
+
+        const float normals[9] = { 0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f };
+        const std::size_t normOff = appendBytes(normals, sizeof(normals));
+
+        const float uvs[6] = { 0.0f, 0.0f,  1.0f, 0.0f,  0.0f, 1.0f };
+        const std::size_t uvOff = appendBytes(uvs, sizeof(uvs));
+
+        const uint16_t indices[3] = { 0, 1, 2 };
+        const std::size_t idxOff = appendBytes(indices, sizeof(indices));
+
+        {
+            std::ofstream out(dir / "prop.bin", std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+            Require(static_cast<bool>(out), "Write prop.bin");
+        }
+
+        const nlohmann::json gltf = {
+            {"asset", {{"version", "2.0"}}},
+            {"buffers", {{{"uri", "prop.bin"}, {"byteLength", bin.size()}}}},
+            {"bufferViews", {
+                {{"buffer", 0}, {"byteOffset", posOff},  {"byteLength", sizeof(positions)}},
+                {{"buffer", 0}, {"byteOffset", normOff}, {"byteLength", sizeof(normals)}},
+                {{"buffer", 0}, {"byteOffset", uvOff},   {"byteLength", sizeof(uvs)}},
+                {{"buffer", 0}, {"byteOffset", idxOff},  {"byteLength", sizeof(indices)}}
+            }},
+            {"accessors", {
+                {{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}, {"min", {0, 0, 0}}, {"max", {2, 2, 0}}},
+                {{"bufferView", 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+                {{"bufferView", 2}, {"componentType", 5126}, {"count", 3}, {"type", "VEC2"}},
+                {{"bufferView", 3}, {"componentType", 5123}, {"count", 3}, {"type", "SCALAR"}}
+            }},
+            {"materials", {
+                {{"name", "Wood"}},
+                {{"name", "Metal"}}
+            }},
+            {"meshes", {
+                {{"name", "Base"}, {"primitives", {{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}, {"material", 0}}}}},
+                {{"name", "Cap"},  {"primitives", {{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}, {"material", 1}}}}}
+            }},
+            {"nodes", {
+                {{"name", "BaseNode"}, {"mesh", 0}, {"translation", {0.0f, 0.0f, 0.0f}}},
+                {{"name", "CapNode"},  {"mesh", 1}, {"translation", {5.0f, 0.0f, 0.0f}}}
+            }},
+            {"scenes", {{{"nodes", {0, 1}}}}},
+            {"scene", 0}
+        };
+
+        const std::filesystem::path gltfPath = dir / "prop.gltf";
+        {
+            std::ofstream out(gltfPath);
+            out << gltf.dump(2);
+            Require(static_cast<bool>(out), "Write prop.gltf");
+        }
+
+        const MeshAsset asset = LoadGltfMeshAsset(gltfPath);
+        Require(asset.vertices.size() == 6 && asset.indices.size() == 6, "Loaded 2 primitives (6 verts, 6 indices)");
+        Require(asset.lods.size() == 1 && asset.lods[0].submeshes.size() == 2, "LOD0 has 2 multi-material submeshes");
+        Require(asset.materialNames.size() == 2 && asset.materialNames[0] == "Wood" && asset.materialNames[1] == "Metal",
+            "Preserved Wood and Metal material slots");
+        Require(asset.lods[0].submeshes[0].materialSlot == 0 && asset.lods[0].submeshes[1].materialSlot == 1,
+            "Submeshes bound to distinct material slots");
+        Require(asset.lods[0].submeshes[1].baseVertex == 3, "Second submesh uses baseVertex = 3");
+
+        // Verify node world transform applied (CapNode shifted +5 on X, so max X = 7)
+        Require(std::fabs(asset.boundsMin.x - 0.0f) < 0.001f && std::fabs(asset.boundsMax.x - 7.0f) < 0.001f,
+            "Node world transform reflected in bounds");
+        Require(asset.boundsRadius > 3.5f, "Bounding sphere covers shifted geometry");
+
+        // Verify computed tangents are unit-length, orthogonal to normal, and have valid handedness (+1/-1)
+        for (const MeshVertex& v : asset.vertices)
+        {
+            const glm::vec3 t(v.tangent);
+            Require(std::fabs(glm::length(t) - 1.0f) < 0.001f, "Tangent is unit length");
+            Require(std::fabs(glm::dot(t, v.normal)) < 0.001f, "Tangent is orthogonal to normal");
+            Require(std::fabs(std::fabs(v.tangent.w) - 1.0f) < 0.001f, "Tangent w stores +/-1 bitangent handedness");
+        }
+
+        // Verify OBJ Vertex -> MeshAsset bridge
+        std::vector<Vertex> tri = {
+            {{0, 0, 0}, {0, 0}, {0, 0, 1}},
+            {{1, 0, 0}, {1, 0}, {0, 0, 1}},
+            {{0, 1, 0}, {0, 1}, {0, 0, 1}}
+        };
+        const MeshAsset fromObj = BuildMeshAssetFromVertices(tri, "TestObj");
+        Require(fromObj.lods.size() == 1 && fromObj.lods[0].submeshes.size() == 1 && fromObj.vertices.size() == 3,
+            "BuildMeshAssetFromVertices creates indexed LOD0 MeshAsset with tangents");
+    }
+
+    void TestAutoLodsAndDitherSelection()
+    {
+        // Build a 16x16 subdivided planar grid (512 triangles) so meshoptimizer can simplify cleanly
+        MeshAsset grid;
+        const int side = 16;
+        for (int z = 0; z <= side; ++z)
+        {
+            for (int x = 0; x <= side; ++x)
+            {
+                MeshVertex v;
+                const float fx = static_cast<float>(x) / static_cast<float>(side) * 2.0f - 1.0f;
+                const float fz = static_cast<float>(z) / static_cast<float>(side) * 2.0f - 1.0f;
+                v.position = glm::vec3(fx, 0.05f * std::sin(fx * 3.14f) * std::cos(fz * 3.14f), fz);
+                v.uv = glm::vec2(static_cast<float>(x) / static_cast<float>(side), static_cast<float>(z) / static_cast<float>(side));
+                v.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                grid.vertices.push_back(v);
+            }
+        }
+        for (int z = 0; z < side; ++z)
+        {
+            for (int x = 0; x < side; ++x)
+            {
+                const std::uint32_t i0 = static_cast<std::uint32_t>(z * (side + 1) + x);
+                const std::uint32_t i1 = i0 + 1;
+                const std::uint32_t i2 = i0 + static_cast<std::uint32_t>(side + 1);
+                const std::uint32_t i3 = i2 + 1;
+                grid.indices.push_back(i0); grid.indices.push_back(i2); grid.indices.push_back(i1);
+                grid.indices.push_back(i1); grid.indices.push_back(i2); grid.indices.push_back(i3);
+            }
+        }
+        SubMesh sub;
+        sub.indexOffset = 0;
+        sub.indexCount = static_cast<std::uint32_t>(grid.indices.size());
+        sub.baseVertex = 0;
+        sub.materialSlot = 0;
+        sub.name = "Grid";
+        MeshLod lod0;
+        lod0.submeshes.push_back(sub);
+        grid.lods.push_back(lod0);
+        grid.materialNames.push_back("Grid");
+        ComputeMeshTangents(grid);
+        ComputeMeshBounds(grid);
+
+        GenerateMeshLods(grid);
+        Require(grid.lods.size() == 3, "GenerateMeshLods produced LOD0, LOD1, LOD2");
+
+        const std::uint32_t c0 = grid.lods[0].submeshes[0].indexCount;
+        const std::uint32_t c1 = grid.lods[1].submeshes[0].indexCount;
+        const std::uint32_t c2 = grid.lods[2].submeshes[0].indexCount;
+        Require(c0 == 512 * 3, "LOD0 kept full 512 triangles");
+        Require(c1 < c0 && c2 < c1, "Triangle count strictly decreases from LOD0 -> LOD1 -> LOD2");
+
+        // Camera close -> LOD0 (no fade), medium -> LOD1, far -> LOD2
+        const LodSelection nearSel = SelectLodForCamera(grid.lods, glm::vec3(0.0f), 1.0f, glm::vec3(0.0f, 0.0f, 2.0f), 60.0f);
+        Require(nearSel.primaryLod == 0 && nearSel.blend == 0.0f, "Close camera selects LOD0 without fade");
+
+        const LodSelection midSel = SelectLodForCamera(grid.lods, glm::vec3(0.0f), 1.0f, glm::vec3(0.0f, 0.0f, 7.0f), 60.0f);
+        Require(midSel.primaryLod == 1, "Medium distance camera selects LOD1");
+
+        const LodSelection farSel = SelectLodForCamera(grid.lods, glm::vec3(0.0f), 1.0f, glm::vec3(0.0f, 0.0f, 25.0f), 60.0f);
+        Require(farSel.primaryLod == 2 && farSel.blend == 0.0f, "Far camera selects LOD2");
+
+        // Transition band just above LOD1 threshold (0.35): screenFraction ~ 0.38 -> dither cross-fade 0 -> 1
+        const float halfTan = std::tan(glm::radians(30.0f));
+        const float transitionDist = 1.0f / (0.38f * halfTan);
+        const LodSelection fadeSel = SelectLodForCamera(grid.lods, glm::vec3(0.0f), 1.0f, glm::vec3(0.0f, 0.0f, transitionDist), 60.0f);
+        Require(fadeSel.primaryLod == 0 && fadeSel.secondaryLod == 1 && fadeSel.blend > 0.0f && fadeSel.blend < 1.0f,
+            "Transition band produces smooth dither blend between LOD0 and LOD1");
+    }
+
+    void TestMaterialAssetAndSceneSlots(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir / "Assets" / "Materials");
+
+        // Save a StylizedToon material with extreme values to verify clamping on load
+        MaterialAsset toon;
+        toon.name = "HeroToon";
+        toon.shader = MaterialShader::StylizedToon;
+        toon.queue = RenderQueue::AlphaCutout;
+        toon.albedoColor = glm::vec4(0.2f, 0.6f, 0.9f, 0.85f);
+        toon.albedoMap = "Assets/Textures/hero.png";
+        toon.metallic = 1.5f;   // should clamp to 1.0
+        toon.roughness = 0.0f;  // should clamp to 0.04 (avoid GGX div-by-zero)
+        toon.toonSteps = 4;
+        toon.toonSmoothness = 0.1f;
+        toon.rimColor = glm::vec3(1.0f, 0.8f, 0.4f);
+        toon.rimStrength = 0.75f;
+        toon.alphaCutoff = 0.4f;
+        toon.doubleSided = true;
+
+        const std::filesystem::path matPath = dir / "Assets" / "Materials" / "HeroToon.zealmat";
+        toon.Save(matPath);
+        const MaterialAsset loaded = MaterialAsset::Load(matPath);
+
+        Require(loaded.name == "HeroToon", "Material name round-tripped");
+        Require(loaded.shader == MaterialShader::StylizedToon, "MaterialShader::StylizedToon round-tripped");
+        Require(loaded.queue == RenderQueue::AlphaCutout, "RenderQueue::AlphaCutout round-tripped");
+        Require(std::fabs(loaded.metallic - 1.0f) < 0.001f, "Metallic clamped to 1.0");
+        Require(std::fabs(loaded.roughness - 0.04f) < 0.001f, "Roughness clamped to 0.04 minimum");
+        Require(loaded.toonSteps == 4 && std::fabs(loaded.rimStrength - 0.75f) < 0.001f, "Toon properties round-tripped");
+        Require(loaded.doubleSided && std::fabs(loaded.alphaCutoff - 0.4f) < 0.001f, "Queue & culling flags round-tripped");
+
+        // Verify GameObject::materials multi-slot round-trip in Scene JSON
+        Scene s;
+        GameObject prop;
+        prop.name = "Chest";
+        prop.materials = { "Assets/Materials/Wood.zealmat", "Assets/Materials/Metal.zealmat" };
+        s.Add(prop);
+        const std::filesystem::path sceneFile = dir / "mat_scene.zealscene";
+        s.Save(sceneFile);
+        const Scene loadedScene = Scene::Load(sceneFile);
+        Require(loadedScene.objects.size() == 1 && loadedScene.objects[0].materials.size() == 2,
+            "GameObject multi-material slot array persisted");
+        Require(loadedScene.objects[0].materials[1] == "Assets/Materials/Metal.zealmat",
+            "Second material slot matches");
+    }
+
 }
 //End of namespace
 
@@ -1094,7 +1368,11 @@ int main() {
         {"Debug Draw Geometry & Lifetimes", [&] { TestDebugDraw(); }},
         {"SceneManager Async Load & DontDestroyOnLoad", [&] { TestSceneManagerAsyncAndDontDestroy(tempRoot / "scenemanager"); }},
         {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }},
-        {"glTF Skeletal Animation, CrossFade, TimeChannels & Serialization", [&] { TestSkeletalAnimationGltf(tempRoot / "gltf_anim"); }}
+        {"glTF Skeletal Animation, CrossFade, TimeChannels & Serialization", [&] { TestSkeletalAnimationGltf(tempRoot / "gltf_anim"); }},
+        {"CameraView, Cinema Lenses (mm), std140 UBO & RHI RAII", [&] { TestCameraViewAndRhiTypes(); }},
+        {"glTF Static Multi-Material MeshAsset, Tangents & Bounds", [&] { TestGltfStaticMeshAndTangents(tempRoot / "gltf_static"); }},
+        {"Auto-LODs (meshoptimizer) & Dither LOD Selection", [&] { TestAutoLodsAndDitherSelection(); }},
+        {"Materials (.zealmat) PBR/Toon/Custom & Scene Slots", [&] { TestMaterialAssetAndSceneSlots(tempRoot / "materials"); }}
     };
 
     int passed = 0;

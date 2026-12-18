@@ -134,6 +134,25 @@ else()
 endif()
 set_target_properties(zeal_imgui PROPERTIES FOLDER "Dependencies")
 
+# --- meshoptimizer (Auto-LODs & vertex cache optimization, MIT) ---
+add_library(zeal_meshoptimizer STATIC
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src/allocator.cpp"
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src/indexgenerator.cpp"
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src/overdrawoptimizer.cpp"
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src/simplifier.cpp"
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src/vcacheoptimizer.cpp"
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src/vfetchoptimizer.cpp"
+)
+target_include_directories(zeal_meshoptimizer PUBLIC
+    "${ZEAL_DEPS_DIR}/meshoptimizer/src"
+)
+if(MSVC)
+    target_compile_options(zeal_meshoptimizer PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(zeal_meshoptimizer PRIVATE -w)
+endif()
+set_target_properties(zeal_meshoptimizer PROPERTIES FOLDER "Dependencies")
+
 # ------------------------------------------------------------------------------
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
@@ -145,6 +164,8 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
     EngineRuntimeZeal/Input.cpp
+    EngineRuntimeZeal/Material.cpp
+    EngineRuntimeZeal/Mesh.cpp
     EngineRuntimeZeal/Model.cpp
     EngineRuntimeZeal/Platform.cpp
     EngineRuntimeZeal/PhysicsWorld.cpp
@@ -169,6 +190,8 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/EngineExport.h
     EngineRuntimeZeal/Input.h
     EngineRuntimeZeal/InputState.h
+    EngineRuntimeZeal/Material.h
+    EngineRuntimeZeal/Mesh.h
     EngineRuntimeZeal/Model.h
     EngineRuntimeZeal/Platform.h
     EngineRuntimeZeal/PhysicsWorld.h
@@ -205,7 +228,7 @@ target_include_directories(EngineRuntimeZeal PRIVATE
 )
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
 target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
-target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt)
+target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer)
 
 if(WIN32)
     target_compile_definitions(EngineRuntimeZeal PRIVATE
@@ -278,10 +301,24 @@ set(ZEAL_EDITOR_HEADERS
 
 set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/Color.glsl
+    ZealEditor/Shaders/Decal.frag
+    ZealEditor/Shaders/Decal.vert
+    ZealEditor/Shaders/DepthNormal.frag
+    ZealEditor/Shaders/DepthNormal.vert
+    ZealEditor/Shaders/Fullscreen.vert
     ZealEditor/Shaders/Grid.frag
     ZealEditor/Shaders/Grid.vert
     ZealEditor/Shaders/Scene.frag
     ZealEditor/Shaders/Scene.vert
+    ZealEditor/Shaders/SSAO.frag
+    ZealEditor/Shaders/SSAOBlur.frag
+    ZealEditor/Shaders/StandardPBR.vert
+    ZealEditor/Shaders/StandardPBR.frag
+    ZealEditor/Shaders/StylizedToon.frag
+    ZealEditor/Shaders/Unlit.frag
+    ZealEditor/Shaders/ZealCamera.glsl
+    ZealEditor/Shaders/ZealLighting.glsl
+    ZealEditor/Shaders/ZealProbes.glsl
 )
 
 add_executable(ZealEditor

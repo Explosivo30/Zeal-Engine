@@ -103,6 +103,7 @@ struct GameObject {
     uint32_t id=0,parent=0;
     std::string name,tag;
     std::string mesh="builtin:cube",texture;
+    std::vector<std::string> materials; // .zealmat asset keys indexed in Submesh::materialSlut
     Transform transform;
     std::vector<std::string> scripts;
     std::map<std::string, FloatFields> scriptFloats;

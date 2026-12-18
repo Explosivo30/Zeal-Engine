@@ -231,14 +231,89 @@ const Model& AssetManager::GetModel(const std::string& key) {
     }
     return *meshes.at("builtin:cube"); // Missing external assets never prevent editing.
 }
+
+const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
+{
+    const std::string resolved = (key == "builtin:cube") ? key : ResolveKey(key);
+    if (resolved.empty())
+        return nullptr;
+
+    const std::unordered_map<std::string, std::unique_ptr<MeshAsset>>::const_iterator found = meshAssets.find(resolved);
+    if (found != meshAssets.end())
+        return found->second.get();
+
+    if (!failedGpuMeshes.count(resolved))
+    {
+        try
+        {
+            MeshAsset loaded;
+            if (resolved == "builtin:cube")
+            {
+                loaded = BuildMeshAssetFromVertices(Cube(), "Cube");
+            }
+            else
+            {
+                const std::filesystem::path fullPath = Path(resolved);
+                const std::string ext = Lower(fullPath.extension().string());
+                if (ext == ".glb" || ext == ".gltf")
+                    loaded = LoadGltfMeshAsset(fullPath);
+                else
+                    loaded = BuildMeshAssetFromVertices(ReadOBJ(fullPath, GetNormalsMode(resolved)), fullPath.stem().string());
+            }
+
+            std::unique_ptr<MeshAsset> asset = std::make_unique<MeshAsset>(std::move(loaded));
+            GenerateMeshLods(loaded);
+            const MeshAsset* ptr = asset.get();
+            meshAssets.emplace(resolved, std::move(asset));
+            return ptr;
+        }
+        catch (const std::exception& e)
+        {
+            failedGpuMeshes.insert(resolved);
+            messages.push_back(e.what());
+        }
+    }
+    return nullptr;
+}
+
+const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
+{
+    const std::string resolved = (key == "builtin:cube") ? key : ResolveKey(key);
+    if (resolved.empty())
+        return nullptr;
+
+    const std::unordered_map<std::string, std::unique_ptr<GpuMesh>>::const_iterator found = gpuMeshes.find(resolved);
+    if (found != gpuMeshes.end())
+        return found->second.get();
+
+    const MeshAsset* asset = GetMeshAsset(resolved);
+    if (!asset)
+        return (resolved == "builtin:cube") ? nullptr : GetGpuMesh("builtin:cube");
+
+    try
+    {
+        std::unique_ptr<GpuMesh> gpu = std::make_unique<GpuMesh>();
+        gpu->Upload(*asset, false);
+        const GpuMesh* ptr = gpu.get();
+        gpuMeshes.emplace(resolved, std::move(gpu));
+        return ptr;
+    }
+    catch (const std::exception& e)
+    {
+        failedGpuMeshes.insert(resolved);
+        messages.push_back(e.what());
+        return nullptr;
+    }
+}
+
 const SkinnedModelAsset* AssetManager::GetSkinnedAsset(const std::string& key) {
     const std::string resolved = ResolveKey(key);
     if (resolved.empty()) return nullptr;
-    auto found = skinnedAssets.find(resolved);
+    const std::unordered_map<std::string, std::unique_ptr<SkinnedModelAsset>>::const_iterator found = skinnedAssets.find(resolved);
     if (found != skinnedAssets.end()) return found->second.get();
     if (!failedSkinned.count(resolved)) {
         try {
-            auto asset = std::make_unique<SkinnedModelAsset>(LoadGltfSkinnedAsset(Path(resolved)));
+            std::unique_ptr<SkinnedModelAsset> asset = std::make_unique<SkinnedModelAsset>(LoadGltfSkinnedAsset(Path(resolved)));
             const SkinnedModelAsset* ptr = asset.get();
             skinnedAssets.emplace(resolved, std::move(asset));
             return ptr;
@@ -252,12 +327,12 @@ const SkinnedModelAsset* AssetManager::GetSkinnedAsset(const std::string& key) {
 const Model* AssetManager::GetSkinnedModel(const std::string& key) {
     const std::string resolved = ResolveKey(key);
     if (resolved.empty()) return nullptr;
-    auto found = skinnedModels.find(resolved);
+    const std::unordered_map<std::string, std::unique_ptr<Model>>::const_iterator found = skinnedModels.find(resolved);
     if (found != skinnedModels.end()) return found->second.get();
     const SkinnedModelAsset* asset = GetSkinnedAsset(resolved);
     if (!asset || asset->vertices.empty()) return nullptr;
     try {
-        auto model = std::make_unique<Model>(asset->vertices, asset->indices);
+        std::unique_ptr<Model> model = std::make_unique<Model>(asset->vertices, asset->indices);
         const Model* ptr = model.get();
         skinnedModels.emplace(resolved, std::move(model));
         return ptr;
@@ -267,6 +342,42 @@ const Model* AssetManager::GetSkinnedModel(const std::string& key) {
         return nullptr;
     }
 }
+
+const MaterialAsset* AssetManager::GetMaterial(const std::string& key)
+{
+    const std::string resolved = ResolveKey(key);
+    if (resolved.empty())
+        return nullptr;
+
+    const std::unordered_map<std::string, std::unique_ptr<MaterialAsset>>::const_iterator found = materials.find(resolved);
+    if (found != materials.end())
+        return found->second.get();
+
+    if (!failedMaterials.count(resolved))
+    {
+        try
+        {
+            std::unique_ptr<MaterialAsset> mat = std::make_unique<MaterialAsset>(MaterialAsset::Load(Path(resolved)));
+            const MaterialAsset* ptr = mat.get();
+            materials.emplace(resolved, std::move(mat));
+            return ptr;
+        }
+        catch (const std::exception& e)
+        {
+            failedMaterials.insert(resolved);
+            messages.push_back(e.what());
+        }
+    }
+    return nullptr;
+}
+
+void AssetManager::ReloadMaterial(const std::string& key)
+{
+    const std::string resolved = ResolveKey(key);
+    materials.erase(resolved);
+    failedMaterials.erase(resolved);
+}
+
 GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     if(key.empty())return textures.at("");
     const auto cacheKey=std::string(sRGB?"srgb:":"raw:")+key;
@@ -307,8 +418,19 @@ void AssetManager::SetNormalsMode(const std::string& mesh,NormalsMode mode) {
     auto path=modelPath;path+=".import";
     const nlohmann::json data={{"version",1},{"normals",mode==NormalsMode::Smooth?"smooth":"preserve"}};
     Zeal::Platform::WriteFileAtomic(path, data.dump(2) + "\n");
-    meshes.erase(mesh);failedMeshes.erase(mesh);normalsModes[mesh]=mode;
+    meshes.erase(mesh);
+    failedMeshes.erase(mesh);
+    normalsModes[mesh]=mode;
+    meshes.erase(mesh); 
+    meshAssets.erase(mesh); 
+    gpuMeshes.erase(mesh); 
+    failedMeshes.erase(mesh); 
+    failedGpuMeshes.erase(mesh); 
+    normalsModes[mesh] = mode;
 }
+
+
+
 void AssetManager::Scan() {
     entries={{"builtin:cube","Cube",AssetKind::Mesh}};
     registry.Clear();
@@ -331,8 +453,9 @@ void AssetManager::Scan() {
         if (!entry.is_regular_file()) continue;
         const std::string ext=Lower(entry.path().extension().string());
         AssetKind kind;
-        if(ext==".obj" || ext==".glb" || ext==".gltf") kind=AssetKind::Mesh;
-        else if(ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".tga"||ext==".bmp") kind=AssetKind::Texture;
+        if (ext == ".obj" || ext == ".glb" || ext == ".gltf") kind = AssetKind::Mesh;
+        else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp") kind = AssetKind::Texture;
+        else if (ext == ".zealmat") kind = AssetKind::Material;
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
         else continue;
@@ -343,7 +466,11 @@ void AssetManager::Scan() {
         entries.push_back({ key, entry.path().stem().string(), kind, guid });
     }
     std::sort(entries.begin()+1,entries.end(),[](const auto& a,const auto& b){ return a.key<b.key; });
-    failedMeshes.clear(); failedSkinned.clear(); failedTextures.clear();
+    failedMeshes.clear();
+    failedSkinned.clear();
+    failedTextures.clear();
+    failedGpuMeshes.clear();
+    failedMaterials.clear();
 }
 
 std::string AssetManager::MatchingTexture(const std::string& mesh) const {

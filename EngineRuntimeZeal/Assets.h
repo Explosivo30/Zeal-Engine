@@ -1,6 +1,9 @@
 #pragma once
 #include "EngineExport.h"
 #include "Model.h"
+#include "Mesh.h"
+#include "Material.h"
+
 #include <filesystem>
 #include <atomic>
 #include <memory>
@@ -10,7 +13,7 @@
 #include <vector>
 #include "AssetRegistry.h"
 
-enum class AssetKind { Mesh, Texture, Prefab, Scene, Script };
+enum class AssetKind { Mesh, Texture, Material, Prefab, Scene, Script };
 struct AssetEntry 
 {
     std::string key, label; 
@@ -28,10 +31,14 @@ public:
     AssetManager(const AssetManager&) = delete;
     AssetManager& operator=(const AssetManager&) = delete;
     ENGINE_API const Model& GetModel(const std::string& key);
+    ENGINE_API const MeshAsset* GetMeshAsset(const std::string& key);
+    ENGINE_API const GpuMesh* GetGpuMesh(const std::string& key);
     ENGINE_API const SkinnedModelAsset* GetSkinnedAsset(const std::string& key);
     ENGINE_API const Model* GetSkinnedModel(const std::string& key);
+    ENGINE_API const MaterialAsset* GetMaterial(const std::string& key);
+    ENGINE_API void ReloadMaterial(const std::string& key);
     ENGINE_API GLuint GetTexture(const std::string& key,bool sRGB=true);
-    // Decode on a worker; PumpLoading uploads at most one resource on the GL thread.
+    // Decode on a worker; PumpLoading uploads at most one resource on the GL thread
     ENGINE_API void Preload(const std::vector<std::string>& meshes,const std::vector<std::string>& textures,bool sRGB);
     ENGINE_API void PumpLoading();
     ENGINE_API void CancelLoading();
@@ -58,10 +65,14 @@ private:
     std::filesystem::path root;
     std::vector<AssetEntry> entries;
     std::unordered_map<std::string,std::unique_ptr<Model>> meshes;
+    std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshAssets;
+    std::unordered_map<std::string, std::unique_ptr<GpuMesh>> gpuMeshes;
     std::unordered_map<std::string,std::unique_ptr<SkinnedModelAsset>> skinnedAssets;
     std::unordered_map<std::string,std::unique_ptr<Model>> skinnedModels;
+    std::unordered_map<std::string, std::unique_ptr<MaterialAsset>> materials;
     std::unordered_map<std::string,GLuint> textures;
     std::unordered_map<std::string,NormalsMode> normalsModes;
-    std::unordered_set<std::string> failedMeshes, failedSkinned, failedTextures;
+    std::unordered_set<std::string> failedMeshes, failedGpuMeshes, failedSkinned, failedTextures, failedMaterials;
+
     AssetRegistry registry;
 };
