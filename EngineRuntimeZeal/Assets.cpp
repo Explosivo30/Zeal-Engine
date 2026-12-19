@@ -203,31 +203,40 @@ void AssetManager::PumpLoading() {
     }
 }
 AssetManager::AssetManager(std::filesystem::path base) : root(std::move(base)) {
-    meshes.emplace("builtin:cube",std::make_unique<Model>(Cube()));
-    const unsigned char white[]={255,255,255,255};
-    textures.emplace("",UploadTexture(1,1,white,false));
+    if (glGenVertexArrays != nullptr && glGenTextures != nullptr) {
+        meshes.emplace("builtin:cube", std::make_unique<Model>(Cube()));
+        const unsigned char white[] = {255, 255, 255, 255};
+        textures.emplace("", UploadTexture(1, 1, white, false));
+    }
     Scan();
 }
 AssetManager::~AssetManager() {
     CancelLoading();
-    for (const auto& pair : textures) glDeleteTextures(1,&pair.second);
+    if (glDeleteTextures != nullptr) {
+        for (const std::pair<const std::string, GLuint>& pair : textures) {
+            glDeleteTextures(1, &pair.second);
+        }
+    }
 }
 
 std::filesystem::path AssetManager::Path(const std::string& key) const {
     const std::string resolvedKey = registry.ResolveKey(key);
-    const std::filesystem::path relative(key);
+    const std::filesystem::path relative(resolvedKey);
     if (relative.is_absolute() || relative.has_root_name()) throw std::runtime_error("The path must be relative to the project folder.");
-    for (const auto& part : relative) if (part=="..") throw std::runtime_error("Path is outside the project folder.");
+    for (const std::filesystem::path& part : relative) if (part=="..") throw std::runtime_error("Path is outside the project folder.");
     return root/relative;
 }
 const Model& AssetManager::GetModel(const std::string& key) {
-    auto found=meshes.find(key);
-    if (found!=meshes.end()) return *found->second;
-    if (!failedMeshes.count(key)) {
+    const std::string resolved = (key == "builtin:cube" || key.empty()) ? key : ResolveKey(key);
+    const std::unordered_map<std::string, std::unique_ptr<Model>>::iterator found = meshes.find(resolved);
+    if (found != meshes.end()) return *found->second;
+    if (!failedMeshes.count(resolved)) {
         try {
-            auto model=std::make_unique<Model>(ReadOBJ(Path(key),GetNormalsMode(key)));
-            auto& reference=*model; meshes.emplace(key,std::move(model)); return reference;
-        } catch (const std::exception& e) { failedMeshes.insert(key); messages.push_back(e.what()); }
+            std::unique_ptr<Model> model = std::make_unique<Model>(ReadOBJ(Path(resolved), GetNormalsMode(resolved)));
+            const Model& reference = *model;
+            meshes.emplace(resolved, std::move(model));
+            return reference;
+        } catch (const std::exception& e) { failedMeshes.insert(resolved); messages.push_back(e.what()); }
     }
     return *meshes.at("builtin:cube"); // Missing external assets never prevent editing.
 }
@@ -380,15 +389,17 @@ void AssetManager::ReloadMaterial(const std::string& key)
 
 GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     if(key.empty())return textures.at("");
-    const auto cacheKey=std::string(sRGB?"srgb:":"raw:")+key;
-    auto found=textures.find(cacheKey);
-    if (found!=textures.end()) return found->second;
+    const std::string resolved = ResolveKey(key);
+    if (resolved.empty()) return textures.at("");
+    const std::string cacheKey = std::string(sRGB ? "srgb:" : "raw:") + resolved;
+    const std::unordered_map<std::string, GLuint>::iterator found = textures.find(cacheKey);
+    if (found != textures.end()) return found->second;
     if (!failedTextures.count(cacheKey)) {
         try {
             int w=0,h=0,channels=0;
-            const auto path=Path(key).string();
+            const std::string path = Path(resolved).string();
             unsigned char* pixels=stbi_load(path.c_str(),&w,&h,&channels,STBI_rgb_alpha);
-            if (!pixels) throw std::runtime_error("Could not load texture: "+key);
+            if (!pixels) throw std::runtime_error("Could not load texture: "+resolved);
             const GLuint id=UploadTexture(w,h,pixels,sRGB); stbi_image_free(pixels);
             textures.emplace(cacheKey,id); return id;
         } catch (const std::exception& e) { failedTextures.insert(cacheKey); messages.push_back(e.what()); }
@@ -396,37 +407,36 @@ GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     return textures.at("");
 }
 NormalsMode AssetManager::GetNormalsMode(const std::string& mesh) {
-    if(mesh=="builtin:cube")return NormalsMode::Preserve;
-    const auto found=normalsModes.find(mesh);
+    const std::string resolved = (mesh == "builtin:cube") ? mesh : ResolveKey(mesh);
+    if(resolved=="builtin:cube")return NormalsMode::Preserve;
+    const std::unordered_map<std::string, NormalsMode>::const_iterator found = normalsModes.find(resolved);
     if(found!=normalsModes.end())return found->second;
-    auto mode=NormalsMode::Preserve;
-    auto path=Path(mesh);path+=".import";
+    NormalsMode mode=NormalsMode::Preserve;
+    std::filesystem::path path=Path(resolved);path+=".import";
     if(std::filesystem::exists(path)) {
         std::ifstream in(path);
-        const auto data=nlohmann::json::parse(in);
+        const nlohmann::json data=nlohmann::json::parse(in);
         if(data.value("version",0)!=1)throw std::runtime_error("Unsupported import version.");
-        const auto setting=data.value("normals",std::string("preserve"));
+        const std::string setting=data.value("normals",std::string("preserve"));
         if(setting=="smooth")mode=NormalsMode::Smooth;
         else if(setting!="preserve")throw std::runtime_error("Unknown normals mode.");
     }
-    normalsModes.emplace(mesh,mode);return mode;
+    normalsModes.emplace(resolved,mode);return mode;
 }
 void AssetManager::SetNormalsMode(const std::string& mesh,NormalsMode mode) {
-    const auto modelPath=Path(mesh);
+    const std::string resolved = ResolveKey(mesh);
+    const std::filesystem::path modelPath=Path(resolved);
     if(Lower(modelPath.extension().string())!=".obj"||!std::filesystem::is_regular_file(modelPath))
         throw std::runtime_error("Select an existing OBJ model.");
-    auto path=modelPath;path+=".import";
+    std::filesystem::path path=modelPath;path+=".import";
     const nlohmann::json data={{"version",1},{"normals",mode==NormalsMode::Smooth?"smooth":"preserve"}};
     Zeal::Platform::WriteFileAtomic(path, data.dump(2) + "\n");
-    meshes.erase(mesh);
-    failedMeshes.erase(mesh);
-    normalsModes[mesh]=mode;
-    meshes.erase(mesh); 
-    meshAssets.erase(mesh); 
-    gpuMeshes.erase(mesh); 
-    failedMeshes.erase(mesh); 
-    failedGpuMeshes.erase(mesh); 
-    normalsModes[mesh] = mode;
+    meshes.erase(resolved);
+    meshAssets.erase(resolved);
+    gpuMeshes.erase(resolved);
+    failedMeshes.erase(resolved);
+    failedGpuMeshes.erase(resolved);
+    normalsModes[resolved] = mode;
 }
 
 
@@ -471,8 +481,9 @@ void AssetManager::Scan() {
 }
 
 std::string AssetManager::MatchingTexture(const std::string& mesh) const {
-    const auto stem=Lower(std::filesystem::path(mesh).stem().string());
-    for (const auto& e : entries)
+    const std::string resolved = ResolveKey(mesh);
+    const std::string stem = Lower(std::filesystem::path(resolved).stem().string());
+    for (const AssetEntry& e : entries)
         if (e.kind==AssetKind::Texture && Lower(std::filesystem::path(e.key).stem().string())==stem) return e.key;
     return "";
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets.h"
+#include "AssetField.h"
 #include "Scene.h"
 #include "ScriptFields.h"
 
@@ -13,10 +14,11 @@ class ScriptInspectorFields final : public FieldVisual
 public:
     ScriptInspectorFields(
         Scene& scene,
-        const AssetManager& assets,
+        AssetManager& assets,
         GameObject& object,
         const std::string& scriptName,
-        std::function<void()> onBeforeEdit);
+        std::function<void()> onBeforeEdit,
+        AssetFieldContext assetFieldCtx = AssetFieldContext{});
 
     void Int(const char* key, const char* label, int& value) override;
     void Float(const char* key, const char* label, float& value) override;
@@ -32,8 +34,9 @@ public:
 
 private:
     Scene& scene;
-    const AssetManager& assets;
+    AssetManager& assets;
     GameObject& object;
     std::string scriptName;
     std::function<void()> onBeforeEdit;
+    AssetFieldContext assetContext;
 };

@@ -32,34 +32,41 @@ bool TryLoadField(const GameObject& object, const std::string& scriptName, const
     return true;
 }
 
-bool MatchesAssetKind(AssetRefKind filter, AssetKind entryKind)
+AssetKind ToAssetKind(AssetRefKind filter)
 {
     switch (filter)
     {
-    case AssetRefKind::Any:     return true;
-    case AssetRefKind::Mesh:    return entryKind == AssetKind::Mesh;
-    case AssetRefKind::Texture: return entryKind == AssetKind::Texture;
-    case AssetRefKind::Prefab:  return entryKind == AssetKind::Prefab;
-    case AssetRefKind::Scene:   return entryKind == AssetKind::Scene;
-    case AssetRefKind::Script:  return entryKind == AssetKind::Script;
+    case AssetRefKind::Mesh:     return AssetKind::Mesh;
+    case AssetRefKind::Texture:  return AssetKind::Texture;
+    case AssetRefKind::Material: return AssetKind::Material;
+    case AssetRefKind::Prefab:   return AssetKind::Prefab;
+    case AssetRefKind::Scene:    return AssetKind::Scene;
+    case AssetRefKind::Script:   return AssetKind::Script;
+    case AssetRefKind::Any:      break;
     }
-    return false;
+    return AssetKind::Mesh;
 }
 
 } // namespace
 
 ScriptInspectorFields::ScriptInspectorFields(
     Scene& scene,
-    const AssetManager& assets,
+    AssetManager& assets,
     GameObject& object,
     const std::string& scriptName,
-    std::function<void()> onBeforeEdit)
+    std::function<void()> onBeforeEdit,
+    AssetFieldContext assetFieldCtx)
     : scene(scene)
     , assets(assets)
     , object(object)
     , scriptName(scriptName)
     , onBeforeEdit(std::move(onBeforeEdit))
+    , assetContext(std::move(assetFieldCtx))
 {
+    if (assetContext.assets == nullptr)
+    {
+        assetContext.assets = &assets;
+    }
 }
 
 void ScriptInspectorFields::Int(const char* key, const char* label, int& value)
@@ -397,67 +404,25 @@ void ScriptInspectorFields::Asset(const char* key, const char* label, AssetRefer
         value.key = stored.key;
     }
 
-    const std::vector<AssetEntry>& entries = assets.Entries();
-    const char* preview = "None";
-    if (!value.key.empty())
-    {
-        preview = value.key.c_str();
-        for (const AssetEntry& entry : entries)
-        {
-            if (entry.key == value.key)
-            {
-                preview = entry.label.empty() ? entry.key.c_str() : entry.label.c_str();
-                break;
-            }
-        }
-    }
-
     const char* displayLabel = (label != nullptr) ? label : key;
     ImGui::PushID(key);
-    if (ImGui::BeginCombo(displayLabel, preview))
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(displayLabel);
+    ImGui::SameLine(0.0f, 8.0f);
+
+    AssetFieldOptions opts;
+    opts.allowAnyKind = (value.kind == AssetRefKind::Any);
+    opts.allowClear = true;
+    opts.emptyLabel = "(None)";
+    std::string editedKey = value.key;
+    if (DrawAssetField("##ScriptAsset", ToAssetKind(value.kind), editedKey, assetContext, opts))
     {
-        std::string chosenKey = value.key;
-
-        if (ImGui::Selectable("None", value.key.empty()))
+        if (onBeforeEdit)
         {
-            chosenKey.clear();
+            onBeforeEdit();
         }
-        if (value.key.empty())
-        {
-            ImGui::SetItemDefaultFocus();
-        }
-
-        for (const AssetEntry& entry : entries)
-        {
-            if (!MatchesAssetKind(value.kind, entry.kind))
-            {
-                continue;
-            }
-
-            ImGui::PushID(entry.key.c_str());
-            const bool isSelected = (entry.key == value.key);
-            const char* itemLabel = entry.label.empty() ? entry.key.c_str() : entry.label.c_str();
-            if (ImGui::Selectable(itemLabel, isSelected))
-            {
-                chosenKey = entry.key;
-            }
-            if (isSelected)
-            {
-                ImGui::SetItemDefaultFocus();
-            }
-            ImGui::PopID();
-        }
-
-        if (chosenKey != value.key)
-        {
-            if (onBeforeEdit)
-            {
-                onBeforeEdit();
-            }
-            value.key = chosenKey;
-            object.scriptFields[scriptName][key] = value;
-        }
-        ImGui::EndCombo();
+        value.key = editedKey;
+        object.scriptFields[scriptName][key] = value;
     }
     ImGui::PopID();
 }

@@ -1,0 +1,260 @@
+#include "../Editor.h"
+#include "EditorPanel.h"
+#include "EditorPanelHelpers.h"
+#include "../RebelUI.h"
+#include "../ScriptInspector.h"
+#include "../ViewportInput.h"
+#include "../../EngineRuntimeZeal/Debug.h"
+#include "../../EngineRuntimeZeal/EngineAPI.h"
+#include "../../EngineRuntimeZeal/Platform.h"
+#include "../../EngineRuntimeZeal/SceneManager.h"
+#include "../../EngineRuntimeZeal/ZealTime.h"
+
+#include <GLFW/glfw3.h>
+#include <imgui_internal.h>
+#include <gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+
+using namespace ZealEditorUtil;
+void Editor::DrawSceneSettingsPanel(bool* pOpen) {
+    using namespace ZealUI;
+    const std::string title = PanelTitle("Scene Settings", "Ajustes de Escena", "SceneSettings");
+    ImGui::Begin(title.c_str(), pOpen);
+    SceneSettings();
+    ImGui::End();
+}
+
+void Editor::SceneSettings() {
+    using namespace ZealUI;
+    Scene& settings = playing ? playScene : scene;
+    const bool trackSceneDiff = !playing && IsInCollabSession();
+    const SceneLighting beforeLighting = settings.lighting;
+    const DayNightCycle beforeDayNight = settings.dayNight;
+
+    // Lighting Card
+    {
+        const auto card = RebelUI::BeginComponentCard("SceneLighting", TR("Lighting", "Iluminación"),
+                                                      RebelUI::Icon::Light, nullptr, true, false, false);
+        if (card.open) {
+            if (ImGui::BeginTable("##LightingProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                RebelUI::PropertyLabel(TR("Ambient Color", "Color ambiente"));
+                auto color = settings.lighting.ambientColor;
+                const bool changed =
+                    ImGui::ColorEdit3("##AmbientCol", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (changed)
+                    settings.lighting.ambientColor = color;
+
+                RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
+                float intensity = settings.lighting.ambientIntensity;
+                const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, 0.0f, 4.0f, "%.2f");
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (valueChanged && std::isfinite(intensity))
+                    settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
+
+                RebelUI::PropertyLabel(TR("Background", "Fondo"));
+                auto bg = settings.lighting.background;
+                const bool bgChanged =
+                    ImGui::ColorEdit3("##SceneBgCol", glm::value_ptr(bg), ImGuiColorEditFlags_NoInputs);
+                if (ImGui::IsItemActivated())
+                    Remember();
+                if (bgChanged)
+                    settings.lighting.background = bg;
+
+                ImGui::EndTable();
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
+    // Day/Night Cycle Card
+    {
+        bool cycle = settings.dayNight.enabled;
+        const auto card = RebelUI::BeginComponentCard("DayNightCard", TR("Day / Night Cycle", "Ciclo Día / Noche"),
+                                                      RebelUI::Icon::World, &cycle, true, false, false);
+        if (card.toggledEnabled) {
+            Scene candidate = settings;
+            candidate.dayNight.enabled = cycle;
+            try {
+                candidate.ValidateHierarchy();
+                candidate.UpdateDayNight(0);
+                Remember();
+                settings = std::move(candidate);
+            } catch (const std::exception& e) {
+                Log(e.what());
+            }
+        }
+        if (card.open) {
+            if (settings.dayNight.enabled) {
+                if (ImGui::BeginTable("##CycleProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                    ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                    RebelUI::PropertyLabel(TR("Sun Angle", "Ángulo solar"));
+                    float angle = settings.dayNight.angle;
+                    const bool moved = ImGui::SliderFloat("##Hora", &angle, 0.0f, 360.0f, "%.0f deg");
+                    if (ImGui::IsItemActivated())
+                        Remember();
+                    if (moved && std::isfinite(angle)) {
+                        settings.dayNight.angle = angle;
+                        settings.UpdateDayNight(0);
+                    }
+
+                    RebelUI::PropertyLabel(TR("Duration", "Duración"));
+                    float duration = settings.dayNight.duration;
+                    const bool durationChanged =
+                        ImGui::DragFloat("##CycleDur", &duration, 0.5f, 0.1f, 10000.0f, "%.1f s");
+                    if (ImGui::IsItemActivated())
+                        Remember();
+                    if (durationChanged && std::isfinite(duration))
+                        settings.dayNight.duration = std::clamp(duration, 0.1f, 10000.0f);
+
+                    ImGui::EndTable();
+                }
+                ImGui::Spacing();
+                const float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
+                if (RebelUI::Button(TR("Day", "Día"), {btnW, 24.0f}, RebelUI::Kind::Secondary)) {
+                    Remember();
+                    settings.dayNight.angle = 0;
+                    settings.UpdateDayNight(0);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (RebelUI::Button(TR("Sunset", "Atardecer"), {btnW, 24.0f}, RebelUI::Kind::Secondary)) {
+                    Remember();
+                    settings.dayNight.angle = 80;
+                    settings.UpdateDayNight(0);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (RebelUI::Button(TR("Night", "Noche"), {btnW, 24.0f}, RebelUI::Kind::Secondary)) {
+                    Remember();
+                    settings.dayNight.angle = 180;
+                    settings.UpdateDayNight(0);
+                }
+                ImGui::Spacing();
+                ImGui::TextDisabled("%s", TR("Play animates the cycle. Stop restores the scene.",
+                                             "Play anima el ciclo. Stop restaura la escena."));
+            } else {
+                ImGui::TextDisabled("%s", TR("Enable the checkbox above to animate sun & moon.",
+                                             "Activa la casilla superior para animar sol y luna."));
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
+    // Scene Save / Quick Info Card
+    {
+        const auto card = RebelUI::BeginComponentCard("SceneInfoCard", TR("Scene File", "Archivo de Escena"),
+                                                      RebelUI::Icon::Scene, nullptr, true, false, false);
+        if (card.open) {
+            if (ImGui::BeginTable("##SceneFileProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                RebelUI::PropertyLabel(TR("Scene Name", "Nombre"));
+                ImGui::InputText("##SceneSettingsName", sceneName, sizeof(sceneName));
+
+                RebelUI::PropertyLabel(TR("Grid", "Rejilla"));
+                bool grid = settings.view.showGrid;
+                if (RebelUI::ToggleSwitch("##SceneGridToggle", &grid)) {
+                    Remember();
+                    settings.view.showGrid = grid;
+                }
+
+                RebelUI::PropertyLabel(TR("Wire Selection", "Borde selección"));
+                bool hi = settings.view.highlightSelection;
+                if (RebelUI::ToggleSwitch("##SceneHiToggle", &hi)) {
+                    Remember();
+                    settings.view.highlightSelection = hi;
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Spacing();
+            if (RebelUI::Button(TR("Save Scene", "Guardar escena"), {ImGui::GetContentRegionAvail().x, 26.0f},
+                                RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) {
+                SaveScene();
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
+    // Render Pipeline (HDR/Bloom/FXAA/CSM/SSAO) + GPU Profiler Card
+    {
+        const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+            "RenderPipelineCard", TR("Render Pipeline & GPU Profiler", "Pipeline Render y Profiler GPU"),
+            RebelUI::Icon::Light, nullptr, false, false, true);
+        if (card.open) {
+            if (ImGui::BeginTable("##RenderPipeProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                RebelUI::PropertyLabel(TR("Shadows (CSM)", "Sombras (CSM)"));
+                RebelUI::ToggleSwitch("##PipeShadows", &renderer.shadowsEnabled);
+                RebelUI::PropertyLabel("SSAO");
+                RebelUI::ToggleSwitch("##PipeSSAO", &renderer.ssaoEnabled);
+                RebelUI::PropertyLabel("Skybox");
+                RebelUI::ToggleSwitch("##PipeSky", &renderer.skyboxEnabled);
+                RebelUI::PropertyLabel("Bloom (HDR)");
+                RebelUI::ToggleSwitch("##PipeBloom", &renderer.bloomEnabled);
+                RebelUI::PropertyLabel("FXAA");
+                RebelUI::ToggleSwitch("##PipeFXAA", &renderer.fxaaEnabled);
+
+                RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
+                ImGui::SetNextItemWidth(-1.0f);
+                ImGui::SliderFloat("##PipeExposure", &renderer.exposure, 0.2f, 3.0f, "%.2f");
+                if (renderer.bloomEnabled) {
+                    RebelUI::PropertyLabel("Bloom Thresh");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    ImGui::SliderFloat("##PipeBloomTh", &renderer.bloomThreshold, 0.2f, 4.0f, "%.2f");
+                    RebelUI::PropertyLabel("Bloom Int.");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    ImGui::SliderFloat("##PipeBloomInt", &renderer.bloomIntensity, 0.0f, 2.0f, "%.2f");
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Separator();
+            const RenderStats& st = renderer.Stats();
+            ImGui::Text("GPU Total: %.2f ms  |  Draw Calls: %u", st.totalGpuMs, st.drawCalls);
+            ImGui::TextDisabled("Shadows: %.2f ms | PrePass: %.2f ms | SSAO: %.2f ms", st.shadowsMs, st.prepassMs, st.ssaoMs);
+            ImGui::TextDisabled("Scene:   %.2f ms | PostFX:  %.2f ms", st.sceneMs, st.postFxMs);
+            RebelUI::EndComponentCard();
+        }
+    }
+
+    if (trackSceneDiff) {
+        const bool lightingChanged = beforeLighting.position != settings.lighting.position ||
+                                     beforeLighting.background != settings.lighting.background ||
+                                     beforeLighting.ambientColor != settings.lighting.ambientColor ||
+                                     beforeLighting.ambientIntensity != settings.lighting.ambientIntensity ||
+                                     beforeDayNight.enabled != settings.dayNight.enabled ||
+                                     beforeDayNight.angle != settings.dayNight.angle ||
+                                     beforeDayNight.duration != settings.dayNight.duration;
+        if (lightingChanged) {
+            SendSceneSnapshotToCollab();
+        }
+    }
+}
+
+
+namespace
+{
+    class SceneSettingsWindowPanel final : public EditorPanel
+    {
+    public:
+        const char* Id() const override { return "SceneSettings"; }
+        const char* Name() const override { return ZealUI::TR("Scene Settings", "Ajustes de Escena"); }
+        bool DisableDuringPlay() const override { return true; }
+        void Draw(Editor& editor, float) override { editor.DrawSceneSettingsPanel(&open); }
+    };
+}
+
+std::unique_ptr<EditorPanel> CreateSceneSettingsPanel() { return std::make_unique<SceneSettingsWindowPanel>(); }

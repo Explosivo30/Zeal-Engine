@@ -14,12 +14,16 @@
 #include "../EngineRuntimeZeal/Material.h"
 #include "../EngineRuntimeZeal/LightProbes.h"
 #include "../EngineRuntimeZeal/Particles.h"
+#include "../EngineRuntimeZeal/ComponentReflection.h"
 
+#include "ActionRegistry.h"
 #include "Assets.h"
 #include "CollabCommand.h"
 #include "CollabFrame.h"
 #include "CollabPeerBridge.h"
 #include "Component.h"
+#include "EditCommand.h"
+#include "EditorSelection.h"
 #include "Input.h"
 #include "InputState.h"
 #include "LiveScripts.h"
@@ -1466,6 +1470,181 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
             "Particle flipbook & blend mode round-tripped");
     }
 
+    void TestSelectionAndCommandHistory()
+    {
+        Scene s;
+        GameObject a;
+        a.name = "CubeA";
+        a.transform.position = glm::vec3(1.0f, 0.0f, 0.0f);
+        const uint32_t idA = s.Add(a);
+
+        GameObject b;
+        b.name = "CubeB";
+        b.transform.position = glm::vec3(2.0f, 0.0f, 0.0f);
+        const uint32_t idB = s.Add(b);
+
+        // SelectionService single, toggle, listener and invalid-id pruning
+        SelectionService sel;
+        int changeCount = 0;
+        uint32_t lastActive = 0;
+        sel.Subscribe([&](uint32_t active) {
+            ++changeCount;
+            lastActive = active;
+        });
+
+        sel.SelectSingle(idA);
+        Require(sel.Count() == 1 && sel.Active() == idA && sel.Contains(idA), "SelectSingle sets active id");
+        Require(changeCount == 1 && lastActive == idA, "Selection listener fired on SelectSingle");
+
+        sel.Toggle(idB);
+        Require(sel.Count() == 2 && sel.Active() == idB && sel.Contains(idA) && sel.Contains(idB),
+            "Toggle adds second object to multi-selection");
+
+        s.Remove(idB);
+        sel.PruneInvalid(s);
+        Require(sel.Count() == 1 && sel.Active() == idA && !sel.Contains(idB),
+            "PruneInvalid removes deleted object from selection");
+
+        // CommandHistory: continuous drag transforms merge into 1 single Undo step
+        CommandHistory history;
+        const uint64_t dragKey = CommandHistory::MakeMergeKey(idA, 1u);
+
+        Transform t0 = s.Find(idA)->transform;
+        Transform t1 = t0;
+        t1.position.x = 5.0f;
+        Transform t2 = t1;
+        t2.position.x = 12.0f;
+
+        std::vector<EditTransformCommand::Entry> step1;
+        step1.push_back({idA, t0, t1});
+        history.Execute(std::make_unique<EditTransformCommand>("Move CubeA", std::move(step1), dragKey), s);
+
+        std::vector<EditTransformCommand::Entry> step2;
+        step2.push_back({idA, t1, t2});
+        history.Execute(std::make_unique<EditTransformCommand>("Move CubeA", std::move(step2), dragKey), s);
+
+        Require(history.UndoStack().size() == 1, "Merged drag edits collapse into 1 undo step");
+        Require(history.UndoName() == "Move CubeA", "Undo step exposes human-readable name");
+        Require(std::fabs(s.Find(idA)->transform.position.x - 12.0f) < 0.001f, "Execute applied final dragged position");
+
+        Require(history.Undo(s), "Undo succeeded");
+        Require(std::fabs(s.Find(idA)->transform.position.x - 1.0f) < 0.001f,
+            "Single Undo restores original pre-drag position");
+        Require(history.CanRedo() && history.RedoName() == "Move CubeA", "Redo stack stores undone command");
+
+        Require(history.Redo(s), "Redo succeeded");
+        Require(std::fabs(s.Find(idA)->transform.position.x - 12.0f) < 0.001f, "Redo reapplies dragged position");
+
+        // ModifyObjectsCommand JSON round-trip undo/redo
+        const std::string beforeJson = Scene::EncodeObjectJson(*s.Find(idA));
+        GameObject modified = *s.Find(idA);
+        modified.name = "RenamedCubeA";
+        modified.tag = "Hero";
+        const std::string afterJson = Scene::EncodeObjectJson(modified);
+
+        std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+        deltas.push_back({idA, beforeJson, afterJson});
+        history.Execute(std::make_unique<ModifyObjectsCommand>("Rename CubeA", std::move(deltas), 0ULL), s);
+        Require(s.Find(idA)->name == "RenamedCubeA" && s.Find(idA)->tag == "Hero", "ModifyObjectsCommand executed");
+
+        Require(history.Undo(s), "ModifyObjectsCommand undone");
+        Require(s.Find(idA)->name == "CubeA" && s.Find(idA)->tag.empty(), "ModifyObjectsCommand restored original object");
+    }
+
+    void TestActionRegistryAndGuidPathResolution(const std::filesystem::path& dir)
+    {
+        // ActionRegistry: register, canRun guard, trigger, bilingual search
+        ActionRegistry actions;
+        bool allowDuplicate = false;
+        int duplicateCalls = 0;
+        actions.Register({"edit.duplicate", "Duplicate", "Duplicar", "Edit", "Ctrl+D",
+                          [&]() { return allowDuplicate; },
+                          [&]() { ++duplicateCalls; }});
+        actions.Register({"object.create_cube", "Create Cube", "Crear cubo", "GameObject", "",
+                          []() { return true; },
+                          []() {}});
+
+        Require(!actions.CanRun("edit.duplicate"), "canRun guard blocks disabled action");
+        Require(!actions.Trigger("edit.duplicate") && duplicateCalls == 0, "Disabled action does not run");
+
+        allowDuplicate = true;
+        Require(actions.CanRun("edit.duplicate"), "Enabled action reports CanRun=true");
+        Require(actions.Trigger("edit.duplicate") && duplicateCalls == 1, "Trigger invokes action callback");
+
+        const std::vector<const EditorAction*> esMatches = actions.Search("duplicar", true);
+        Require(esMatches.size() == 1 && esMatches[0]->id == "edit.duplicate", "Spanish Command Palette search works");
+        const std::vector<const EditorAction*> enMatches = actions.Search("cube", false);
+        Require(enMatches.size() == 1 && enMatches[0]->id == "object.create_cube", "English Command Palette search works");
+
+        // AssetManager::Path resolves GUIDs to the real file path on disk
+        std::filesystem::create_directories(dir / "Assets" / "Materials");
+        const std::filesystem::path matFile = dir / "Assets" / "Materials" / "Steel.zealmat";
+        MaterialAsset steel;
+        steel.name = "Steel";
+        steel.Save(matFile);
+
+        AssetManager manager(dir);
+        const std::string guid = manager.GuidFor("Assets/Materials/Steel.zealmat");
+        Require(!guid.empty(), "Scanned .zealmat received a persistent GUID");
+        const std::filesystem::path resolvedByGuid = manager.Path(guid);
+        Require(std::filesystem::equivalent(resolvedByGuid, matFile),
+            "AssetManager::Path resolves GUID directly to the file on disk");
+        const MaterialAsset* loadedByGuid = manager.GetMaterial(guid);
+        Require(loadedByGuid != nullptr && loadedByGuid->name == "Steel",
+            "AssetManager::GetMaterial loads material via GUID");
+    }
+
+    void TestComponentReflectionCopyPasteAndMultiEdit()
+    {
+        // Copy / Paste LightComponent via FieldCaptureVisitor & FieldApplyMapVisitor
+        LightComponent srcLight;
+        srcLight.type = LightType::Spot;
+        srcLight.color = glm::vec3(0.2f, 0.7f, 1.0f);
+        srcLight.intensity = 6.5f;
+        srcLight.range = 42.0f;
+        srcLight.innerAngle = 15.0f;
+        srcLight.outerAngle = 35.0f;
+        srcLight.followCamera = true;
+
+        FieldCaptureVisitor capture;
+        ReflectComponent(capture, srcLight);
+        Require(capture.captured.count("intensity") == 1 && capture.captured.count("outerAngle") == 1,
+            "FieldCaptureVisitor captured LightComponent fields");
+
+        LightComponent dstLight;
+        FieldApplyMapVisitor pasteVisitor(capture.captured);
+        ReflectComponent(pasteVisitor, dstLight);
+        Require(dstLight.type == LightType::Spot && std::fabs(dstLight.intensity - 6.5f) < 0.001f &&
+                    std::fabs(dstLight.range - 42.0f) < 0.001f && dstLight.followCamera,
+            "FieldApplyMapVisitor pasted full LightComponent state");
+
+        // Multi-object single-field edit preserves unrelated fields on sibling objects
+        LightComponent siblingLight;
+        siblingLight.type = LightType::Point;
+        siblingLight.color = glm::vec3(1.0f, 0.2f, 0.1f);
+        siblingLight.intensity = 2.0f;
+        siblingLight.range = 10.0f;
+
+        FieldApplySingleVisitor multiEdit("intensity", 9.25f);
+        ReflectComponent(multiEdit, siblingLight);
+        Require(multiEdit.Applied() && std::fabs(siblingLight.intensity - 9.25f) < 0.001f,
+            "FieldApplySingleVisitor updated target field");
+        Require(siblingLight.type == LightType::Point && std::fabs(siblingLight.color.x - 1.0f) < 0.001f &&
+                    std::fabs(siblingLight.range - 10.0f) < 0.001f,
+            "Multi-edit preserved sibling object's other fields");
+
+        // Verify DecalComponent & RigidBodyComponent reflection round-trip
+        DecalComponent decal;
+        FieldApplySingleVisitor decalTexEdit("texture", AssetReference{"Assets/Textures/scorch.png", AssetRefKind::Texture});
+        ReflectComponent(decalTexEdit, decal);
+        Require(decal.texture == "Assets/Textures/scorch.png", "Decal texture updated via FieldVisual reflection");
+
+        RigidBodyComponent rb;
+        FieldApplySingleVisitor massEdit("mass", 15.0f);
+        ReflectComponent(massEdit, rb);
+        Require(std::fabs(rb.mass - 15.0f) < 0.001f, "RigidBody mass updated via FieldVisual reflection");
+    }
+
 }
 //End of namespace
 
@@ -1513,7 +1692,10 @@ int main() {
         {"Materials (.zealmat) PBR/Toon/Custom & Scene Slots", [&] { TestMaterialAssetAndSceneSlots(tempRoot / "materials"); }},
         {"DecalComponent Projected OBB Serialization", [&] { TestDecalComponentSerialization(tempRoot / "decals"); }},
         {"LightProbes SH L2 Baking & Scene Serialization", [&] { TestLightProbesSHL2AndSerialization(tempRoot / "probes"); }},
-        {"ParticleSystem Instanced Simulation, Bursts, Flipbook & Serialization", [&] { TestParticleSystemSimulationAndSerialization(tempRoot / "particles"); }}
+        {"ParticleSystem Instanced Simulation, Bursts, Flipbook & Serialization", [&] { TestParticleSystemSimulationAndSerialization(tempRoot / "particles"); }},
+        {"SelectionService & CommandHistory (Undo/Redo/Merge)", [&] { TestSelectionAndCommandHistory(); }},
+        {"ActionRegistry (Ctrl+K) & GUID Asset Path Resolution", [&] { TestActionRegistryAndGuidPathResolution(tempRoot / "actions_guid"); }},
+        {"Component Reflection (FieldVisual Copy/Paste & Multi-Edit)", [&] { TestComponentReflectionCopyPasteAndMultiEdit(); }}
     };
 
     int passed = 0;

@@ -10,6 +10,11 @@
 #include "CollabPeerBridge.h"
 #include "CollabServer.h"
 #include "ScriptRunner.h"
+#include "ActionRegistry.h"
+#include "AssetField.h"
+#include "EditorSelection.h"
+#include "EditCommand.h"
+#include "Panels/EditorPanel.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
 
@@ -38,6 +43,16 @@ public:
     void Frame(float deltaTime);
     void Undo();
     void Redo();
+    bool CanUndo() const { return history.CanUndo() || pendingSnapshot.has_value(); }
+    bool CanRedo() const { return history.CanRedo(); }
+    SelectionService& Selection() { return selection; }
+    const SelectionService& Selection() const { return selection; }
+    CommandHistory& History() { return history; }
+    const CommandHistory& History() const { return history; }
+    ActionRegistry& Actions() { return actions; }
+    const ActionRegistry& Actions() const { return actions; }
+    AssetFieldContext MakeAssetFieldContext();
+    void PingAsset(const std::string& keyOrGuid);
     void StartPlay();
     void StopPlay();
     bool IsPlaying() const { return playing; }
@@ -52,7 +67,10 @@ public:
 
     bool HasPlayer() const { return playerController!=nullptr; }
     const PlayerController* Player() const { return playerController.get(); }
-    void Remember();
+    void Remember(const std::string& label = "Edit Scene");
+    void ExecuteCommand(std::unique_ptr<IEditCommand> command);
+    void PushExecutedCommand(std::unique_ptr<IEditCommand> command);
+    void CommitPendingSnapshot();
     uint32_t CreatePlayer();
     uint32_t AddMesh(const std::string& key,const glm::vec3& point);
     void DuplicateSelection();
@@ -78,6 +96,21 @@ public:
     bool CloseApproved() const { return closeApproved; }
     ImVec2 ViewportOrigin() const { return sceneOrigin; }
     ImVec2 ViewportSize() const { return sceneSize; }
+
+    // Extensible panel system (add future menus/windows via RegisterPanel)
+    void RegisterPanel(std::unique_ptr<EditorPanel> panel);
+    EditorPanel* FindPanel(const char* id);
+    const std::vector<std::unique_ptr<EditorPanel>>& Panels() const { return panels; }
+
+    // Panel draw entrypoints invoked by built-in EditorPanel subclasses
+    void DrawHierarchyPanel(bool* pOpen);
+    void DrawInspectorPanel(bool* pOpen);
+    void DrawSceneSettingsPanel(bool* pOpen);
+    void DrawProjectPanel(bool* pOpen);
+    void DrawConsolePanel(bool* pOpen);
+    void DrawViewportPanel(float dt);
+    void DrawHistoryPanel(bool* pOpen);
+
     Scene scene;
     EditorCamera camera;
     uint32_t selected=0;
@@ -85,7 +118,11 @@ public:
 private:
     enum class SceneChangeChoice { Save, Discard, Cancel };
     bool ResolveSceneChange(SceneChangeChoice choice);
-    struct Snapshot { Scene scene; uint32_t selected; };
+    struct PendingSnapshot {
+        Scene beforeScene;
+        std::vector<uint32_t> beforeSelection;
+        std::string label;
+    };
     struct ThumbnailEntry {
         GLuint texture = 0;
         bool owned = false;
@@ -95,7 +132,12 @@ private:
     AssetManager& assets;
     Renderer& renderer;
     std::filesystem::path engineRoot;
-    std::vector<Snapshot> undo,redo;
+    SelectionService selection;
+    CommandHistory history;
+    ActionRegistry actions;
+    bool commandPaletteOpen = false;
+    char commandPaletteFilter[128]{};
+    std::optional<PendingSnapshot> pendingSnapshot;
     Scene playScene;
     LiveScripts liveScripts;
     std::optional<LiveScripts::Stamp> loadedSources;
@@ -115,6 +157,7 @@ private:
     std::unordered_map<uint32_t, std::vector<glm::mat4>> skinPalettes;
     std::unordered_map<uint32_t, ParticleSystemRuntime> particleRuntimes;
     std::vector<ParticleRenderBatch> particleBatches;
+    std::vector<std::unique_ptr<EditorPanel>> panels;
     float physicsAccumulator = 0.0f;
     InputState scriptInput;
     GlfwInputReader inputReader;
@@ -148,7 +191,6 @@ private:
     bool consoleShowInfo = true;
     bool consoleShowWarn = true;
     bool consoleShowError = true;
-    std::vector<uint32_t> multiSelection;
     std::vector<GameObject> clipboard;
 
 
@@ -157,8 +199,11 @@ private:
     bool IsSelected(uint32_t id) const;
     std::vector<uint32_t> ActiveSelection() const;
     float snapValue=1.f;
-    int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Prefabs, 4: Scenes, 5: Scripts
+    int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Materials, 4: Prefabs, 5: Scenes, 6: Scripts
     std::string selectedAssetKey;
+    std::string pingAssetKey;
+    float pingHighlightTimer = 0.0f;
+    bool pingScrollRequested = false;
     std::unordered_map<std::string, ThumbnailEntry> thumbnails;
     CollabClient collab;
     CollabServer collabServer;
@@ -217,10 +262,7 @@ private:
     void CaptureActiveSceneThumbnail();
     void PreferencesWindow();
     void Shell();
-    void Hierarchy();
-    void Inspector();
     void SceneSettings();
-    void SceneSettingsPanel();
     void LightInspector(GameObject& object);
     void CameraInspector(GameObject& object);
     void ColliderInspector(GameObject& object);
@@ -242,11 +284,9 @@ private:
     static void OnPlaySceneLoaded(void* userData);
     uint32_t CreateLight(LightType type);
     void ToggleFlashlight();
-    void Assets();
-    void Console();
-    void Viewport(float dt);
     void FocusSelection();
     void RestoreSceneView();
+    void RegisterActions();
     void Shortcuts();
     void ReplaceScene(const std::filesystem::path& path, bool empty);
     void SceneChangeDialog();

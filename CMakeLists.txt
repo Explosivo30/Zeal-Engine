@@ -161,6 +161,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/AssetRegistry.cpp
     EngineRuntimeZeal/Assets.cpp
     EngineRuntimeZeal/Component.cpp
+    EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
     EngineRuntimeZeal/Input.cpp
@@ -187,6 +188,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Assets.h
     EngineRuntimeZeal/CameraView.h
     EngineRuntimeZeal/Component.h
+    EngineRuntimeZeal/ComponentReflection.h
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
@@ -268,12 +270,25 @@ file(GLOB_RECURSE ZEAL_EDITOR_SCRIPTS CONFIGURE_DEPENDS
 )
 
 set(ZEAL_EDITOR_SOURCES
+    ZealEditor/ActionRegistry.cpp
+    ZealEditor/ActionRegistryUI.cpp
+    ZealEditor/AssetField.cpp
     ZealEditor/CollabClient.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp
     ZealEditor/CollabServer.cpp
+    ZealEditor/ComponentInspectorDrawer.cpp
+    ZealEditor/EditCommand.cpp
     ZealEditor/Editor.cpp
+    ZealEditor/EditorSelection.cpp
+    ZealEditor/Panels/ConsolePanel.cpp
+    ZealEditor/Panels/HierarchyPanel.cpp
+    ZealEditor/Panels/HistoryPanel.cpp
+    ZealEditor/Panels/InspectorPanel.cpp
+    ZealEditor/Panels/ProjectPanel.cpp
+    ZealEditor/Panels/SceneSettingsPanel.cpp
+    ZealEditor/Panels/ViewportPanel.cpp
     ZealEditor/LightManager.cpp
     ZealEditor/LiveScripts.cpp
     ZealEditor/Physics.cpp
@@ -286,13 +301,21 @@ set(ZEAL_EDITOR_SOURCES
 )
 
 set(ZEAL_EDITOR_HEADERS
+    ZealEditor/ActionRegistry.h
+    ZealEditor/ActionRegistryUI.h
+    ZealEditor/AssetField.h
     ZealEditor/CollabClient.h
     ZealEditor/CollabCommand.h
     ZealEditor/CollabFrame.h
     ZealEditor/CollabPeerBridge.h
     ZealEditor/CollabServer.h
+    ZealEditor/ComponentInspectorDrawer.h
+    ZealEditor/EditCommand.h
     ZealEditor/Editor.h
     ZealEditor/EditorPreferences.h
+    ZealEditor/EditorSelection.h
+    ZealEditor/Panels/EditorPanel.h
+    ZealEditor/Panels/EditorPanelHelpers.h
     ZealEditor/LightManager.h
     ZealEditor/LiveScripts.h
     ZealEditor/Physics.h
@@ -431,9 +454,12 @@ enable_testing()
 set(ZEAL_TESTS_SOURCES
     ZealTests/Main.cpp
     ZealTests/PhysicsTests.cpp
+    ZealEditor/ActionRegistry.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp
+    ZealEditor/EditCommand.cpp
+    ZealEditor/EditorSelection.cpp
     ZealEditor/LiveScripts.cpp
     ZealEditor/Physics.cpp
     ZealEditor/Project.cpp
