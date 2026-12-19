@@ -113,6 +113,8 @@ private:
     PhysicsWorld physicsWorld;
     std::unordered_map<uint32_t, AnimatorInstance> animators;
     std::unordered_map<uint32_t, std::vector<glm::mat4>> skinPalettes;
+    std::unordered_map<uint32_t, ParticleSystemRuntime> particleRuntimes;
+    std::vector<ParticleRenderBatch> particleBatches;
     float physicsAccumulator = 0.0f;
     InputState scriptInput;
     GlfwInputReader inputReader;
@@ -226,8 +228,12 @@ private:
     void SkinnedMeshInspector(GameObject& object);
     void MaterialsInspector(GameObject& object);
     void AnimatorInspector(GameObject& object);
+    void DecalInspector(GameObject& object);
+    void LightProbeGroupInspector(GameObject& object);
+    void ParticleSystemInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
     void UpdateEditSkinPalettes();
+    void UpdateParticles(const Scene& targetScene, float dt);
     void DrawCollisionHelpers();
     void CapturePlayerInput();
     void ReleasePlayerInput();

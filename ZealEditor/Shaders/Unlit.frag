@@ -25,6 +25,6 @@ void main() {
 
     vec3 base = albedoSample.rgb * SRGBToLinear(uAlbedoColor.rgb);
     vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
-    color = vec4(DisplayColor(base + emissive), alpha);
+    color = vec4(base + emissive, alpha);
     pickingId = uObjectId;
 }

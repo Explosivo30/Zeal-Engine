@@ -12,6 +12,8 @@
 #include "../EngineRuntimeZeal/RHI.h"
 #include "../EngineRuntimeZeal/Mesh.h"
 #include "../EngineRuntimeZeal/Material.h"
+#include "../EngineRuntimeZeal/LightProbes.h"
+#include "../EngineRuntimeZeal/Particles.h"
 
 #include "Assets.h"
 #include "CollabCommand.h"
@@ -1328,6 +1330,142 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
             "Second material slot matches");
     }
 
+    void TestDecalComponentSerialization(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir);
+
+        Scene s;
+        GameObject bulletHole;
+        bulletHole.name = "BulletHole";
+        bulletHole.mesh.clear();
+        bulletHole.decal = DecalComponent{};
+        bulletHole.decal->texture = "Assets/Textures/bullet_hole.png";
+        bulletHole.decal->color = glm::vec4(0.9f, 0.85f, 0.8f, 1.0f);
+        bulletHole.decal->opacity = 0.85f;
+        bulletHole.decal->normalAngleFade = 0.35f;
+        bulletHole.decal->sortOrder = 5;
+        s.Add(bulletHole);
+
+        const std::filesystem::path sceneFile = dir / "decal_scene.zealscene";
+        s.Save(sceneFile);
+        const Scene loaded = Scene::Load(sceneFile);
+
+        Require(loaded.objects.size() == 1 && loaded.objects[0].decal.has_value(),
+            "DecalComponent persisted in Scene JSON");
+        const DecalComponent& dc = *loaded.objects[0].decal;
+        Require(dc.enabled && dc.texture == "Assets/Textures/bullet_hole.png", "Decal texture round-tripped");
+        Require(std::fabs(dc.opacity - 0.85f) < 0.001f && std::fabs(dc.normalAngleFade - 0.35f) < 0.001f,
+            "Decal opacity and normalAngleFade round-tripped");
+        Require(dc.sortOrder == 5, "Decal sortOrder round-tripped");
+    }
+
+    void TestLightProbesSHL2AndSerialization(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir);
+
+        // Bake a blue sky + dark warm ground probe and verify directional irradiance
+        const glm::vec3 zenith(0.15f, 0.35f, 0.90f);
+        const glm::vec3 horizon(0.45f, 0.60f, 0.85f);
+        const glm::vec3 ground(0.10f, 0.08f, 0.06f);
+        const glm::vec3 sunDir = glm::normalize(glm::vec3(0.4f, 0.85f, 0.3f));
+        const glm::vec3 sunCol(1.0f, 0.95f, 0.85f);
+
+        const SphericalHarmonicsL2 sh = SphericalHarmonicsL2::BakeSkyAndSun(zenith, horizon, ground, sunDir, sunCol);
+        const glm::vec3 upIrr = sh.Evaluate(glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::vec3 downIrr = sh.Evaluate(glm::vec3(0.0f, -1.0f, 0.0f));
+        Require(upIrr.b > upIrr.r, "Upward irradiance reflects blue sky");
+        Require(glm::length(upIrr) > glm::length(downIrr), "Sky hemisphere is brighter than ground bounce");
+
+        // Verify ProbeUniformData std140 packing
+        const ProbeUniformData ubo = ProbeUniformData::FromSH(sh, sunDir, true);
+        Require(sizeof(ProbeUniformData) == 10 * 16, "ProbeUniformData std140 size is 160 bytes");
+        Require(ubo.skyParams.w > 0.5f, "ProbeUniformData marks SH active");
+
+        // Verify LightProbeGroupComponent round-trip in Scene JSON
+        Scene s;
+        GameObject probeObj;
+        probeObj.name = "HallwayProbes";
+        probeObj.mesh.clear();
+        probeObj.lightProbeGroup = LightProbeGroupComponent{};
+        probeObj.lightProbeGroup->gridSize = glm::ivec3(3, 2, 4);
+        probeObj.lightProbeGroup->spacing = glm::vec3(5.0f, 2.5f, 5.0f);
+        probeObj.lightProbeGroup->bakedIrradiance = sh;
+        probeObj.lightProbeGroup->baked = true;
+        s.Add(probeObj);
+
+        const std::filesystem::path sceneFile = dir / "probes.zealscene";
+        s.Save(sceneFile);
+        const Scene loaded = Scene::Load(sceneFile);
+        Require(loaded.objects.size() == 1 && loaded.objects[0].lightProbeGroup.has_value(),
+            "LightProbeGroupComponent persisted in Scene JSON");
+        const LightProbeGroupComponent& lp = *loaded.objects[0].lightProbeGroup;
+        Require(lp.baked && lp.gridSize == glm::ivec3(3, 2, 4), "Probe grid & baked flag round-tripped");
+        const glm::vec3 reloadedUp = lp.bakedIrradiance.Evaluate(glm::vec3(0.0f, 1.0f, 0.0f));
+        Require(glm::length(reloadedUp - upIrr) < 0.001f, "SH L2 coefficients round-tripped accurately");
+    }
+
+    void TestParticleSystemSimulationAndSerialization(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir);
+
+        ParticleSystemComponent cfg;
+        cfg.shape = EmitterShape::Cone;
+        cfg.emissionRate = 20.0f;
+        cfg.maxParticles = 200;
+        cfg.startLifetimeMin = 0.4f;
+        cfg.startLifetimeMax = 0.5f;
+        cfg.startSpeedMin = 2.0f;
+        cfg.startSpeedMax = 2.0f;
+        cfg.gravity = -9.81f;
+        cfg.startSize = 0.4f;
+        cfg.endSize = 0.1f;
+        cfg.flipbookCols = 2;
+        cfg.flipbookRows = 2;
+        cfg.additiveBlend = false;
+        cfg.bursts.push_back(ParticleBurst{ 0.15f, 15 });
+
+        ParticleSystemRuntime rt;
+        const glm::mat4 emitterWorld(1.0f);
+
+        // Simulate 0.30s -> should spawn ~6 from rate + 15 from burst at 0.15s
+        for (int i = 0; i < 6; ++i)
+            rt.Update(cfg, emitterWorld, 0.05f);
+        Require(rt.ActiveCount() >= 20, "Emission rate + timed burst spawned expected particles");
+
+        // Build instances with back-to-front sorting for alpha blend
+        std::vector<ParticleInstanceGpu> instances;
+        rt.BuildInstances(cfg, glm::vec3(0.0f, 0.0f, 10.0f), instances);
+        Require(instances.size() == rt.ActiveCount(), "BuildInstances matches active count");
+        Require(std::fabs(instances[0].uvRect.z - 0.5f) < 0.001f && std::fabs(instances[0].uvRect.w - 0.5f) < 0.001f,
+            "Flipbook 2x2 UV scale is 0.5 x 0.5");
+
+        // Stop emitting and advance past max lifetime -> all particles expire
+        cfg.playing = false;
+        for (int i = 0; i < 15; ++i)
+            rt.Update(cfg, emitterWorld, 0.05f);
+        Require(rt.ActiveCount() == 0, "All particles expire cleanly after lifetime");
+
+        // Scene JSON round-trip
+        Scene s;
+        GameObject fx;
+        fx.name = "SparksEmitter";
+        fx.mesh.clear();
+        cfg.playing = true;
+        fx.particleSystem = cfg;
+        s.Add(fx);
+
+        const std::filesystem::path sceneFile = dir / "particles.zealscene";
+        s.Save(sceneFile);
+        const Scene loaded = Scene::Load(sceneFile);
+        Require(loaded.objects.size() == 1 && loaded.objects[0].particleSystem.has_value(),
+            "ParticleSystemComponent persisted in Scene JSON");
+        const ParticleSystemComponent& lp = *loaded.objects[0].particleSystem;
+        Require(lp.shape == EmitterShape::Cone && lp.bursts.size() == 1 && lp.bursts[0].count == 15,
+            "Particle shape & bursts round-tripped");
+        Require(lp.flipbookCols == 2 && lp.flipbookRows == 2 && !lp.additiveBlend,
+            "Particle flipbook & blend mode round-tripped");
+    }
+
 }
 //End of namespace
 
@@ -1372,7 +1510,10 @@ int main() {
         {"CameraView, Cinema Lenses (mm), std140 UBO & RHI RAII", [&] { TestCameraViewAndRhiTypes(); }},
         {"glTF Static Multi-Material MeshAsset, Tangents & Bounds", [&] { TestGltfStaticMeshAndTangents(tempRoot / "gltf_static"); }},
         {"Auto-LODs (meshoptimizer) & Dither LOD Selection", [&] { TestAutoLodsAndDitherSelection(); }},
-        {"Materials (.zealmat) PBR/Toon/Custom & Scene Slots", [&] { TestMaterialAssetAndSceneSlots(tempRoot / "materials"); }}
+        {"Materials (.zealmat) PBR/Toon/Custom & Scene Slots", [&] { TestMaterialAssetAndSceneSlots(tempRoot / "materials"); }},
+        {"DecalComponent Projected OBB Serialization", [&] { TestDecalComponentSerialization(tempRoot / "decals"); }},
+        {"LightProbes SH L2 Baking & Scene Serialization", [&] { TestLightProbesSHL2AndSerialization(tempRoot / "probes"); }},
+        {"ParticleSystem Instanced Simulation, Bursts, Flipbook & Serialization", [&] { TestParticleSystemSimulationAndSerialization(tempRoot / "particles"); }}
     };
 
     int passed = 0;

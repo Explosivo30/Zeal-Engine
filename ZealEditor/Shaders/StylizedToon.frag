@@ -27,6 +27,7 @@ uniform float uLodFade;
 uniform uint uObjectId;
 uniform vec3 uAmbientSky;
 uniform vec3 uAmbientGround;
+uniform sampler2D uSsaoMap;
 
 layout(location=0) out vec4 color;
 layout(location=1) out uint pickingId;
@@ -48,16 +49,24 @@ void main() {
     if (!gl_FrontFacing) N = -N;
 
     vec3 direct = vec3(0.0);
+    float viewDepth = -(uCamera.view * vec4(vWorldPos, 1.0)).z;
+
     for (int i = 0; i < uLightCount; ++i) {
-        direct += ZealEvalToonLight(uLights[i], vWorldPos, N, albedo, uToonSteps, uToonSmoothness);
+        vec3 L; vec3 rad;
+        ZealComputeLightVector(uLights[i], vWorldPos, L, rad);
+        int lType = int(uLights[i].positionAndType.w + 0.5);
+        float shadow = ZealEvalShadowFactor(i, lType, vWorldPos, N, L, viewDepth);
+        direct += ZealEvalToonLight(uLights[i], vWorldPos, N, albedo, uToonSteps, uToonSmoothness) * shadow;
     }
 
     vec3 V = normalize(uCamera.positionAndNear.xyz - vWorldPos);
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * uRimStrength;
     vec3 rimLight = SRGBToLinear(uRimColor) * rim;
-    vec3 ambient = ZealEvaluationAmbient(N, albedo, 1.0, uAmbientSky, uAmbientGround);
+    vec2 screenUV = gl_FragCoord.xy / max(uCamera.viewportAndJitter.xy, vec2(1.0));
+    float ssao = texture(uSsaoMap, screenUV).r;
+    vec3 ambient = ZealEvaluationAmbient(N, albedo, ssao, uAmbientSky, uAmbientGround);
     vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
 
-    color = vec4(DisplayColor(direct + ambient + rimLight + emissive), alpha);
+    color = vec4(direct + ambient + rimLight + emissive, alpha);
     pickingId = uObjectId;
 }

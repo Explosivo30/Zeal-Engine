@@ -18,6 +18,56 @@ layout(std430, binding = 1) readonly buffer ZealLightsBuffer {
     ZealLight uLights[];
 };
 
+layout(std140, binding = 2) uniform ZealShadows {
+    mat4 csmLightVP[3];
+    mat4 spotLightVP;
+    vec4 csmSplits;   // x = split0, y = split1, z = split2, w = shadowBias
+    vec4 shadowFlags; // x = hasCsm (0/1), y = hasSpotShadow (0/1), z = spotLightIndex, w = reserved
+} uShadows;
+
+uniform sampler2D uCsmMap0;
+uniform sampler2D uCsmMap1;
+uniform sampler2D uCsmMap2;
+uniform sampler2D uSpotShadowMap;
+
+float ZealSampleShadowPcf(sampler2D shadowMap, vec4 lightClipPos, float bias) {
+    vec3 proj = lightClipPos.xyz / max(lightClipPos.w, 0.0001);
+    proj = proj * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0)
+        return 1.0;
+
+    vec2 texelSize = 1.0 / vec2(textureSize(shadowMap, 0));
+    float shadow = 0.0;
+    for (int x = -2; x <= 2; ++x) {
+        for (int y = -2; y <= 2; ++y) {
+            float closest = texture(shadowMap, proj.xy + vec2(x, y) * texelSize).r;
+            shadow += (proj.z - bias <= closest) ? 1.0 : 0.0;
+        }
+    }
+    return shadow / 25.0;
+}
+
+float ZealEvalShadowFactor(int lightIndex, int lightType, vec3 worldPos, vec3 N, vec3 L, float viewDepth) {
+    float bias = max(uShadows.csmSplits.w * (1.0 - max(dot(N, L), 0.0)), uShadows.csmSplits.w * 0.25);
+    vec3 offsetPos = worldPos + N * 0.025;
+
+    if (lightType == 0 && uShadows.shadowFlags.x > 0.5) {
+        if (viewDepth < uShadows.csmSplits.x)
+            return ZealSampleShadowPcf(uCsmMap0, uShadows.csmLightVP[0] * vec4(offsetPos, 1.0), bias);
+        if (viewDepth < uShadows.csmSplits.y)
+            return ZealSampleShadowPcf(uCsmMap1, uShadows.csmLightVP[1] * vec4(offsetPos, 1.0), bias * 1.4);
+        if (viewDepth < uShadows.csmSplits.z)
+            return ZealSampleShadowPcf(uCsmMap2, uShadows.csmLightVP[2] * vec4(offsetPos, 1.0), bias * 2.2);
+        return 1.0;
+    }
+
+    if (lightType == 2 && uShadows.shadowFlags.y > 0.5 && lightIndex == int(uShadows.shadowFlags.z + 0.5)) {
+        return ZealSampleShadowPcf(uSpotShadowMap, uShadows.spotLightVP * vec4(offsetPos, 1.0), bias * 1.2);
+    }
+
+    return 1.0;
+}
+
  // Evaluates incoming light direction L and attenuated radiance for any light type
 void ZealComputeLightVector(ZealLight light, vec3 worldPos, out vec3 L, out vec3 radiance) {
     int type = int(light.positionAndType.w + 0.5);

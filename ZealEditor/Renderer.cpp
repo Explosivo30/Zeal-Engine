@@ -5,11 +5,12 @@
 #include <gtc/matrix_transform.hpp>
 #include <gtc/type_ptr.hpp>
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <random>
+#include <functional>
 
 namespace {
 std::string ShaderSource(const std::filesystem::path& path,int depth=0) {
@@ -81,6 +82,14 @@ struct alignas(16) GpuLightsHeader {
     int pad0 = 0;
     int pad1 = 0;
     int pad2 = 0;
+};
+
+// layout(std140, binding = 2) uniform ZealShadows in ZealLighting.glsl
+struct alignas(16) GpuShadowsData {
+    glm::mat4 csmLightVP[3]{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f) };
+    glm::mat4 spotLightVP{ 1.0f };
+    glm::vec4 csmSplits{ 14.0f, 45.0f, 130.0f, 0.0018f };
+    glm::vec4 shadowFlags{ 0.0f, 0.0f, -1.0f, 0.0f };
 };
 
 glm::mat4 EditorCamera::View() const { return glm::lookAt(position,position+Forward(),glm::vec3(0,1,0)); }
@@ -174,6 +183,79 @@ Renderer::Renderer(const std::filesystem::path& root) {
     // Pre-allocate SSBO for 64 lights (grows automatically if a scene has more)
     lightsSsbo.Create(sizeof(GpuLightsHeader) + sizeof(GpuLight) * 64, nullptr, Zeal::RHI::BufferUsage::Dynamic);
     lightsSsbo.BindBase(Zeal::RHI::BufferBindTarget::Storage, 1);
+
+
+    depthNormalShader.Load(shadersRoot / "DepthNormal.vert", shadersRoot / "DepthNormal.frag");
+    ssaoShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "SSAO.frag");
+    ssaoBlurShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "SSAOBlur.frag");
+    decalShader.Load(shadersRoot / "Decal.vert", shadersRoot / "Decal.frag");
+    glCreateVertexArrays(1, &fullscreenVao);
+
+    // Deterministic 16-sample hemisphere kernel concentrated closer to the origin
+    std::mt19937 rng(1337u);
+    std::uniform_real_distribution<float> dist01(0.0f, 1.0f);
+    for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
+        glm::vec3 sample(dist01(rng) * 2.0f - 1.0f, dist01(rng) * 2.0f - 1.0f, dist01(rng));
+        sample = glm::normalize(sample) * dist01(rng);
+        const float t = static_cast<float>(i) / static_cast<float>(ssaoKernel.size());
+        const float scale = 0.1f + 0.9f * (t * t);
+        ssaoKernel[i] = sample * scale;
+    }
+
+    // 4x4 random XY rotation vectors encoded in [0, 1] for SSAO hemisphere rotation
+    std::array<glm::vec4, 16> noisePixels{};
+    for (std::size_t i = 0; i < noisePixels.size(); ++i) {
+        const glm::vec3 rot = glm::normalize(glm::vec3(dist01(rng) * 2.0f - 1.0f, dist01(rng) * 2.0f - 1.0f, 0.0f));
+        noisePixels[i] = glm::vec4(rot * 0.5f + 0.5f, 1.0f);
+    }
+    ssaoNoiseTex.Create(4, 4, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::Repeat);
+    ssaoNoiseTex.Upload(noisePixels.data(), false);
+
+    shadowShader.Load(shadersRoot / "ShadowDepth.vert", shadersRoot / "ShadowDepth.frag");
+    skyboxShader.Load(shadersRoot / "Skybox.vert", shadersRoot / "Skybox.frag");
+    bloomExtractShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "BloomExtract.frag");
+    bloomBlurShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "BloomBlur.frag");
+    postProcessShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "PostProcess.frag");
+    particleShader.Load(shadersRoot / "Particle.vert", shadersRoot / "Particle.frag");
+
+    // Instanced billboard VAO (binding 1 holds ParticleInstanceGpu with divisor = 1)
+    particleInstanceVbo.Create(sizeof(ParticleInstanceGpu) * 2048, nullptr, Zeal::RHI::BufferUsage::Stream);
+    glCreateVertexArrays(1, &particleVao);
+    glVertexArrayVertexBuffer(particleVao, 1, particleInstanceVbo.Handle(), 0, sizeof(ParticleInstanceGpu));
+    glVertexArrayBindingDivisor(particleVao, 1, 1);
+
+    glEnableVertexArrayAttrib(particleVao, 1);
+    glVertexArrayAttribFormat(particleVao, 1, 4, GL_FLOAT, GL_FALSE, static_cast<GLuint>(offsetof(ParticleInstanceGpu, posAndSize)));
+    glVertexArrayAttribBinding(particleVao, 1, 1);
+
+    glEnableVertexArrayAttrib(particleVao, 2);
+    glVertexArrayAttribFormat(particleVao, 2, 4, GL_FLOAT, GL_FALSE, static_cast<GLuint>(offsetof(ParticleInstanceGpu, color)));
+    glVertexArrayAttribBinding(particleVao, 2, 1);
+
+    glEnableVertexArrayAttrib(particleVao, 3);
+    glVertexArrayAttribFormat(particleVao, 3, 4, GL_FLOAT, GL_FALSE, static_cast<GLuint>(offsetof(ParticleInstanceGpu, uvRect)));
+    glVertexArrayAttribBinding(particleVao, 3, 1);
+
+    shadowsUbo.Create(sizeof(GpuShadowsData), nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    shadowsUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 2);
+    probeUbo.Create(sizeof(ProbeUniformData), nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    probeUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 3);
+
+    const int shadowRes = 2048;
+    for (int c = 0; c < 3; ++c) {
+        csmDepthTex[c].Create(shadowRes, shadowRes, Zeal::RHI::TextureFormat::Depth24, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+        csmFbo[c].Create();
+        csmFbo[c].AttachDepth(csmDepthTex[c]);
+        csmFbo[c].SetDrawBuffers(0);
+    }
+    spotShadowTex.Create(shadowRes, shadowRes, Zeal::RHI::TextureFormat::Depth24, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+    spotShadowFbo.Create();
+    spotShadowFbo.AttachDepth(spotShadowTex);
+    spotShadowFbo.SetDrawBuffers(0);
+
+    glGenQueries(5, gpuQueries[0]);
+    glGenQueries(5, gpuQueries[1]);
+
 }
 Renderer::~Renderer() {
     if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
@@ -188,6 +270,11 @@ Renderer::~Renderer() {
     glDeleteVertexArrays(1, &debugLineVao);
     glDeleteProgram(gridProgram);
     glDeleteProgram(modern.program);
+    if (fullscreenVao) glDeleteVertexArrays(1, &fullscreenVao);
+    if (particleVao) glDeleteVertexArrays(1, &particleVao);
+
+    glDeleteQueries(5, gpuQueries[0]);
+    glDeleteQueries(5, gpuQueries[1]);
 }
 
 void Renderer::UploadLightsSSBO(const Scene& scene, const CameraView& cameraView) {
@@ -275,7 +362,9 @@ const Zeal::RHI::ShaderProgram* Renderer::ResolveMaterialShader(const MaterialAs
 void Renderer::Resize(int w,int h) {
     GLint limit=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
     w=std::clamp(w,1,std::min(limit,4096)); h=std::clamp(h,1,std::min(limit,4096));
-    if(w==width&&h==height) return;
+
+    if(w == width && h == height) return;
+
     glBindFramebuffer(GL_FRAMEBUFFER,fbo);
     glBindTexture(GL_TEXTURE_2D,color); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -290,20 +379,79 @@ void Renderer::Resize(int w,int h) {
     const bool complete=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     glBindFramebuffer(GL_FRAMEBUFFER,0); glBindTexture(GL_TEXTURE_2D,0);
     if(!complete) throw std::runtime_error("Could not create the 3D viewport.");
-    width=w; height=h;
+    width=w; 
+    height=h;
+
+    prepassNormalTex.Create(w, h, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+    prepassDepthTex.Create(w, h, Zeal::RHI::TextureFormat::Depth24, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+    prepassFbo.Create();
+    prepassFbo.AttachColor(0, prepassNormalTex);
+    prepassFbo.AttachDepth(prepassDepthTex);
+    prepassFbo.SetDrawBuffers(1);
+
+    //Create and redimensionate the 3 frame buffers prepass and ssao.
+    ssaoRawTex.Create(w, h, Zeal::RHI::TextureFormat::R8, false, Zeal::RHI::TextureFilter::Linear, Zeal::RHI::TextureWrap::ClampToEdge);
+    ssaoFbo.Create();
+    ssaoFbo.AttachColor(0, ssaoRawTex);
+    ssaoFbo.SetDrawBuffers(1);
+
+    ssaoBlurTex.Create(w, h, Zeal::RHI::TextureFormat::R8, false, Zeal::RHI::TextureFilter::Linear, Zeal::RHI::TextureWrap::ClampToEdge);
+    ssaoBlurFbo.Create();
+    ssaoBlurFbo.AttachColor(0, ssaoBlurTex);
+    ssaoBlurFbo.SetDrawBuffers(1);
+
+    // Route main viewport FBO color0 to RGBA16F HDR target; postFbo outputs final LDR into 'color'
+    hdrColorTex.Create(w, h, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Linear, Zeal::RHI::TextureWrap::ClampToEdge);
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, hdrColorTex.Handle(), 0);
+
+    postFbo.Create();
+    glNamedFramebufferTexture(postFbo.Handle(), GL_COLOR_ATTACHMENT0, color, 0);
+    postFbo.SetDrawBuffers(1);
+
+    const int bw = std::max(w / 2, 1);
+    const int bh = std::max(h / 2, 1);
+    for (int i = 0; i < 2; ++i) {
+        bloomTex[i].Create(bw, bh, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Linear, Zeal::RHI::TextureWrap::ClampToEdge);
+        bloomFbo[i].Create();
+        bloomFbo[i].AttachColor(0, bloomTex[i]);
+        bloomFbo[i].SetDrawBuffers(1);
+    }
+
 }
 void Renderer::Draw(const Scene& scene, AssetManager& assets, const EditorCamera& camera, uint32_t selected, bool grid,
-    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes) {
+    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes,
+    const std::vector<ParticleRenderBatch>* particleBatches) {
     if (!width || !height) return;
+
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const CameraView view = camera.ToCameraView(aspect, glm::vec2(width, height), prevViewProjection);
 
-    Draw(scene, assets, view, selected, grid, skinPalettes);
+    Draw(scene, assets, view, selected, grid, skinPalettes, particleBatches);
 }
 
 void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& cameraView, uint32_t selected, bool grid,
-    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes) {
+    const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes,
+    const std::vector<ParticleRenderBatch>* particleBatches) {
     if (!width || !height) return;
+
+    // Read previous frame's GPU profiler timings without stalling the CPU
+    const int readIdx = 1 - queryWriteIdx;
+    if (queryReady[readIdx]) {
+        GLuint available = 0;
+        glGetQueryObjectuiv(gpuQueries[readIdx][4], GL_QUERY_RESULT_AVAILABLE, &available);
+        if (available) {
+            GLuint64 ns[5]{};
+            for (int i = 0; i < 5; ++i)
+                glGetQueryObjectui64v(gpuQueries[readIdx][i], GL_QUERY_RESULT, &ns[i]);
+            stats.shadowsMs = static_cast<float>(ns[0]) * 1e-6f;
+            stats.prepassMs = static_cast<float>(ns[1]) * 1e-6f;
+            stats.ssaoMs = static_cast<float>(ns[2]) * 1e-6f;
+            stats.sceneMs = static_cast<float>(ns[3]) * 1e-6f;
+            stats.postFxMs = static_cast<float>(ns[4]) * 1e-6f;
+            stats.totalGpuMs = stats.shadowsMs + stats.prepassMs + stats.ssaoMs + stats.sceneMs + stats.postFxMs;
+        }
+    }
+    stats.drawCalls = 0;
 
     // Upload shared ZealCamera UBO once for all shaders (binding = 0)
     const CameraUniformData camUbo = CameraUniformData::FromView(cameraView, Time::ElapsedTime());
@@ -459,6 +607,226 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     }
     //Ends for scene.objects
 
+        // 0. Shadow Maps Pass (3 Directional CSM Cascades + 1 Primary Spot Shadow)
+    glBeginQuery(GL_TIME_ELAPSED, gpuQueries[queryWriteIdx][0]);
+    GpuShadowsData shadowsData;
+    glm::vec3 activeSunDir = glm::normalize(glm::vec3(0.5f, 0.85f, 0.35f));
+    glm::vec3 activeSunColor(1.0f, 0.96f, 0.90f);
+    if (shadowsEnabled && (!opaqueQueue.empty() || !cutoutQueue.empty())) {
+        // Find primary directional light and first spot light
+        int spotIndex = -1;
+        glm::vec3 spotPos(0.0f), spotDir(0.0f, 0.0f, -1.0f);
+        float spotRange = 15.0f, spotOuter = 25.0f;
+        int lightIdx = 0;
+        bool foundDir = false;
+        for (const GameObject& object : scene.objects) {
+            if (!object.light || !object.light->enabled || !scene.IsVisible(object.id)) continue;
+            const LightComponent& l = *object.light;
+            const glm::mat4 wMat = scene.WorldMatrix(object.id);
+            glm::vec3 pos = glm::vec3(wMat[3]);
+            glm::vec3 dir = glm::normalize(glm::mat3(wMat) * glm::vec3(0.0f, 0.0f, -1.0f));
+            if (l.followCamera) { pos = cameraView.position; dir = cameraView.forward; }
+            if (l.type == LightType::Directional && !foundDir) {
+                activeSunDir = -dir;
+                activeSunColor = l.color;
+                foundDir = true;
+            }
+            else if (l.type == LightType::Spot && spotIndex < 0) {
+                spotIndex = lightIdx;
+                spotPos = pos;
+                spotDir = dir;
+                spotRange = std::max(l.range, 1.0f);
+                spotOuter = std::clamp(l.outerAngle, 5.0f, 80.0f);
+            }
+            ++lightIdx;
+        }
+
+        const std::function<void(const Zeal::RHI::Framebuffer&, const glm::mat4&)> renderShadowMap =
+            [&](const Zeal::RHI::Framebuffer& targetFbo, const glm::mat4& lightVP) {
+                targetFbo.Bind();
+                glViewport(0, 0, 2048, 2048);
+            glDisable(GL_BLEND);
+            glEnable(GL_DEPTH_TEST);
+            glDepthMask(GL_TRUE);
+            glDepthFunc(GL_LESS);
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_FRONT); // Front-face culling reduces shadow acne
+            const float oneDepth = 1.0f;
+            glClearBufferfv(GL_DEPTH, 0, &oneDepth);
+
+            shadowShader.Bind();
+            shadowShader.SetMat4("uLightVP", lightVP);
+            shadowShader.SetInt("uAlbedoMap", 0);
+            const std::vector<RenderItem>* lists[2] = { &opaqueQueue, &cutoutQueue };
+            for (int li = 0; li < 2; ++li) {
+                for (const RenderItem& item : *lists[li]) {
+                    shadowShader.SetMat4("uModel", item.model);
+                    shadowShader.SetVec4("uAlbedoColor", item.material.albedoColor);
+                    shadowShader.SetFloat("uAlphaCutoff", item.material.queue == RenderQueue::AlphaCutout ? item.material.alphaCutoff : 0.0f);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, assets.GetTexture(item.material.albedoMap, true));
+                    item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
+                    ++stats.drawCalls;
+                }
+            }
+            };
+
+        const float radii[3] = { 12.0f, 40.0f, 120.0f };
+        const glm::vec3 lightUp = std::fabs(activeSunDir.y) > 0.98f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        for (int c = 0; c < 3; ++c) {
+            const float r = radii[c];
+            glm::vec3 center = cameraView.position + cameraView.forward * (r * 0.45f);
+            // Texel-snap cascade center in light space to eliminate shimmering sawtooth edges
+            const glm::mat4 snapView = glm::lookAt(glm::vec3(0.0f) + activeSunDir, glm::vec3(0.0f), lightUp);
+            const float texelWorldSize = (r * 2.0f) / 2048.0f;
+            glm::vec4 centerLS = snapView * glm::vec4(center, 1.0f);
+            centerLS.x = std::floor(centerLS.x / texelWorldSize) * texelWorldSize;
+            centerLS.y = std::floor(centerLS.y / texelWorldSize) * texelWorldSize;
+            center = glm::vec3(glm::inverse(snapView) * centerLS);
+
+            const glm::mat4 lightView = glm::lookAt(center + activeSunDir * (r * 2.0f), center, lightUp);
+            const glm::mat4 lightProj = glm::ortho(-r, r, -r, r, 0.5f, r * 5.0f);
+            shadowsData.csmLightVP[c] = lightProj * lightView;
+            renderShadowMap(csmFbo[c], shadowsData.csmLightVP[c]);
+        }
+        shadowsData.shadowFlags.x = 1.0f;
+
+        if (spotIndex >= 0) {
+            const glm::vec3 spotUp = std::fabs(spotDir.y) > 0.98f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::mat4 spotView = glm::lookAt(spotPos, spotPos + spotDir, spotUp);
+            const glm::mat4 spotProj = glm::perspective(glm::radians(spotOuter * 2.0f), 1.0f, 0.1f, spotRange);
+            shadowsData.spotLightVP = spotProj * spotView;
+            shadowsData.shadowFlags.y = 1.0f;
+            shadowsData.shadowFlags.z = static_cast<float>(spotIndex);
+            renderShadowMap(spotShadowFbo, shadowsData.spotLightVP);
+        }
+        glCullFace(GL_BACK);
+    }
+    shadowsUbo.Update(0, sizeof(shadowsData), &shadowsData);
+    shadowsUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 2);
+    glEndQuery(GL_TIME_ELAPSED);
+
+    glBeginQuery(GL_TIME_ELAPSED, gpuQueries[queryWriteIdx][1]);
+
+        // Depth + Normal Pre-Pass (opaque + alpha cutout)
+    if (prepassFbo.Valid()) {
+        prepassFbo.Bind();
+        glViewport(0, 0, width, height);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LESS);
+        const float zeroNormal[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+        const float clearDepth = 1.0f;
+        glClearBufferfv(GL_COLOR, 0, zeroNormal);
+        glClearBufferfv(GL_DEPTH, 0, &clearDepth);
+
+        depthNormalShader.Bind();
+        depthNormalShader.SetInt("uAlbedoMap", 0);
+        const std::vector<RenderItem>* prepassLists[2] = { &opaqueQueue, &cutoutQueue };
+        for (int listIdx = 0; listIdx < 2; ++listIdx) {
+            for (const RenderItem& item : *prepassLists[listIdx]) {
+                const MaterialAsset& mat = item.material;
+                if (mat.doubleSided) glDisable(GL_CULL_FACE);
+                else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+                depthNormalShader.SetMat4("uModel", item.model);
+                depthNormalShader.SetVec4("uAlbedoColor", mat.albedoColor);
+                depthNormalShader.SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
+                depthNormalShader.SetFloat("uLodFade", item.lodFade);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
+                item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
+            }
+        }
+    }
+
+    glEndQuery(GL_TIME_ELAPSED);
+    glBeginQuery(GL_TIME_ELAPSED, gpuQueries[queryWriteIdx][2]);
+
+
+    // SSAO + Bilateral Blur (reads prepassDepthTex & prepassNormalTex)
+    if (ssaoEnabled && ssaoFbo.Valid() && ssaoBlurFbo.Valid()) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glBindVertexArray(fullscreenVao);
+
+        ssaoFbo.Bind();
+        glViewport(0, 0, width, height);
+        ssaoShader.Bind();
+        ssaoShader.SetInt("uDepthTex", 0);
+        ssaoShader.SetInt("uNormalTex", 1);
+        ssaoShader.SetInt("uNoiseTex", 2);
+        ssaoShader.SetFloat("uRadius", ssaoRadius);
+        ssaoShader.SetFloat("uBias", ssaoBias);
+        ssaoShader.SetFloat("uPower", ssaoPower);
+        const int samplesLoc = ssaoShader.UniformLocation("uSamples");
+        if (samplesLoc >= 0) {
+            glProgramUniform3fv(ssaoShader.Handle(), samplesLoc, static_cast<GLsizei>(ssaoKernel.size()), glm::value_ptr(ssaoKernel[0]));
+        }
+        prepassDepthTex.BindUnit(0);
+        prepassNormalTex.BindUnit(1);
+        ssaoNoiseTex.BindUnit(2);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        ssaoBlurFbo.Bind();
+        ssaoBlurShader.Bind();
+        ssaoBlurShader.SetInt("uSsaoInput", 0);
+        ssaoBlurShader.SetInt("uDepthTex", 1);
+        ssaoRawTex.BindUnit(0);
+        prepassDepthTex.BindUnit(1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glBindVertexArray(0);
+        glEnable(GL_DEPTH_TEST);
+    }
+
+    glEndQuery(GL_TIME_ELAPSED);
+    glBeginQuery(GL_TIME_ELAPSED, gpuQueries[queryWriteIdx][3]);
+
+    // Restore viewport FBO and blit prepass depth when no skinned meshes wrote depth earlier
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, width, height);
+    glDepthFunc(GL_LEQUAL);
+
+    // Upload LightProbeGroup SH L2 (or sky-baked fallback) to UBO binding = 3
+    const glm::vec3 skyZenith = glm::max(scene.lighting.background * 1.4f + glm::vec3(0.06f, 0.12f, 0.24f), glm::vec3(0.04f, 0.08f, 0.18f));
+    const glm::vec3 skyHorizon = glm::max(scene.lighting.background * 1.8f + glm::vec3(0.22f, 0.26f, 0.34f), glm::vec3(0.18f, 0.22f, 0.28f));
+    const glm::vec3 skyGround(0.07f, 0.06f, 0.055f);
+
+    SphericalHarmonicsL2 activeProbe;
+    bool hasBakedProbe = false;
+    for (const GameObject& object : scene.objects) {
+        if (object.lightProbeGroup && object.lightProbeGroup->enabled && object.lightProbeGroup->baked && scene.IsVisible(object.id)) {
+            activeProbe = object.lightProbeGroup->bakedIrradiance;
+            hasBakedProbe = true;
+            break;
+        }
+    }
+    if (!hasBakedProbe) {
+        activeProbe = SphericalHarmonicsL2::BakeSkyAndSun(skyZenith, skyHorizon, skyGround, activeSunDir, activeSunColor);
+    }
+    const ProbeUniformData probeData = ProbeUniformData::FromSH(activeProbe, activeSunDir, true);
+    probeUbo.Update(0, sizeof(probeData), &probeData);
+    probeUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 3);
+
+    // Draw procedural HDR Skybox at far plane (z = 1.0)
+    if (skyboxEnabled) {
+        glDepthMask(GL_FALSE);
+        glDepthFunc(GL_LEQUAL);
+        glDisable(GL_CULL_FACE);
+        skyboxShader.Bind();
+        skyboxShader.SetVec3("uSkyZenith", skyZenith);
+        skyboxShader.SetVec3("uSkyHorizon", skyHorizon);
+        skyboxShader.SetVec3("uGroundColor", skyGround);
+        skyboxShader.SetVec3("uSunDir", activeSunDir);
+        skyboxShader.SetVec3("uSunColor", activeSunColor);
+        glBindVertexArray(fullscreenVao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+        glDepthMask(GL_TRUE);
+    }
+
 
     const glm::vec3 ambientSky = glm::max(scene.lighting.background * 0.65f + glm::vec3(0.18f), glm::vec3(0.12f));
     const glm::vec3 ambientGround = glm::vec3(0.08f, 0.07f, 0.07f);
@@ -506,14 +874,29 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             shader->SetInt("uMetallicRoughnessMap", 2);
             shader->SetInt("uAoMap", 3);
             shader->SetInt("uEmissiveMap", 4);
+            shader->SetInt("uSsaoMap", 5);
+
+            shader->SetInt("uCsmMap0", 6);
+            shader->SetInt("uCsmMap1", 7);
+            shader->SetInt("uCsmMap2", 8);
+            shader->SetInt("uSpotShadowMap", 9);
+
 
             glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
             glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.normalMap, false));
             glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.metallicRoughnessMap, false));
             glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.aoMap, false));
             glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.emissiveMap, true));
+            glActiveTexture(GL_TEXTURE5);
+            glBindTexture(GL_TEXTURE_2D, (ssaoEnabled&& ssaoBlurTex.Valid()) ? ssaoBlurTex.Handle() : assets.GetTexture("", false));
+
+            csmDepthTex[0].BindUnit(6);
+            csmDepthTex[1].BindUnit(7);
+            csmDepthTex[2].BindUnit(8);
+            spotShadowTex.BindUnit(9);
 
             item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
+            ++stats.drawCalls;
 
             if (item.selectedOutline) {
                 unlitShader.Bind();
@@ -537,9 +920,95 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
     drawQueue(opaqueQueue, false);
     drawQueue(cutoutQueue, false);
+
+    // 3. Projected Decals (OBB boxes reading prepassDepthTex & prepassNormalTex)
+    struct DecalEntry { const GameObject* obj = nullptr; glm::mat4 world{ 1.0f }; };
+    std::vector<DecalEntry> decals;
+    for (const GameObject& object : scene.objects) {
+        if (object.decal && object.decal->enabled && scene.IsVisible(object.id)) {
+            decals.push_back({ &object, scene.WorldMatrix(object.id) });
+        }
+    }
+    if (!decals.empty()) {
+        std::sort(decals.begin(), decals.end(),
+            [](const DecalEntry& a, const DecalEntry& b) { return a.obj->decal->sortOrder < b.obj->decal->sortOrder; });
+        if (const GpuMesh* unitCube = assets.GetGpuMesh("builtin:cube")) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_FRONT);     // Back-faces prevent decal from vanishing when camera is inside the box
+            glDepthFunc(GL_GREATER);  // Draw only where back-face is behind scene geometry
+
+            decalShader.Bind();
+            decalShader.SetInt("uDepthTex", 0);
+            decalShader.SetInt("uNormalTex", 1);
+            decalShader.SetInt("uDecalMap", 2);
+            prepassDepthTex.BindUnit(0);
+            prepassNormalTex.BindUnit(1);
+
+            for (const DecalEntry& d : decals) {
+                const DecalComponent& dc = *d.obj->decal;
+                const glm::vec3 worldUp = glm::normalize(glm::vec3(d.world[1]));
+                const glm::vec3 viewUp = glm::normalize(glm::mat3(cameraView.view) * worldUp);
+                decalShader.SetMat4("uModel", d.world);
+                decalShader.SetMat4("uInvModel", glm::inverse(d.world));
+                decalShader.SetVec3("uDecalUpView", viewUp);
+                decalShader.SetVec4("uColor", dc.color);
+                decalShader.SetFloat("uOpacity", dc.opacity);
+                decalShader.SetFloat("uNormalFade", dc.normalAngleFade);
+                decalShader.SetUInt("uObjectId", d.obj->id);
+                glActiveTexture(GL_TEXTURE2);
+                glBindTexture(GL_TEXTURE_2D, assets.GetTexture(dc.texture, true));
+                unitCube->DrawLod(0);
+            }
+
+            glDepthFunc(GL_LEQUAL);
+            glCullFace(GL_BACK);
+            glDisable(GL_CULL_FACE);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+    }
+
     std::sort(transparentQueue.begin(), transparentQueue.end(),
         [](const RenderItem& a, const RenderItem& b) { return a.distanceSq > b.distanceSq; });
     drawQueue(transparentQueue, true);
+
+    // Instanced particle billboards rendered in the transparent pass
+    if (particleBatches && !particleBatches->empty() && particleVao != 0) {
+        glEnable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glDepthFunc(GL_LEQUAL);
+        particleShader.Bind();
+        particleShader.SetInt("uParticleTex", 0);
+        glBindVertexArray(particleVao);
+
+        for (const ParticleRenderBatch& batch : *particleBatches) {
+            if (batch.instances.empty()) continue;
+            const std::size_t bytes = batch.instances.size() * sizeof(ParticleInstanceGpu);
+            if (bytes > particleInstanceVbo.Size()) {
+                particleInstanceVbo.Create(bytes * 2, nullptr, Zeal::RHI::BufferUsage::Stream);
+                glVertexArrayVertexBuffer(particleVao, 1, particleInstanceVbo.Handle(), 0, sizeof(ParticleInstanceGpu));
+            }
+            particleInstanceVbo.Update(0, bytes, batch.instances.data());
+
+            if (batch.additiveBlend) glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+            else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+            const bool hasTex = !batch.texture.empty();
+            particleShader.SetInt("uHasTexture", hasTex ? 1 : 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, assets.GetTexture(batch.texture, true));
+
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(batch.instances.size()));
+            ++stats.drawCalls;
+        }
+        glBindVertexArray(0);
+    }
+
+    glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glActiveTexture(GL_TEXTURE0);
@@ -586,6 +1055,65 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
         glBindVertexArray(0);
     }
+
+    glEndQuery(GL_TIME_ELAPSED);
+
+    // 4. HDR Post-Processing: Bloom Extract + Gaussian Ping-Pong + ACES ToneMap + FXAA -> 'color'
+    glBeginQuery(GL_TIME_ELAPSED, gpuQueries[queryWriteIdx][4]);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glBindVertexArray(fullscreenVao);
+
+    const int bw = std::max(width / 2, 1);
+    const int bh = std::max(height / 2, 1);
+    if (bloomEnabled && bloomFbo[0].Valid() && bloomFbo[1].Valid()) {
+        bloomFbo[0].Bind();
+        glViewport(0, 0, bw, bh);
+        bloomExtractShader.Bind();
+        bloomExtractShader.SetInt("uHdrInput", 0);
+        bloomExtractShader.SetFloat("uThreshold", bloomThreshold);
+        hdrColorTex.BindUnit(0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        bloomBlurShader.Bind();
+        bloomBlurShader.SetInt("uInputTex", 0);
+        for (int pass = 0; pass < 4; ++pass) {
+            const float step = 1.0f + static_cast<float>(pass) * 0.5f;
+            bloomFbo[1].Bind();
+            bloomBlurShader.SetVec2("uDirection", glm::vec2(step, 0.0f));
+            bloomTex[0].BindUnit(0);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+
+            bloomFbo[0].Bind();
+            bloomBlurShader.SetVec2("uDirection", glm::vec2(0.0f, step));
+            bloomTex[1].BindUnit(0);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+    }
+
+    if (postFbo.Valid()) {
+        postFbo.Bind();
+        glViewport(0, 0, width, height);
+        postProcessShader.Bind();
+        postProcessShader.SetInt("uHdrTex", 0);
+        postProcessShader.SetInt("uBloomTex", 1);
+        postProcessShader.SetFloat("uExposure", exposure);
+        postProcessShader.SetFloat("uBloomIntensity", bloomEnabled ? bloomIntensity : 0.0f);
+        postProcessShader.SetInt("uFxaaEnabled", fxaaEnabled ? 1 : 0);
+        hdrColorTex.BindUnit(0);
+        if (bloomEnabled && bloomTex[0].Valid()) bloomTex[0].BindUnit(1);
+        else { glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, assets.GetTexture("", false)); }
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
+    glBindVertexArray(0);
+    glEnable(GL_DEPTH_TEST);
+    glEndQuery(GL_TIME_ELAPSED);
+
+    queryReady[queryWriteIdx] = true;
+    queryWriteIdx = 1 - queryWriteIdx;
+
     glBindTexture(GL_TEXTURE_2D,0); glUseProgram(0); glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
 uint32_t Renderer::Pick(int x,int y) const {
@@ -624,7 +1152,7 @@ void Renderer::CaptureViewport(const std::filesystem::path& path) const {
     const int w=width,h=height;
     // Uncompressed TGA screenshot, top-left origin. Used by the executable smoke test.
     std::vector<unsigned char> rgb(static_cast<size_t>(w)*h*3);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, postFbo.Valid() ? postFbo.Handle() : fbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,w,h,GL_BGR,GL_UNSIGNED_BYTE,rgb.data()); glPixelStorei(GL_PACK_ALIGNMENT,4);
     std::ofstream out(path,std::ios::binary);
     const unsigned char header[18]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
@@ -758,7 +1286,7 @@ GLuint Renderer::CaptureViewportThumbnail(int outW, int outH) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, thumbFbo);
     glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, postFbo.Valid() ? postFbo.Handle() : fbo);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
 

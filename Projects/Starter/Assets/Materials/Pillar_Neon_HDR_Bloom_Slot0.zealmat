@@ -1,0 +1,39 @@
+{
+  "albedoColor": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "albedoMap": "",
+  "alphaCutoff": 0.5,
+  "aoMap": "",
+  "aoStrength": 1.0,
+  "customFragmentShader": "",
+  "customVertexShader": "",
+  "doubleSided": false,
+  "emissiveColor": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "emissiveIntensity": 0.0,
+  "emissiveMap": "",
+  "metallic": 0.0,
+  "metallicRoughnessMap": "",
+  "name": "Pillar_Neon_HDR_Bloom_Slot0",
+  "normalMap": "",
+  "normalScale": 1.0,
+  "queue": "Opaque",
+  "rimColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "rimStrength": 0.25,
+  "roughness": 0.5,
+  "shader": "StandardPBR",
+  "toonSmoothness": 0.05999999865889549,
+  "toonSteps": 3,
+  "version": 1
+}

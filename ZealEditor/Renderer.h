@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include <GL/glew.h>
+#include <array>
 
 struct GraphicsCapabilities {
     int majorVersion = 0;
@@ -24,6 +25,16 @@ struct GraphicsCapabilities {
     bool directStateAccess = false;
 };
 
+struct RenderStats {
+    float shadowsMs = 0.0f;
+    float prepassMs = 0.0f;
+    float ssaoMs = 0.0f;
+    float sceneMs = 0.0f;
+    float postFxMs = 0.0f;
+    float totalGpuMs = 0.0f;
+    std::uint32_t drawCalls = 0;
+};
+
 struct EditorCamera {
     glm::vec3 position{10.f,8.f,14.f};
     float yaw=-125.f, pitch=-22.f, speed=7.f, fov=55.f,nearPlane=.05f,farPlane=1000.f;
@@ -32,6 +43,12 @@ struct EditorCamera {
     glm::mat4 Projection(float aspect) const;
     void LookAt(const glm::vec3& target);
     CameraView ToCameraView(float aspect, const glm::vec2& viewport, const glm::mat4& prevVP = glm::mat4(1.0f)) const;
+};
+
+struct ParticleRenderBatch {
+    std::string texture;
+    bool additiveBlend = true;
+    std::vector<ParticleInstanceGpu> instances;
 };
 
 class Renderer {
@@ -43,11 +60,12 @@ public:
     void Resize(int w,int h);
 
     void Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid,
-              const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr);
+              const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr,
+              const std::vector<ParticleRenderBatch>* particleBatches = nullptr);
 
     void Draw(const Scene& scene, AssetManager& assets, const CameraView& cameraView, uint32_t selected, bool grid,
-
-        const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr);
+              const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr,
+              const std::vector<ParticleRenderBatch>* particleBatches = nullptr);
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -59,6 +77,21 @@ public:
                                const glm::vec4& tint, AssetManager& assets, int size = 160);
     GLuint CaptureViewportThumbnail(int outW = 160, int outH = 100);
     const GraphicsCapabilities& Capabilities() const { return capabilities; }
+
+    bool ssaoEnabled = true;
+    float ssaoRadius = 0.65f;
+    float ssaoBias = 0.025f;
+    float ssaoPower = 1.4f;
+
+    bool shadowsEnabled = true;
+    bool skyboxEnabled = true;
+    bool bloomEnabled = true;
+    bool fxaaEnabled = true;
+    float exposure = 1.0f;
+    float bloomThreshold = 1.0f;
+    float bloomIntensity = 0.35f;
+    const RenderStats& Stats() const { return stats; }
+
 private:
     struct Pipeline {
         GLuint program=0;
@@ -75,6 +108,50 @@ private:
     Zeal::RHI::ShaderProgram toonShader;
     Zeal::RHI::ShaderProgram unlitShader;
     std::unordered_map<std::string, Zeal::RHI::ShaderProgram> customShaders;
+
+    Zeal::RHI::ShaderProgram depthNormalShader;
+    Zeal::RHI::ShaderProgram ssaoShader;
+    Zeal::RHI::ShaderProgram ssaoBlurShader;
+    Zeal::RHI::ShaderProgram decalShader;
+
+    Zeal::RHI::Framebuffer prepassFbo;
+    Zeal::RHI::Texture2D prepassNormalTex;
+    Zeal::RHI::Texture2D prepassDepthTex;
+
+    Zeal::RHI::Framebuffer ssaoFbo;
+    Zeal::RHI::Texture2D ssaoRawTex;
+    Zeal::RHI::Framebuffer ssaoBlurFbo;
+    Zeal::RHI::Texture2D ssaoBlurTex;
+    Zeal::RHI::Texture2D ssaoNoiseTex;
+    std::array<glm::vec3, 16> ssaoKernel{};
+    GLuint fullscreenVao = 0;
+
+    Zeal::RHI::ShaderProgram shadowShader;
+    Zeal::RHI::ShaderProgram skyboxShader;
+    Zeal::RHI::ShaderProgram bloomExtractShader;
+    Zeal::RHI::ShaderProgram bloomBlurShader;
+    Zeal::RHI::ShaderProgram postProcessShader;
+    Zeal::RHI::ShaderProgram particleShader;
+
+    Zeal::RHI::GpuBuffer shadowsUbo;
+    Zeal::RHI::GpuBuffer probeUbo;
+    Zeal::RHI::GpuBuffer particleInstanceVbo;
+    GLuint particleVao = 0;
+
+    Zeal::RHI::Framebuffer csmFbo[3];
+    Zeal::RHI::Texture2D csmDepthTex[3];
+    Zeal::RHI::Framebuffer spotShadowFbo;
+    Zeal::RHI::Texture2D spotShadowTex;
+
+    Zeal::RHI::Texture2D hdrColorTex;
+    Zeal::RHI::Framebuffer bloomFbo[2];
+    Zeal::RHI::Texture2D bloomTex[2];
+    Zeal::RHI::Framebuffer postFbo;
+
+    GLuint gpuQueries[2][5]{};
+    int queryWriteIdx = 0;
+    bool queryReady[2]{ false, false };
+    RenderStats stats;
 
     void UploadLightsSSBO(const Scene& scene, const CameraView& cameraView);
     const Zeal::RHI::ShaderProgram* ResolveMaterialShader(const MaterialAsset& mat, const std::filesystem::path& projectRoot);

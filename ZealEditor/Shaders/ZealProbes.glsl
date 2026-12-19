@@ -1,14 +1,32 @@
-// Shared indirect lighting library hemispheric ambient now IBL ando Light Probes 
+// Shared indirect lighting library (Spherical Harmonics L2 Light Probes at binding = 3)
+layout(std140, binding = 3) uniform ZealProbeSH {
+    vec4 sh[9];       // xyz = SH L2 RGB coefficient
+    vec4 skyParams;   // xyz = sunDir, w = useSH (> 0.5 active)
+} uProbe;
 
-vec3 ZealEvaluationAmbient(vec3 N, vec3 albedo, float ao, vec3 skyColor, vec3 groundColor)
-{
-	float upFactor = N.y * 0.5 + 0.5;
-	vec3 hemi = mix(groundColor, skyColor, upFactor);
-	return albedo * hemi * ao;
+vec3 ZealSampleShL2(vec3 N) {
+    vec3 res = uProbe.sh[0].rgb * 0.282095;
+    res += uProbe.sh[1].rgb * (0.488603 * N.y);
+    res += uProbe.sh[2].rgb * (0.488603 * N.z);
+    res += uProbe.sh[3].rgb * (0.488603 * N.x);
+    res += uProbe.sh[4].rgb * (1.092548 * N.x * N.y);
+    res += uProbe.sh[5].rgb * (1.092548 * N.y * N.z);
+    res += uProbe.sh[6].rgb * (0.315392 * (3.0 * N.z * N.z - 1.0));
+    res += uProbe.sh[7].rgb * (1.092548 * N.x * N.z);
+    res += uProbe.sh[8].rgb * (0.546274 * (N.x * N.x - N.y * N.y));
+    return max(res, vec3(0.0));
+}
+
+vec3 ZealEvaluationAmbient(vec3 N, vec3 albedo, float ao, vec3 skyColor, vec3 groundColor) {
+    if (uProbe.skyParams.w > 0.5) {
+        return albedo * ZealSampleShL2(N) * ao;
+    }
+    float upFactor = N.y * 0.5 + 0.5;
+    vec3 hemi = mix(groundColor, skyColor, upFactor);
+    return albedo * hemi * ao;
 }
 
 // 4x4 ordered Bayer matrix for screen-space LOD cross-fade (0 = solid, >0 = out, <0 = in)
-
 void ZealApplyLodDither(float lodFade) {
     if (lodFade == 0.0) return;
     const float m[16] = float[16](

@@ -1979,6 +1979,8 @@ void Editor::SetupPlaySceneObjects() {
     scriptRunner.Clear();
     animators.clear();
     skinPalettes.clear();
+    particleRuntimes.clear();
+    particleBatches.clear();
 
     physicsAccumulator = 0.0f;
     physicsWorld.BuildFromScene(playScene);
@@ -2112,6 +2114,8 @@ void Editor::StopPlay() {
     physicsAccumulator = 0.0f;
     animators.clear();
     skinPalettes.clear();
+    particleRuntimes.clear();
+    particleBatches.clear();
     scriptInput.ClearAllActions();
     inputReader.ResetMouse();
     playRequested = false;
@@ -3611,6 +3615,18 @@ void Editor::Inspector() {
         SkinnedMeshInspector(*object);
     if (object->animator)
         AnimatorInspector(*object);
+    if (object->decal)
+    {
+        DecalInspector(*object);
+    }
+    if (object->lightProbeGroup)
+    {
+        LightProbeGroupInspector(*object);
+    }
+    if (object->particleSystem)
+    {
+        ParticleSystemInspector(*object);
+    }
     if (object->collider)
         ColliderInspector(*object);
     if (object->rigidBody)
@@ -3738,6 +3754,22 @@ void Editor::Inspector() {
         if (!object->animator && matches("Animator Animacion Clips") && ImGui::MenuItem(TR("Animator", "Animador"))) {
             Remember();
             object->animator = AnimatorComponent{};
+        }
+        if (!object->decal && matches("Decal Calcomania Proyectado") && ImGui::MenuItem(TR("Decal (Projected)", "Decal (Proyectado)"))) {
+            Remember();
+            object->decal = DecalComponent{};
+            object->mesh.clear();
+        }
+
+        if (!object->lightProbeGroup && matches("Light Probe Group SH Sonda Luz") && ImGui::MenuItem(TR("Light Probe Group", "Grupo Light Probes"))) {
+            Remember();
+            object->lightProbeGroup = LightProbeGroupComponent{};
+            object->mesh.clear();
+        }
+        if (!object->particleSystem && matches("Particle System Particulas Emisor Chispas Humo") && ImGui::MenuItem(TR("Particle System", "Sistema de Partículas"))) {
+            Remember();
+            object->particleSystem = ParticleSystemComponent{};
+            object->mesh.clear();
         }
 
         ImGui::Separator();
@@ -4404,10 +4436,11 @@ void Editor::Viewport(float dt) {
     if (!playing) {
         UpdateEditSkinPalettes();
     }
-    const auto& visibleScene = RenderScene();
+    const Scene& visibleScene = RenderScene();
+    UpdateParticles(visibleScene, dt);
     renderer.Resize(static_cast<int>(sceneSize.x), static_cast<int>(sceneSize.y));
     renderer.Draw(visibleScene, assets, camera, playing ? 0 : selected, playing ? false : scene.view.showGrid,
-                  &skinPalettes);
+                  &skinPalettes, &particleBatches);
     if (!paused) {
         Debug::TickDraw(dt);
     }
@@ -4840,6 +4873,49 @@ void Editor::SceneSettings() {
                                 RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) {
                 SaveScene();
             }
+            RebelUI::EndComponentCard();
+        }
+    }
+
+    // Render Pipeline (HDR/Bloom/FXAA/CSM/SSAO) + GPU Profiler Card
+    {
+        const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+            "RenderPipelineCard", TR("Render Pipeline & GPU Profiler", "Pipeline Render y Profiler GPU"),
+            RebelUI::Icon::Light, nullptr, false, false, true);
+        if (card.open) {
+            if (ImGui::BeginTable("##RenderPipeProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                RebelUI::PropertyLabel(TR("Shadows (CSM)", "Sombras (CSM)"));
+                RebelUI::ToggleSwitch("##PipeShadows", &renderer.shadowsEnabled);
+                RebelUI::PropertyLabel("SSAO");
+                RebelUI::ToggleSwitch("##PipeSSAO", &renderer.ssaoEnabled);
+                RebelUI::PropertyLabel("Skybox");
+                RebelUI::ToggleSwitch("##PipeSky", &renderer.skyboxEnabled);
+                RebelUI::PropertyLabel("Bloom (HDR)");
+                RebelUI::ToggleSwitch("##PipeBloom", &renderer.bloomEnabled);
+                RebelUI::PropertyLabel("FXAA");
+                RebelUI::ToggleSwitch("##PipeFXAA", &renderer.fxaaEnabled);
+
+                RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
+                ImGui::SetNextItemWidth(-1.0f);
+                ImGui::SliderFloat("##PipeExposure", &renderer.exposure, 0.2f, 3.0f, "%.2f");
+                if (renderer.bloomEnabled) {
+                    RebelUI::PropertyLabel("Bloom Thresh");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    ImGui::SliderFloat("##PipeBloomTh", &renderer.bloomThreshold, 0.2f, 4.0f, "%.2f");
+                    RebelUI::PropertyLabel("Bloom Int.");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    ImGui::SliderFloat("##PipeBloomInt", &renderer.bloomIntensity, 0.0f, 2.0f, "%.2f");
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Separator();
+            const RenderStats& st = renderer.Stats();
+            ImGui::Text("GPU Total: %.2f ms  |  Draw Calls: %u", st.totalGpuMs, st.drawCalls);
+            ImGui::TextDisabled("Shadows: %.2f ms | PrePass: %.2f ms | SSAO: %.2f ms", st.shadowsMs, st.prepassMs, st.ssaoMs);
+            ImGui::TextDisabled("Scene:   %.2f ms | PostFX:  %.2f ms", st.sceneMs, st.postFxMs);
             RebelUI::EndComponentCard();
         }
     }
@@ -5629,6 +5705,292 @@ void Editor::SkinnedMeshInspector(GameObject& object) {
         object.skinnedMesh.reset();
     }
 }
+
+void Editor::UpdateParticles(const Scene& targetScene, float dt) {
+    particleBatches.clear();
+    for (const GameObject& object : targetScene.objects) {
+        if (!object.particleSystem || !object.particleSystem->enabled || !targetScene.IsVisible(object.id)) {
+            continue;
+        }
+        const ParticleSystemComponent& ps = *object.particleSystem;
+        ParticleSystemRuntime& rt = particleRuntimes[object.id];
+        const float stepDt = playing ? (paused ? 0.0f : Time::DeltaTimeFor(ps.timeChannel, 1.0f)) : dt;
+        rt.Update(ps, targetScene.WorldMatrix(object.id), stepDt);
+
+        if (rt.ActiveCount() > 0) {
+            ParticleRenderBatch batch;
+            batch.texture = ps.texture;
+            batch.additiveBlend = ps.additiveBlend;
+            rt.BuildInstances(ps, camera.position, batch.instances);
+            if (!batch.instances.empty()) {
+                particleBatches.push_back(std::move(batch));
+            }
+        }
+    }
+}
+
+void Editor::ParticleSystemInspector(GameObject& object) {
+    using namespace ZealUI;
+    ParticleSystemComponent& ps = *object.particleSystem;
+    bool enabled = ps.enabled;
+    const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+        "ParticleSystem", TR("Particle System", "Sistema de Partículas"), RebelUI::Icon::Light, &enabled, true, true, true);
+    if (card.toggledEnabled) { Remember(); ps.enabled = enabled; }
+    if (card.resetClicked) { Remember(); ps = ParticleSystemComponent{}; particleRuntimes[object.id].Reset(); }
+    if (card.open) {
+        if (ImGui::BeginTable("##PSProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            RebelUI::PropertyLabel(TR("Playing", "Reproducir"));
+            if (RebelUI::ToggleSwitch("##PSPlaying", &ps.playing)) Remember();
+            RebelUI::PropertyLabel(TR("Loop", "Bucle"));
+            if (RebelUI::ToggleSwitch("##PSLoop", &ps.loop)) Remember();
+
+            RebelUI::PropertyLabel(TR("Rate / sec", "Tasa / seg"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##PSRate", &ps.emissionRate, 1.0f, 0.0f, 2000.0f, "%.1f")) Remember();
+
+            RebelUI::PropertyLabel(TR("Max Particles", "Máx. partíc."));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##PSMax", &ps.maxParticles, 8.0f, 1, 10000)) Remember();
+
+            const char* shapes[] = { "Point", "Sphere", "Cone", "Box" };
+            int shapeIdx = static_cast<int>(ps.shape);
+            RebelUI::PropertyLabel(TR("Shape", "Forma"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##PSShape", &shapeIdx, shapes, 4)) {
+                Remember();
+                ps.shape = static_cast<EmitterShape>(shapeIdx);
+            }
+            if (ps.shape == EmitterShape::Sphere || ps.shape == EmitterShape::Cone) {
+                RebelUI::PropertyLabel(TR("Radius", "Radio"));
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat("##PSRadius", &ps.shapeRadius, 0.05f, 0.0f, 50.0f, "%.2f")) Remember();
+            }
+            if (ps.shape == EmitterShape::Cone) {
+                RebelUI::PropertyLabel(TR("Cone Angle", "Ángulo cono"));
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::SliderFloat("##PSAngle", &ps.shapeAngleDegrees, 0.0f, 89.0f, "%.1f deg")) Remember();
+            }
+            if (ps.shape == EmitterShape::Box) {
+                RebelUI::PropertyLabel(TR("Box Size", "Tamaño caja"));
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat3("##PSBox", &ps.shapeBoxExtents.x, 0.05f, 0.01f, 50.0f, "%.2f")) Remember();
+            }
+
+            RebelUI::PropertyLabel(TR("Lifetime", "Vida (s)"));
+            ImGui::SetNextItemWidth(-1.0f);
+            float lifeRange[2] = { ps.startLifetimeMin, ps.startLifetimeMax };
+            if (ImGui::DragFloat2("##PSLife", lifeRange, 0.05f, 0.05f, 30.0f, "%.2f")) {
+                Remember();
+                ps.startLifetimeMin = lifeRange[0];
+                ps.startLifetimeMax = std::max(lifeRange[1], lifeRange[0]);
+            }
+
+            RebelUI::PropertyLabel(TR("Speed", "Velocidad"));
+            ImGui::SetNextItemWidth(-1.0f);
+            float speedRange[2] = { ps.startSpeedMin, ps.startSpeedMax };
+            if (ImGui::DragFloat2("##PSSpeed", speedRange, 0.1f, 0.0f, 100.0f, "%.2f")) {
+                Remember();
+                ps.startSpeedMin = speedRange[0];
+                ps.startSpeedMax = std::max(speedRange[1], speedRange[0]);
+            }
+
+            RebelUI::PropertyLabel(TR("Gravity", "Gravedad"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##PSGrav", &ps.gravity, 0.2f, -50.0f, 50.0f, "%.2f")) Remember();
+
+            RebelUI::PropertyLabel(TR("Size Start/End", "Tamaño I/F"));
+            ImGui::SetNextItemWidth(-1.0f);
+            float sizeRange[2] = { ps.startSize, ps.endSize };
+            if (ImGui::DragFloat2("##PSSize", sizeRange, 0.02f, 0.01f, 20.0f, "%.2f")) {
+                Remember();
+                ps.startSize = sizeRange[0];
+                ps.endSize = sizeRange[1];
+            }
+
+            RebelUI::PropertyLabel(TR("Start Color", "Color inicio"));
+            if (ImGui::ColorEdit4("##PSStartCol", &ps.startColor.x, ImGuiColorEditFlags_NoInputs)) Remember();
+            RebelUI::PropertyLabel(TR("End Color", "Color fin"));
+            if (ImGui::ColorEdit4("##PSEndCol", &ps.endColor.x, ImGuiColorEditFlags_NoInputs)) Remember();
+
+            RebelUI::PropertyLabel(TR("HDR Glow", "Brillo HDR"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##PSGlow", &ps.emissiveBoost, 0.1f, 0.0f, 20.0f, "%.2f")) Remember();
+
+            RebelUI::PropertyLabel(TR("Additive", "Aditivo"));
+            if (RebelUI::ToggleSwitch("##PSAdd", &ps.additiveBlend)) Remember();
+
+            RebelUI::PropertyLabel(TR("Texture", "Textura"));
+            ImGui::SetNextItemWidth(-1.0f);
+            const std::string texPrev = ps.texture.empty() ? std::string("(Soft Glow)") : std::filesystem::path(ps.texture).filename().string();
+            if (ImGui::BeginCombo("##PSTex", texPrev.c_str())) {
+                if (ImGui::Selectable("(Soft Glow)", ps.texture.empty())) { Remember(); ps.texture.clear(); }
+                for (const AssetEntry& e : assets.Entries()) {
+                    if (e.kind != AssetKind::Texture) continue;
+                    if (ImGui::Selectable(e.key.c_str(), ps.texture == e.key)) { Remember(); ps.texture = e.key; }
+                }
+                ImGui::EndCombo();
+            }
+
+            RebelUI::PropertyLabel("Flipbook C/R");
+            ImGui::SetNextItemWidth(-1.0f);
+            int flip[2] = { ps.flipbookCols, ps.flipbookRows };
+            if (ImGui::DragInt2("##PSFlip", flip, 1.0f, 1, 16)) {
+                Remember();
+                ps.flipbookCols = std::clamp(flip[0], 1, 16);
+                ps.flipbookRows = std::clamp(flip[1], 1, 16);
+            }
+
+            RebelUI::PropertyLabel(TR("Active", "Activas"));
+            ImGui::TextDisabled("%zu / %d", particleRuntimes[object.id].ActiveCount(), ps.maxParticles);
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        const float halfW = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
+        if (RebelUI::Button(TR("Burst +25", "Ráfaga +25"), { halfW, 24.0f }, RebelUI::Kind::Secondary)) {
+            particleRuntimes[object.id].EmitBurst(ps, scene.WorldMatrix(object.id), 25);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (RebelUI::Button(TR("Reset", "Reiniciar"), { halfW, 24.0f }, RebelUI::Kind::Utility)) {
+            particleRuntimes[object.id].Reset();
+        }
+        RebelUI::EndComponentCard();
+    }
+    if (card.removeClicked) {
+        Remember();
+        object.particleSystem.reset();
+        particleRuntimes.erase(object.id);
+    }
+}
+
+void Editor::LightProbeGroupInspector(GameObject& object) {
+    using namespace ZealUI;
+    LightProbeGroupComponent& lp = *object.lightProbeGroup;
+    bool enabled = lp.enabled;
+    const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+        "LightProbeGroup", TR("Light Probe Group (SH L2)", "Grupo Light Probes (SH L2)"), RebelUI::Icon::Light, &enabled, true, true, true);
+    if (card.toggledEnabled) { Remember(); lp.enabled = enabled; }
+    if (card.resetClicked) { Remember(); lp = LightProbeGroupComponent{}; }
+    if (card.open) {
+        if (ImGui::BeginTable("##LPProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            RebelUI::PropertyLabel(TR("Grid Size", "Rejilla"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt3("##LPGrid", &lp.gridSize.x, 1.0f, 1, 16)) {
+                Remember();
+                lp.gridSize = glm::clamp(lp.gridSize, glm::ivec3(1), glm::ivec3(16));
+            }
+
+            RebelUI::PropertyLabel(TR("Spacing", "Espaciado"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat3("##LPSpacing", &lp.spacing.x, 0.2f, 0.5f, 50.0f, "%.1f")) {
+                Remember();
+            }
+
+            RebelUI::PropertyLabel(TR("Status", "Estado"));
+            ImGui::TextDisabled("%s", lp.baked ? TR("Baked (SH L2)", "Horneado (SH L2)") : TR("Not baked", "Sin hornear"));
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (RebelUI::Button(TR("Bake Light Probes", "Hornear Light Probes"), { ImGui::GetContentRegionAvail().x, 26.0f }, RebelUI::Kind::Primary)) {
+            Remember();
+            const glm::vec3 zenith = glm::max(scene.lighting.background * 1.4f + glm::vec3(0.06f, 0.12f, 0.24f), glm::vec3(0.04f, 0.08f, 0.18f));
+            const glm::vec3 horizon = glm::max(scene.lighting.background * 1.8f + glm::vec3(0.22f, 0.26f, 0.34f), glm::vec3(0.18f, 0.22f, 0.28f));
+            const glm::vec3 ground(0.07f, 0.06f, 0.055f);
+            glm::vec3 sunDir = glm::normalize(glm::vec3(0.5f, 0.85f, 0.35f));
+            glm::vec3 sunCol(1.0f, 0.96f, 0.90f);
+            for (const GameObject& obj : scene.objects) {
+                if (obj.light && obj.light->enabled && obj.light->type == LightType::Directional) {
+                    const glm::mat4 w = scene.WorldMatrix(obj.id);
+                    sunDir = -glm::normalize(glm::mat3(w) * glm::vec3(0.0f, 0.0f, -1.0f));
+                    sunCol = obj.light->color;
+                    break;
+                }
+            }
+            lp.bakedIrradiance = SphericalHarmonicsL2::BakeSkyAndSun(zenith, horizon, ground, sunDir, sunCol);
+            lp.baked = true;
+            Log("Baked LightProbeGroup SH L2 irradiance.");
+        }
+        RebelUI::EndComponentCard();
+    }
+    if (card.removeClicked) { Remember(); object.lightProbeGroup.reset(); }
+}
+
+
+
+void Editor::DecalInspector(GameObject& object) {
+    using namespace ZealUI;
+    DecalComponent& dc = *object.decal;
+    bool enabled = dc.enabled;
+    const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+        "Decal", TR("Decal (Projected)", "Decal (Proyectado)"), RebelUI::Icon::Cube, &enabled, true, true, true);
+    if (card.toggledEnabled) { Remember(); dc.enabled = enabled; }
+    if (card.resetClicked) { Remember(); dc = DecalComponent{}; }
+    if (card.open) {
+        if (ImGui::BeginTable("##DecalProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            RebelUI::PropertyLabel(TR("Texture", "Textura"));
+            ImGui::SetNextItemWidth(-1.0f);
+            const std::string preview = dc.texture.empty()
+                ? std::string(TR("(None)", "(Ninguna)"))
+                : std::filesystem::path(dc.texture).filename().string();
+            if (ImGui::BeginCombo("##DecalTex", preview.c_str())) {
+                if (ImGui::Selectable(TR("(None)", "(Ninguna)"), dc.texture.empty())) {
+                    Remember();
+                    dc.texture.clear();
+                }
+                for (const AssetEntry& entry : assets.Entries()) {
+                    if (entry.kind != AssetKind::Texture) continue;
+                    const bool isSelected = (dc.texture == entry.key);
+                    if (ImGui::Selectable(entry.key.c_str(), isSelected)) {
+                        Remember();
+                        dc.texture = entry.key;
+                    }
+                    if (isSelected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+
+            RebelUI::PropertyLabel(TR("Color", "Color"));
+            glm::vec4 col = dc.color;
+            const bool colEdited = ImGui::ColorEdit4("##DecalColor", &col.x, ImGuiColorEditFlags_NoInputs);
+            if (ImGui::IsItemActivated()) Remember();
+            if (colEdited) dc.color = col;
+
+            RebelUI::PropertyLabel(TR("Opacity", "Opacidad"));
+            float op = dc.opacity;
+            ImGui::SetNextItemWidth(-1.0f);
+            const bool opEdited = ImGui::SliderFloat("##DecalOpacity", &op, 0.0f, 1.0f, "%.2f");
+            if (ImGui::IsItemActivated()) Remember();
+            if (opEdited) dc.opacity = op;
+
+            RebelUI::PropertyLabel(TR("Angle Fade", "Corte ángulo"));
+            float fade = dc.normalAngleFade;
+            ImGui::SetNextItemWidth(-1.0f);
+            const bool fadeEdited = ImGui::SliderFloat("##DecalAngleFade", &fade, -0.5f, 0.9f, "%.2f");
+            if (ImGui::IsItemActivated()) Remember();
+            if (fadeEdited) dc.normalAngleFade = fade;
+
+            RebelUI::PropertyLabel(TR("Sort Order", "Orden"));
+            int order = dc.sortOrder;
+            ImGui::SetNextItemWidth(-1.0f);
+            const bool orderEdited = ImGui::DragInt("##DecalSort", &order, 1.0f, -100, 100);
+            if (ImGui::IsItemActivated()) Remember();
+            if (orderEdited) dc.sortOrder = order;
+
+            ImGui::EndTable();
+        }
+        RebelUI::EndComponentCard();
+    }
+    if (card.removeClicked) { Remember(); object.decal.reset(); }
+}
+
 
 void Editor::AnimatorInspector(GameObject& object) {
     using namespace ZealUI;

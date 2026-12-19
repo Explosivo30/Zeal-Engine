@@ -14,6 +14,7 @@ uniform sampler2D uNormalMap;
 uniform sampler2D uMetallicRoughnessMap;
 uniform sampler2D uAoMap;
 uniform sampler2D uEmissiveMap;
+uniform sampler2D uSsaoMap;
 
 uniform vec4 uAlbedoColor;
 uniform vec3 uEmissiveColor;
@@ -55,13 +56,21 @@ void main() {
 
     vec3 V = normalize(uCamera.positionAndNear.xyz - vWorldPos);
     vec3 direct = vec3(0.0);
+    float viewDepth = -(uCamera.view * vec4(vWorldPos, 1.0)).z;
+
     for (int i = 0; i < uLightCount; ++i) {
-        direct += ZealEvalPbrLight(uLights[i], vWorldPos, N, V, albedo, metallic, roughness);
+        vec3 L; vec3 rad;
+        ZealComputeLightVector(uLights[i], vWorldPos, L, rad);
+        int lType = int(uLights[i].positionAndType.w + 0.5);
+        float shadow = ZealEvalShadowFactor(i, lType, vWorldPos, N, L, viewDepth);
+        direct += ZealEvalPbrLight(uLights[i], vWorldPos, N, V, albedo, metallic, roughness) * shadow;
     }
 
-    vec3 ambient = ZealEvaluationAmbient(N, albedo * (1.0 - metallic * 0.5), ao, uAmbientSky, uAmbientGround);
+    vec2 screenUV = gl_FragCoord.xy / max(uCamera.viewportAndJitter.xy, vec2(1.0));
+    float ssao = texture(uSsaoMap, screenUV).r;
+    vec3 ambient = ZealEvaluationAmbient(N, albedo * (1.0 - metallic * 0.5), ao * ssao, uAmbientSky, uAmbientGround);
     vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
 
-    color = vec4(DisplayColor(direct + ambient + emissive), alpha);
+    color = vec4(direct + ambient + emissive, alpha);
     pickingId = uObjectId;
 }

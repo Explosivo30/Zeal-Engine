@@ -9,6 +9,8 @@
 #include "EngineExport.h"
 #include "ScriptFields.h"
 #include "Transform.h"
+#include "LightProbes.h"
+#include "Particles.h"
 #include <map>
 
 
@@ -96,6 +98,17 @@ struct AnimatorComponent
     std::uint32_t timeChannel = 0; // TimeChannels ::: world for selective time depending on selective time
 };
 
+struct DecalComponent
+{
+    bool enabled = true;
+    std::string texture;
+    glm::vec4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
+    float opacity = 1.0f;
+    float normalAngleFade = 0.25f; // Fades decal on steep grazing faces
+    int sortOrder = 0;             // Higher sortOrder renders on top of lower ones
+};
+
+
 using FloatFields = std::map<std::string, float>;
 using ObjectFields = std::map<std::string, std::uint32_t>;
 
@@ -123,6 +136,9 @@ struct GameObject {
     std::optional<RigidBodyComponent> rigidBody;
     std::optional<SkinnedMeshRendererComponent> skinnedMesh;
     std::optional<AnimatorComponent> animator;
+    std::optional<DecalComponent> decal;
+    std::optional<LightProbeGroupComponent> lightProbeGroup;
+    std::optional<ParticleSystemComponent> particleSystem;
 };
 
 struct SceneLighting {
@@ -131,11 +147,13 @@ struct SceneLighting {
     glm::vec3 ambientColor{.93f,.97f,1.f};
     float ambientIntensity=.18f;
 };
+
 struct DayNightCycle {
     bool enabled=false;
     float angle=0.f,duration=60.f,radius=40.f;
     uint32_t sun=0,moon=0,sunVisual=0,moonVisual=0;
 };
+
 struct SceneView {
     bool hasCamera=false,showGrid=true,highlightSelection=true,showHelpers=true;
     glm::vec3 position{10.f,8.f,14.f};

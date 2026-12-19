@@ -372,6 +372,73 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.decal)
+    {
+        const DecalComponent& dc = *o.decal;
+        data["decal"] = {
+            { "enabled", dc.enabled },
+            { "texture", dc.texture },
+            { "color", { dc.color.r, dc.color.g, dc.color.b, dc.color.a } },
+            { "opacity", dc.opacity },
+            { "normalAngleFade", dc.normalAngleFade },
+            { "sortOrder", dc.sortOrder }
+        };
+    }
+
+    if (o.lightProbeGroup)
+    {
+        const LightProbeGroupComponent& lp = *o.lightProbeGroup;
+        Json shArr = Json::array();
+        for (int i = 0; i < 9; ++i)
+        {
+            const glm::vec3& c = lp.bakedIrradiance.coeff[static_cast<std::size_t>(i)];
+            shArr.push_back({ c.r, c.g, c.b });
+        }
+        data["lightProbeGroup"] = {
+            { "enabled", lp.enabled },
+            { "gridSize", { lp.gridSize.x, lp.gridSize.y, lp.gridSize.z } },
+            { "spacing", Vec(lp.spacing) },
+            { "baked", lp.baked },
+            { "sh", shArr }
+        };
+    }
+
+    if (o.particleSystem)
+    {
+        const ParticleSystemComponent& ps = *o.particleSystem;
+        Json burstsArr = Json::array();
+        for (const ParticleBurst& b : ps.bursts)
+            burstsArr.push_back({ { "time", b.time }, { "count", b.count } });
+        data["particleSystem"] = {
+            { "enabled", ps.enabled },
+            { "playing", ps.playing },
+            { "loop", ps.loop },
+            { "duration", ps.duration },
+            { "maxParticles", ps.maxParticles },
+            { "emissionRate", ps.emissionRate },
+            { "bursts", burstsArr },
+            { "shape", EmitterShapeToString(ps.shape) },
+            { "shapeRadius", ps.shapeRadius },
+            { "shapeAngleDegrees", ps.shapeAngleDegrees },
+            { "shapeBoxExtents", Vec(ps.shapeBoxExtents) },
+            { "startLifetimeMin", ps.startLifetimeMin },
+            { "startLifetimeMax", ps.startLifetimeMax },
+            { "startSpeedMin", ps.startSpeedMin },
+            { "startSpeedMax", ps.startSpeedMax },
+            { "gravity", ps.gravity },
+            { "startSize", ps.startSize },
+            { "endSize", ps.endSize },
+            { "startColor", { ps.startColor.r, ps.startColor.g, ps.startColor.b, ps.startColor.a } },
+            { "endColor", { ps.endColor.r, ps.endColor.g, ps.endColor.b, ps.endColor.a } },
+            { "emissiveBoost", ps.emissiveBoost },
+            { "texture", ps.texture },
+            { "flipbookCols", ps.flipbookCols },
+            { "flipbookRows", ps.flipbookRows },
+            { "additiveBlend", ps.additiveBlend },
+            { "timeChannel", ps.timeChannel }
+        };
+    }
+
     return data;
 }
 
@@ -683,6 +750,96 @@ GameObject Decode(const Json& j)
         o.animator = anim;
     }
     
+    if (j.contains("decal"))
+    {
+        const Json& d = j.at("decal");
+        DecalComponent dc;
+        dc.enabled = d.value("enabled", true);
+        dc.texture = d.value("texture", std::string());
+        if (d.contains("color") && d["color"].is_array() && d["color"].size() >= 4)
+        {
+            dc.color = glm::vec4(
+                d["color"][0].get<float>(),
+                d["color"][1].get<float>(),
+                d["color"][2].get<float>(),
+                d["color"][3].get<float>());
+        }
+        dc.opacity = Number(d, "opacity", dc.opacity, 0.0f, 1.0f);
+        dc.normalAngleFade = Number(d, "normalAngleFade", dc.normalAngleFade, -1.0f, 1.0f);
+        dc.sortOrder = d.value("sortOrder", 0);
+        o.decal = dc;
+    }
+
+    if (j.contains("lightProbeGroup"))
+    {
+        const Json& d = j.at("lightProbeGroup");
+        LightProbeGroupComponent lp;
+        lp.enabled = d.value("enabled", true);
+        if (d.contains("gridSize") && d["gridSize"].is_array() && d["gridSize"].size() >= 3)
+        {
+            lp.gridSize = glm::ivec3(
+                std::clamp(d["gridSize"][0].get<int>(), 1, 16),
+                std::clamp(d["gridSize"][1].get<int>(), 1, 16),
+                std::clamp(d["gridSize"][2].get<int>(), 1, 16));
+        }
+        if (d.contains("spacing")) lp.spacing = ReadVec(d.at("spacing"));
+        lp.baked = d.value("baked", false);
+        if (d.contains("sh") && d["sh"].is_array() && d["sh"].size() >= 9)
+        {
+            for (int i = 0; i < 9; ++i)
+            {
+                const Json& c = d["sh"][static_cast<std::size_t>(i)];
+                if (c.is_array() && c.size() >= 3)
+                    lp.bakedIrradiance.coeff[static_cast<std::size_t>(i)] = glm::vec3(c[0].get<float>(), c[1].get<float>(), c[2].get<float>());
+            }
+        }
+        o.lightProbeGroup = lp;
+    }
+
+    if (j.contains("particleSystem"))
+    {
+        const Json& d = j.at("particleSystem");
+        ParticleSystemComponent ps;
+        ps.enabled = d.value("enabled", true);
+        ps.playing = d.value("playing", true);
+        ps.loop = d.value("loop", true);
+        ps.duration = Number(d, "duration", ps.duration, 0.05f, 10000.0f);
+        ps.maxParticles = std::clamp(d.value("maxParticles", 256), 1, 10000);
+        ps.emissionRate = Number(d, "emissionRate", ps.emissionRate, 0.0f, 5000.0f);
+        if (d.contains("bursts") && d["bursts"].is_array())
+        {
+            for (const Json& bj : d["bursts"])
+            {
+                ParticleBurst b;
+                b.time = Number(bj, "time", 0.0f, 0.0f, 10000.0f);
+                b.count = std::clamp(bj.value("count", 10), 1, 5000);
+                ps.bursts.push_back(b);
+            }
+        }
+        ps.shape = EmitterShapeFromString(d.value("shape", std::string("Cone")));
+        ps.shapeRadius = Number(d, "shapeRadius", ps.shapeRadius, 0.0f, 100.0f);
+        ps.shapeAngleDegrees = Number(d, "shapeAngleDegrees", ps.shapeAngleDegrees, 0.0f, 89.0f);
+        if (d.contains("shapeBoxExtents")) ps.shapeBoxExtents = ReadVec(d.at("shapeBoxExtents"));
+        ps.startLifetimeMin = Number(d, "startLifetimeMin", ps.startLifetimeMin, 0.02f, 100.0f);
+        ps.startLifetimeMax = Number(d, "startLifetimeMax", ps.startLifetimeMax, 0.02f, 100.0f);
+        ps.startSpeedMin = Number(d, "startSpeedMin", ps.startSpeedMin, 0.0f, 200.0f);
+        ps.startSpeedMax = Number(d, "startSpeedMax", ps.startSpeedMax, 0.0f, 200.0f);
+        ps.gravity = Number(d, "gravity", ps.gravity, -100.0f, 100.0f);
+        ps.startSize = Number(d, "startSize", ps.startSize, 0.005f, 50.0f);
+        ps.endSize = Number(d, "endSize", ps.endSize, 0.005f, 50.0f);
+        if (d.contains("startColor") && d["startColor"].is_array() && d["startColor"].size() >= 4)
+            ps.startColor = glm::vec4(d["startColor"][0].get<float>(), d["startColor"][1].get<float>(), d["startColor"][2].get<float>(), d["startColor"][3].get<float>());
+        if (d.contains("endColor") && d["endColor"].is_array() && d["endColor"].size() >= 4)
+            ps.endColor = glm::vec4(d["endColor"][0].get<float>(), d["endColor"][1].get<float>(), d["endColor"][2].get<float>(), d["endColor"][3].get<float>());
+        ps.emissiveBoost = Number(d, "emissiveBoost", ps.emissiveBoost, 0.0f, 50.0f);
+        ps.texture = d.value("texture", std::string());
+        ps.flipbookCols = std::clamp(d.value("flipbookCols", 1), 1, 32);
+        ps.flipbookRows = std::clamp(d.value("flipbookRows", 1), 1, 32);
+        ps.additiveBlend = d.value("additiveBlend", true);
+        ps.timeChannel = d.value("timeChannel", TimeChannels::Effects);
+        o.particleSystem = ps;
+    }
+
 
     return o;
 }

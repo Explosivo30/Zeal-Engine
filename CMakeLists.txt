@@ -164,9 +164,11 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
     EngineRuntimeZeal/Input.cpp
+    EngineRuntimeZeal/LightProbes.cpp
     EngineRuntimeZeal/Material.cpp
     EngineRuntimeZeal/Mesh.cpp
     EngineRuntimeZeal/Model.cpp
+    EngineRuntimeZeal/Particles.cpp
     EngineRuntimeZeal/Platform.cpp
     EngineRuntimeZeal/PhysicsWorld.cpp
     EngineRuntimeZeal/RHI.cpp
@@ -190,9 +192,11 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/EngineExport.h
     EngineRuntimeZeal/Input.h
     EngineRuntimeZeal/InputState.h
+    EngineRuntimeZeal/LightProbes.h
     EngineRuntimeZeal/Material.h
     EngineRuntimeZeal/Mesh.h
     EngineRuntimeZeal/Model.h
+    EngineRuntimeZeal/Particles.h
     EngineRuntimeZeal/Platform.h
     EngineRuntimeZeal/PhysicsWorld.h
     EngineRuntimeZeal/Polar.h
@@ -300,6 +304,8 @@ set(ZEAL_EDITOR_HEADERS
 )
 
 set(ZEAL_EDITOR_SHADERS
+    ZealEditor/Shaders/BloomBlur.frag
+    ZealEditor/Shaders/BloomExtract.frag
     ZealEditor/Shaders/Color.glsl
     ZealEditor/Shaders/Decal.frag
     ZealEditor/Shaders/Decal.vert
@@ -308,8 +314,15 @@ set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/Fullscreen.vert
     ZealEditor/Shaders/Grid.frag
     ZealEditor/Shaders/Grid.vert
+    ZealEditor/Shaders/Particle.frag
+    ZealEditor/Shaders/Particle.vert
+    ZealEditor/Shaders/PostProcess.frag
     ZealEditor/Shaders/Scene.frag
     ZealEditor/Shaders/Scene.vert
+    ZealEditor/Shaders/ShadowDepth.frag
+    ZealEditor/Shaders/ShadowDepth.vert
+    ZealEditor/Shaders/Skybox.frag
+    ZealEditor/Shaders/Skybox.vert
     ZealEditor/Shaders/SSAO.frag
     ZealEditor/Shaders/SSAOBlur.frag
     ZealEditor/Shaders/StandardPBR.vert

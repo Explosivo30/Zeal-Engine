@@ -441,7 +441,6 @@ void AssetManager::Scan() {
             if(!entry.is_regular_file()||Lower(entry.path().extension().string())!=".cpp")continue;
             std::string name=entry.path().stem().string();
             if(name.rfind("Script_",0)==0)name.erase(0,7);
-            entries.push_back({std::filesystem::relative(entry.path(),root).generic_string(),name,AssetKind::Script});
             const std::string key = std::filesystem::relative(entry.path(), root).generic_string();
             const std::string guid = registry.EnsureMetaAndRegister(key, entry.path());
             entries.push_back({ key, name, AssetKind::Script, guid });
@@ -459,8 +458,6 @@ void AssetManager::Scan() {
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
         else continue;
-        entries.push_back({std::filesystem::relative(entry.path(),root).generic_string(),entry.path().stem().string(),kind});
-
         const std::string key = std::filesystem::relative(entry.path(), root).generic_string();
         const std::string guid = registry.EnsureMetaAndRegister(key, entry.path());
         entries.push_back({ key, entry.path().stem().string(), kind, guid });
