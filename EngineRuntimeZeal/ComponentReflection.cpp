@@ -190,6 +190,64 @@ void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
     ps.flipbookRows = std::clamp(ps.flipbookRows, 1, 16);
 }
 
+void ReflectComponent(FieldVisual& fields, PlayerComponent& p) {
+    fields.FloatRange("speed", "Speed", p.speed, 0.1f, 30.0f);
+    p.walkSpeed = std::min(p.walkSpeed, p.speed);
+    p.crouchSpeed = std::min(p.crouchSpeed, p.speed);
+    fields.FloatRange("walkSpeed", "Walk (Shift)", p.walkSpeed, 0.1f, p.speed);
+    fields.FloatRange("crouchSpeed", "Crouch (Ctrl)", p.crouchSpeed, 0.1f, p.speed);
+    fields.FloatRange("jumpSpeed", "Jump", p.jumpSpeed, 0.0f, 20.0f);
+    fields.FloatRange("sensitivity", "Sensitivity", p.sensitivity, 0.01f, 2.0f);
+
+    fields.FloatRange("gravity", "Gravity", p.gravity, 1.0f, 60.0f);
+    fields.FloatRange("groundAcceleration", "Ground Accel", p.groundAcceleration, 0.1f, 100.0f);
+    fields.FloatRange("airAcceleration", "Air Accel", p.airAcceleration, 0.0f, 100.0f);
+    fields.FloatRange("airSpeedCap", "Air Speed Cap", p.airSpeedCap, 0.0f, 30.0f);
+    fields.FloatRange("friction", "Friction", p.friction, 0.0f, 30.0f);
+    fields.FloatRange("stopSpeed", "Stop Speed", p.stopSpeed, 0.0f, 10.0f);
+    fields.FloatRange("stepHeight", "Max Step", p.stepHeight, 0.0f, 0.7f);
+    fields.FloatRange("maxSlope", "Max Slope", p.maxSlope, 0.0f, 80.0f);
+
+    fields.FloatRange("radius", "Radius", p.radius, 0.1f, 0.49f);
+    const float minHeight = 2.0f * p.radius + 0.02f;
+    p.height = std::max(p.height, minHeight);
+    fields.FloatRange("height", "Height", p.height, minHeight, 4.0f);
+    p.crouchHeight = std::clamp(p.crouchHeight, minHeight, p.height);
+    fields.FloatRange("crouchHeight", "Crouch Height", p.crouchHeight, minHeight, p.height);
+    p.eyeHeight = std::min(p.eyeHeight, p.height - 0.05f);
+    p.crouchEyeHeight = std::min(p.crouchEyeHeight, p.crouchHeight - 0.05f);
+    fields.FloatRange("eyeHeight", "Eye Height", p.eyeHeight, 0.1f, p.height - 0.05f);
+    fields.FloatRange("crouchEyeHeight", "Crouch Eyes", p.crouchEyeHeight, 0.1f, p.crouchHeight - 0.05f);
+}
+
+void ReflectComponent(FieldVisual& fields, SkinnedMeshRendererComponent& sm) {
+    AssetReference modelRef{sm.modelAsset, AssetRefKind::Mesh};
+    fields.Asset("modelAsset", "glTF Asset", modelRef);
+    sm.modelAsset = modelRef.key;
+
+    AssetReference texRef{sm.texture, AssetRefKind::Texture};
+    fields.Asset("texture", "Texture", texRef);
+    sm.texture = texRef.key;
+
+    Color col = ToColor(sm.color);
+    fields.ColorField("color", "Color", col);
+    sm.color = ToVec4Color(col);
+}
+
+void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp) {
+    int gx = lp.gridSize.x;
+    int gy = lp.gridSize.y;
+    int gz = lp.gridSize.z;
+    fields.Int("gridX", "Grid X", gx);
+    fields.Int("gridY", "Grid Y", gy);
+    fields.Int("gridZ", "Grid Z", gz);
+    lp.gridSize = glm::clamp(glm::ivec3(gx, gy, gz), glm::ivec3(1), glm::ivec3(16));
+
+    Vector3 spacing = ToVector3(lp.spacing);
+    fields.Vector3Field("spacing", "Spacing", spacing);
+    lp.spacing = glm::clamp(FromVector3(spacing), glm::vec3(0.5f), glm::vec3(50.0f));
+}
+
 void FieldCaptureVisitor::Int(const char* key, const char* label, int& value) {
     (void)label;
     if (key != nullptr) captured[key] = value;

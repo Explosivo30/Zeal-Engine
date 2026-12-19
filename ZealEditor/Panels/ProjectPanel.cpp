@@ -319,39 +319,19 @@ void Editor::DrawProjectPanel(bool* pOpen) {
             }
 
             auto activateAsset = [&]() {
+                const uint32_t activeId = selection.Active();
                 if (e.kind == AssetKind::Script)
                     OpenScript(e.key);
                 else if (e.kind == AssetKind::Scene)
                     OpenScene(assets.Path(e.key));
                 else if (e.kind == AssetKind::Mesh) {
-                    Remember();
                     AddMesh(e.key, {0, 0, 0});
                 } else if (e.kind == AssetKind::Prefab)
                     AddPrefab(e.key, {0, 0, 0});
-                else if (e.kind == AssetKind::Material && scene.Find(selected)) {
-                    if (IsObjectLockedByOther(selected)) {
-                        const std::optional<CollabPeerInfo> owner = CollabLockOwnerInfo(selected);
-                        Log("Collab: cannot assign material — locked by " +
-                            (owner ? owner->name : std::string("another user")) + ".");
-                    } else {
-                        Remember("Assign Material");
-                        GameObject* targetObj = scene.Find(selected);
-                        if (targetObj->materials.empty()) {
-                            targetObj->materials.resize(1);
-                        }
-                        targetObj->materials[0] = e.guid.empty() ? e.key : e.guid;
-                        SendObjectToCollab(selected);
-                    }
-                } else if (e.kind == AssetKind::Texture && scene.Find(selected)) {
-                    if (IsObjectLockedByOther(selected)) {
-                        const std::optional<CollabPeerInfo> owner = CollabLockOwnerInfo(selected);
-                        Log("Collab: cannot assign texture — locked by " +
-                            (owner ? owner->name : std::string("another user")) + ".");
-                    } else {
-                        Remember("Assign Texture");
-                        scene.Find(selected)->texture = e.guid.empty() ? e.key : e.guid;
-                        SendObjectToCollab(selected);
-                    }
+                else if (e.kind == AssetKind::Material && activeId != 0) {
+                    AssignMaterialToObject(activeId, 0, e.guid.empty() ? e.key : e.guid);
+                } else if (e.kind == AssetKind::Texture && activeId != 0) {
+                    AssignTextureToObject(activeId, e.guid.empty() ? e.key : e.guid);
                 }
             };
 
@@ -364,7 +344,7 @@ void Editor::DrawProjectPanel(bool* pOpen) {
                 selectedAssetKey = e.key;
                 const char* actionText = e.kind == AssetKind::Mesh     ? TR("Add to Scene", "Añadir a la escena")
                                          : e.kind == AssetKind::Prefab ? TR("Instantiate Prefab", "Instanciar prefab")
-                                         : e.kind == AssetKind::Texture
+                                         : (e.kind == AssetKind::Texture || e.kind == AssetKind::Material)
                                              ? TR("Apply to Selected Object", "Aplicar al objeto seleccionado")
                                          : e.kind == AssetKind::Scene ? TR("Open Scene", "Abrir escena")
                                                                       : TR("Open Script", "Abrir script");

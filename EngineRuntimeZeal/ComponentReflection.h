@@ -13,6 +13,9 @@ ENGINE_API void ReflectComponent(FieldVisual& fields, DecalComponent& decal);
 ENGINE_API void ReflectComponent(FieldVisual& fields, RigidBodyComponent& rb);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ColliderComponent& collider);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps);
+ENGINE_API void ReflectComponent(FieldVisual& fields, PlayerComponent& player);
+ENGINE_API void ReflectComponent(FieldVisual& fields, SkinnedMeshRendererComponent& skinned);
+ENGINE_API void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp);
 
 // Captures all reflected field values of a component into a ScriptFieldMap (for Copy Component & Reset defaults)
 class FieldCaptureVisitor final : public FieldVisual {

@@ -47,10 +47,8 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
         ImGui::OpenPopup("CrearObjeto");
     }
     if (ImGui::BeginPopup("CrearObjeto")) {
-        if (ImGui::MenuItem(TR("Cube", "Cubo"))) {
-            Remember();
+        if (ImGui::MenuItem(TR("Cube", "Cubo")))
             AddMesh("builtin:cube", {0, 0, 0});
-        }
         if (ImGui::MenuItem(TR("Player FPS", "Jugador FPS")))
             CreatePlayer();
         ImGui::Separator();
@@ -61,14 +59,8 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
         if (ImGui::MenuItem(TR("Spot Light", "Foco (Spot)")))
             CreateLight(LightType::Spot);
         ImGui::Separator();
-        if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))) {
-            Remember();
-            GameObject o;
-            o.name = "Empty Object";
-            o.mesh.clear();
-            selected = scene.Add(o);
-            SendObjectToCollab(selected);
-        }
+        if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío")))
+            CreateEmptyObject();
         ImGui::EndPopup();
     }
     ImGui::Spacing();
@@ -152,7 +144,9 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                 ImGui::EndDragDropTarget();
             }
             if (ImGui::BeginPopupContextItem("##ObjCtx")) {
-                selected = object.id;
+                if (!IsSelected(object.id)) {
+                    SelectSingle(object.id);
+                }
                 if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección")))
                     FocusSelection();
                 ImGui::BeginDisabled(lockOwner.has_value());
@@ -251,9 +245,7 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                                     object.visible ? TR("Hide object", "Ocultar objeto")
                                                    : TR("Show object", "Mostrar objeto"),
                                     {22.0f, 22.0f}, RebelUI::Kind::Utility)) {
-                Remember();
-                object.visible = !object.visible;
-                SendObjectToCollab(object.id);
+                ToggleObjectVisibility(object.id);
             }
             ImGui::PopStyleColor();
             ImGui::EndDisabled();
@@ -270,26 +262,15 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
     ImGui::EndChild();
 
     if (duplicate) {
-        selected = duplicate;
+        SelectSingle(duplicate);
         DuplicateSelection();
     }
     if (remove) {
-        selected = remove;
+        SelectSingle(remove);
         DeleteSelection();
     }
     if (reparent) {
-        if (IsObjectLockedByOther(reparent)) {
-            const auto owner = CollabLockOwnerInfo(reparent);
-            Log("Collab: cannot reparent — locked by " + (owner ? owner->name : std::string("another user")) + ".");
-        } else {
-            Scene candidate = scene;
-            if (candidate.SetParent(reparent, newParent)) {
-                Remember();
-                scene = std::move(candidate);
-                SendObjectToCollab(reparent);
-            } else
-                Log("Cannot keep the world transform under this parent.");
-        }
+        ReparentObject(reparent, newParent);
     }
     ImGui::End();
 }

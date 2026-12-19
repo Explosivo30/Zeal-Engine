@@ -13,13 +13,13 @@
   "customVertexShader": "",
   "doubleSided": false,
   "emissiveColor": [
-    0.0,
-    0.0,
-    0.0
+    0.5161290168762207,
+    0.13319458067417145,
+    0.13319458067417145
   ],
-  "emissiveIntensity": 0.0,
+  "emissiveIntensity": 21.299999237060547,
   "emissiveMap": "",
-  "metallic": 0.0,
+  "metallic": 0.8199999928474426,
   "metallicRoughnessMap": "",
   "name": "Pillar_Neon_HDR_Bloom_Slot0",
   "normalMap": "",

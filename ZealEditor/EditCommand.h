@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -75,12 +76,65 @@ private:
     uint64_t mergeId = 0;
 };
 
-// Named full-scene snapshot command used for structural operations and legacy Remember() calls
-class SceneSnapshotCommand final : public IEditCommand {
+// Undoable creation of one or more objects (with optional side-effect deltas such as clearing other main cameras)
+class CreateObjectsCommand final : public IEditCommand {
 public:
-    SceneSnapshotCommand(std::string commandName,
-                         Scene beforeState,
-                         Scene afterState,
+    CreateObjectsCommand(std::string commandName,
+                         std::vector<std::string> createdObjectJsons,
+                         std::vector<uint32_t> createdObjectIds,
+                         std::vector<ModifyObjectsCommand::ObjectDelta> sideEffectDeltas,
+                         std::vector<uint32_t> beforeSel,
+                         std::vector<uint32_t> afterSel);
+
+    static std::unique_ptr<CreateObjectsCommand> FromSceneObjects(
+        std::string commandName,
+        const Scene& scene,
+        const std::vector<uint32_t>& createdIds,
+        std::vector<ModifyObjectsCommand::ObjectDelta> sideEffectDeltas,
+        std::vector<uint32_t> beforeSel,
+        std::vector<uint32_t> afterSel);
+
+    std::string Name() const override { return label; }
+    void Execute(Scene& scene) override;
+    void Undo(Scene& scene) override;
+    bool HasSelectionOverride() const override { return true; }
+    std::vector<uint32_t> SelectionAfterExecute() const override { return afterSelection; }
+    std::vector<uint32_t> SelectionAfterUndo() const override { return beforeSelection; }
+
+private:
+    std::string label;
+    std::vector<std::string> objectJsons;
+    std::vector<uint32_t> objectIds;
+    std::vector<ModifyObjectsCommand::ObjectDelta> sideEffects;
+    std::vector<uint32_t> beforeSelection;
+    std::vector<uint32_t> afterSelection;
+};
+
+// Undoable deletion of one or more object subtrees (preserving removed objects, cleared script refs, and day/night links)
+class DeleteObjectsCommand final : public IEditCommand {
+public:
+    struct Capture {
+        std::vector<std::string> removedObjectJsons;
+        std::vector<uint32_t> removedIds;
+        std::vector<std::pair<uint32_t, std::string>> affectedRefHoldersBefore;
+        DayNightCycle beforeDayNight;
+    };
+
+    static Capture CaptureBeforeDelete(const Scene& scene, const std::vector<uint32_t>& rootIds);
+
+    static std::unique_ptr<DeleteObjectsCommand> FinalizeAfterDelete(
+        std::string commandName,
+        const Capture& capture,
+        const Scene& sceneAfter,
+        std::vector<uint32_t> beforeSel,
+        std::vector<uint32_t> afterSel);
+
+    DeleteObjectsCommand(std::string commandName,
+                         std::vector<std::string> removedObjectJsons,
+                         std::vector<uint32_t> removedObjectIds,
+                         std::vector<ModifyObjectsCommand::ObjectDelta> refFixDeltas,
+                         std::optional<DayNightCycle> beforeCycle,
+                         std::optional<DayNightCycle> afterCycle,
                          std::vector<uint32_t> beforeSel,
                          std::vector<uint32_t> afterSel);
 
@@ -93,8 +147,97 @@ public:
 
 private:
     std::string label;
-    Scene beforeScene;
-    Scene afterScene;
+    std::vector<std::string> removedJsons;
+    std::vector<uint32_t> removedIds;
+    std::vector<ModifyObjectsCommand::ObjectDelta> refFixes;
+    std::optional<DayNightCycle> beforeDayNight;
+    std::optional<DayNightCycle> afterDayNight;
+    std::vector<uint32_t> beforeSelection;
+    std::vector<uint32_t> afterSelection;
+};
+
+// Undoable reparenting preserving local transforms before/after
+class ReparentObjectsCommand final : public IEditCommand {
+public:
+    struct Entry {
+        uint32_t objectId = 0;
+        uint32_t beforeParent = 0;
+        Transform beforeTransform;
+        uint32_t afterParent = 0;
+        Transform afterTransform;
+    };
+
+    ReparentObjectsCommand(std::string commandName, std::vector<Entry> entries);
+
+    std::string Name() const override { return label; }
+    void Execute(Scene& scene) override;
+    void Undo(Scene& scene) override;
+
+private:
+    std::string label;
+    std::vector<Entry> items;
+};
+
+// Undoable scene lighting / view / day-night metadata edit with optional drag merging
+class ModifySceneSettingsCommand final : public IEditCommand {
+public:
+    ModifySceneSettingsCommand(std::string commandName,
+                               std::optional<SceneLighting> beforeLight,
+                               std::optional<SceneLighting> afterLight,
+                               std::optional<SceneView> beforeViewState,
+                               std::optional<SceneView> afterViewState,
+                               uint64_t mergeKey = 0);
+
+    std::string Name() const override { return label; }
+    void Execute(Scene& scene) override;
+    void Undo(Scene& scene) override;
+    uint64_t MergeKey() const override { return mergeId; }
+    bool MergeWith(const IEditCommand& newer) override;
+
+private:
+    std::string label;
+    std::optional<SceneLighting> beforeLighting;
+    std::optional<SceneLighting> afterLighting;
+    std::optional<SceneView> beforeView;
+    std::optional<SceneView> afterView;
+    uint64_t mergeId = 0;
+};
+
+// Compact delta command storing only added/removed/modified objects and changed scene settings.
+// CreateFromDiff returns nullptr if nothing actually changed (preventing empty history entries).
+class SceneDiffCommand final : public IEditCommand {
+public:
+    static std::unique_ptr<SceneDiffCommand> CreateFromDiff(
+        std::string commandName,
+        const Scene& beforeState,
+        const Scene& afterState,
+        std::vector<uint32_t> beforeSel,
+        std::vector<uint32_t> afterSel);
+
+    std::string Name() const override { return label; }
+    void Execute(Scene& scene) override;
+    void Undo(Scene& scene) override;
+    bool HasSelectionOverride() const override { return true; }
+    std::vector<uint32_t> SelectionAfterExecute() const override { return afterSelection; }
+    std::vector<uint32_t> SelectionAfterUndo() const override { return beforeSelection; }
+
+    std::size_t AddedCount() const { return addedJsons.size(); }
+    std::size_t RemovedCount() const { return removedJsons.size(); }
+    std::size_t ModifiedCount() const { return modifiedObjects.size(); }
+
+private:
+    std::string label;
+    std::vector<std::string> addedJsons;
+    std::vector<uint32_t> addedIds;
+    std::vector<std::string> removedJsons;
+    std::vector<uint32_t> removedIds;
+    std::vector<ModifyObjectsCommand::ObjectDelta> modifiedObjects;
+    std::optional<SceneLighting> beforeLighting;
+    std::optional<SceneLighting> afterLighting;
+    std::optional<DayNightCycle> beforeDayNight;
+    std::optional<DayNightCycle> afterDayNight;
+    std::optional<SceneView> beforeView;
+    std::optional<SceneView> afterView;
     std::vector<uint32_t> beforeSelection;
     std::vector<uint32_t> afterSelection;
 };

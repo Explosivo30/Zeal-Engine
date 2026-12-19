@@ -146,8 +146,9 @@ void Editor::DrawViewportPanel(float dt) {
     }
     const Scene& visibleScene = RenderScene();
     UpdateParticles(visibleScene, dt);
+    const uint32_t activeSelectedId = selection.Active();
     renderer.Resize(static_cast<int>(sceneSize.x), static_cast<int>(sceneSize.y));
-    renderer.Draw(visibleScene, assets, camera, playing ? 0 : selected, playing ? false : scene.view.showGrid,
+    renderer.Draw(visibleScene, assets, camera, playing ? 0 : activeSelectedId, playing ? false : scene.view.showGrid,
                   &skinPalettes, &particleBatches);
     if (!paused) {
         Debug::TickDraw(dt);
@@ -166,7 +167,6 @@ void Editor::DrawViewportPanel(float dt) {
             const std::string keyStr(asset->key);
             const std::string tokenStr = (asset->guid[0] != '\0') ? std::string(asset->guid) : keyStr;
             if (asset->kind == AssetKind::Mesh) {
-                Remember("Add Mesh");
                 AddMesh(keyStr, PlacementPoint(io.MousePos));
             } else if (asset->kind == AssetKind::Prefab) {
                 AddPrefab(keyStr, PlacementPoint(io.MousePos));
@@ -177,23 +177,13 @@ void Editor::DrawViewportPanel(float dt) {
                 const int px = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
                 const int py = renderer.Height() - 1 -
                                static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
-                const uint32_t targetId = renderer.Pick(px, py) != 0 ? renderer.Pick(px, py) : selected;
-                if (GameObject* obj = scene.Find(targetId)) {
-                    if (IsObjectLockedByOther(obj->id)) {
-                        const std::optional<CollabPeerInfo> owner = CollabLockOwnerInfo(obj->id);
-                        Log("Collab: cannot assign asset — locked by " +
-                            (owner ? owner->name : std::string("another user")) + ".");
-                    } else if (asset->kind == AssetKind::Texture) {
-                        Remember("Assign Texture");
-                        obj->texture = tokenStr;
-                        SendObjectToCollab(obj->id);
+                const uint32_t pickedId = renderer.Pick(px, py);
+                const uint32_t targetId = pickedId != 0 ? pickedId : selection.Active();
+                if (targetId != 0) {
+                    if (asset->kind == AssetKind::Texture) {
+                        AssignTextureToObject(targetId, tokenStr);
                     } else {
-                        Remember("Assign Material");
-                        if (obj->materials.empty()) {
-                            obj->materials.resize(1);
-                        }
-                        obj->materials[0] = tokenStr;
-                        SendObjectToCollab(obj->id);
+                        AssignMaterialToObject(targetId, 0, tokenStr);
                     }
                 }
             }
@@ -264,8 +254,10 @@ void Editor::DrawViewportPanel(float dt) {
             ImGui::SameLine(0.0f, 3.0f);
             if (RebelUI::IconButton("##HudGrid", RebelUI::Icon::Grid, TR("Toggle Grid", "Alternar rejilla"), btnSz,
                                     RebelUI::Kind::Utility, scene.view.showGrid)) {
-                Remember();
+                const SceneView beforeView = scene.view;
                 scene.view.showGrid = !scene.view.showGrid;
+                PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                    "Toggle Grid", std::nullopt, std::nullopt, beforeView, scene.view, 0ULL));
             }
         }
         ImGui::EndChild();
@@ -286,7 +278,7 @@ void Editor::DrawViewportPanel(float dt) {
     }
 
     const bool hovered = imageHovered && !hudHovered;
-    auto* object = scene.Find(selected);
+    auto* object = scene.Find(selection.Active());
     if (object && !navigating && !playing && !IsObjectLockedByOther(object->id)) {
         const auto view = camera.View(), projection = camera.Projection(sceneSize.x / sceneSize.y);
         auto matrix = scene.WorldMatrix(object->id);
@@ -402,8 +394,9 @@ void Editor::DrawViewportPanel(float dt) {
 
 
 void Editor::DrawCollisionHelpers() {
-    const auto* object = scene.Find(selected);
-    if (!object || !scene.IsVisible(selected))
+    const uint32_t activeId = selection.Active();
+    const auto* object = scene.Find(activeId);
+    if (!object || !scene.IsVisible(activeId))
         return;
     if (!object->collider && !object->player)
         return;
@@ -426,7 +419,7 @@ void Editor::DrawCollisionHelpers() {
                       {sceneOrigin.x + (nb.x + 1) * .5f * sceneSize.x, sceneOrigin.y + (1 - nb.y) * .5f * sceneSize.y},
                       color, 1.5f);
     };
-    const auto world = scene.WorldMatrix(selected);
+    const auto world = scene.WorldMatrix(activeId);
     if (object->collider && object->collider->enabled) {
         const auto& collider = *object->collider;
         glm::vec3 minimum(-.5f), maximum(.5f);

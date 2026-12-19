@@ -212,7 +212,6 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     : assets(a), renderer(r), engineRoot(engineFolder) {
 
     Debug::SetLogHandler(EditorDebugLogHandler, this);
-    selection.Subscribe([this](uint32_t activeId) { selected = activeId; });
     scenePath = initial.empty() ? assets.Root() / "Assets/Scenes/Principal.zealscene" : initial;
     if (!initial.empty() && !std::filesystem::exists(scenePath))
         throw std::runtime_error("Scene not found: " + initial.string());
@@ -228,7 +227,7 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     } else if (assets.Root() == engineRoot) {
         Demo();
     }
-    if (!scene.objects.empty() && !scene.Find(selected)) {
+    if (!scene.objects.empty() && !scene.Find(selection.Active())) {
         uint32_t initialSelected = scene.objects.front().id;
         for (const GameObject& object : scene.objects) {
             if (object.name == "Orange Box" || object.name == "Caja naranja") {
@@ -237,8 +236,6 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
             }
         }
         selection.SelectSingle(initialSelected);
-    } else if (selected != 0) {
-        selection.SelectSingle(selected);
     }
     camera.LookAt(glm::vec3(0, 1, 0));
     RestoreSceneView();
@@ -303,13 +300,13 @@ void Editor::RegisterActions() {
     actions.Register({"edit.redo", "Redo", "Rehacer", "Edit", "Ctrl+Y",
                       [this]() { return !playing && CanRedo(); }, [this]() { Redo(); }});
     actions.Register({"edit.duplicate", "Duplicate", "Duplicar", "Edit", "Ctrl+D",
-                      [this]() { return !playing && selected != 0; }, [this]() { DuplicateSelection(); }});
+                      [this]() { return !playing && !selection.Empty(); }, [this]() { DuplicateSelection(); }});
     actions.Register({"edit.copy", "Copy", "Copiar", "Edit", "Ctrl+C",
-                      [this]() { return !playing && selected != 0; }, [this]() { CopySelection(); }});
+                      [this]() { return !playing && !selection.Empty(); }, [this]() { CopySelection(); }});
     actions.Register({"edit.paste", "Paste", "Pegar", "Edit", "Ctrl+V",
                       [this]() { return !playing && !clipboard.empty(); }, [this]() { PasteSelection(); }});
     actions.Register({"edit.delete", "Delete", "Eliminar", "Edit", "Del",
-                      [this]() { return !playing && selected != 0; }, [this]() { DeleteSelection(); }});
+                      [this]() { return !playing && !selection.Empty(); }, [this]() { DeleteSelection(); }});
     actions.Register({"edit.command_palette", "Command Palette...", "Paleta de Comandos...", "Edit", "Ctrl+K",
                       []() { return true; },
                       [this]() {
@@ -325,7 +322,7 @@ void Editor::RegisterActions() {
                       [this]() { return !playing; }, [this]() { operation = ImGuizmo::SCALE; }});
 
     actions.Register({"view.frame", "Frame Selection", "Enfocar selección", "View", "F",
-                      [this]() { return !playing && selected != 0; }, [this]() { FocusSelection(); }});
+                      [this]() { return !playing && !selection.Empty(); }, [this]() { FocusSelection(); }});
     actions.Register({"view.reset_layout", "Reset Panel Layout", "Restablecer diseño", "View", "",
                       []() { return true; }, [this]() { resetLayout = true; }});
 
@@ -338,20 +335,10 @@ void Editor::RegisterActions() {
 
     actions.Register({"object.create_cube", "Create Cube", "Crear cubo", "GameObject", "",
                       [this]() { return !playing; },
-                      [this]() {
-                          Remember("Create Cube");
-                          AddMesh("builtin:cube", {0, 0, 0});
-                      }});
+                      [this]() { AddMesh("builtin:cube", {0, 0, 0}); }});
     actions.Register({"object.create_empty", "Create Empty Object", "Crear objeto vacío", "GameObject", "",
                       [this]() { return !playing; },
-                      [this]() {
-                          Remember("Create Empty Object");
-                          GameObject o;
-                          o.name = "Empty Object";
-                          o.mesh.clear();
-                          selection.SelectSingle(scene.Add(std::move(o)));
-                          SendObjectToCollab(selected);
-                      }});
+                      [this]() { CreateEmptyObject(); }});
     actions.Register({"object.create_player", "Create Player FPS", "Crear jugador FPS", "GameObject", "",
                       [this]() { return !playing; }, [this]() { CreatePlayer(); }});
     actions.Register({"object.create_dir_light", "Create Directional Light", "Crear luz direccional", "GameObject", "",
@@ -446,9 +433,10 @@ bool Editor::HostCollab(std::uint16_t port) {
     collabError.clear();
     const std::string displayName = collabUserName[0] ? std::string(collabUserName) : std::string("Host");
     const bool ok = collabServer.Start(port, false, displayName);
-    if (ok && selected != 0) {
-        collabServer.SetHostSelectionLock(selected);
-        lastSentLockId = selected;
+    const uint32_t activeId = selection.Active();
+    if (ok && activeId != 0) {
+        collabServer.SetHostSelectionLock(activeId);
+        lastSentLockId = activeId;
     }
     return ok;
 }
@@ -482,9 +470,10 @@ bool Editor::HostCollabByCode() {
         return false;
     }
 
-    if (selected != 0) {
-        collabServer.SetHostSelectionLock(selected);
-        lastSentLockId = selected;
+    const uint32_t activeId = selection.Active();
+    if (activeId != 0) {
+        collabServer.SetHostSelectionLock(activeId);
+        lastSentLockId = activeId;
     }
     Log("Collab Session Code created: " + peerBridge.Code());
     OpenUrlInBrowser(peerBridge.Url());
@@ -581,7 +570,8 @@ void Editor::SyncCollabSelectionLock() {
         lastSentLockId = 0;
         return;
     }
-    const uint32_t desired = (playing || selected == 0 || IsObjectLockedByOther(selected)) ? 0u : selected;
+    const uint32_t activeId = selection.Active();
+    const uint32_t desired = (playing || activeId == 0 || IsObjectLockedByOther(activeId)) ? 0u : activeId;
     if (desired == lastSentLockId)
         return;
     lastSentLockId = desired;
@@ -865,8 +855,7 @@ void Editor::PollCollab() {
     }
     if (serverModified) {
         dirty = true;
-        if (selected && !scene.Find(selected))
-            selected = 0;
+        selection.PruneInvalid(scene);
     }
 
     std::vector<CollabMessage> incoming;
@@ -881,15 +870,16 @@ void Editor::PollCollab() {
         for (const CollabMessage& msg : incoming) {
             if (msg.kind == CollabMessageKind::SceneSnapshot) {
                 scene = msg.scene;
-                if (selected && !scene.Find(selected)) {
-                    selected = scene.objects.empty() ? 0 : scene.objects.front().id;
+                selection.PruneInvalid(scene);
+                if (selection.Empty() && !scene.objects.empty()) {
+                    selection.SelectSingle(scene.objects.front().id);
                 }
                 dirty = true;
                 Log("Collab: synced scene snapshot (" + std::to_string(scene.objects.size()) + " objects).");
             } else if (ApplyCollabMessage(scene, msg)) {
                 dirty = true;
-                if (msg.kind == CollabMessageKind::DeleteObject && selected && !scene.Find(selected)) {
-                    selected = 0;
+                if (msg.kind == CollabMessageKind::DeleteObject) {
+                    selection.PruneInvalid(scene);
                 }
             }
         }
@@ -1600,7 +1590,7 @@ bool Editor::LoadingFrame() {
 
 void Editor::Demo() {
     scene = Scene{};
-    selected = 0;
+    selection.Clear();
     auto cube = [&](const char* name, glm::vec3 p, glm::vec3 scale, glm::vec4 color) {
         GameObject o;
         o.name = name;
@@ -1613,7 +1603,7 @@ void Editor::Demo() {
     cube("North Wall", {0, 1.5f, -6}, {12, 3, .35f}, {.38f, .48f, .53f, 1});
     cube("West Wall", {-6, 1.5f, 0}, {.35f, 3, 12}, {.38f, .48f, .53f, 1});
     cube("Platform", {2, .25f, -3}, {4, .5f, 3}, {.34f, .40f, .46f, 1});
-    selected = cube("Orange Box", {2.4f, .75f, 1.8f}, {1.5f, 1.5f, 1.5f}, {.92f, .42f, .13f, 1});
+    const uint32_t orangeBoxId = cube("Orange Box", {2.4f, .75f, 1.8f}, {1.5f, 1.5f, 1.5f}, {.92f, .42f, .13f, 1});
     cube("Blue Box", {-2, .6f, 2}, {1.2f, 1.2f, 1.2f}, {.14f, .50f, .67f, 1});
     cube("Stacked Box", {-2, 1.65f, 2}, {.9f, .9f, .9f}, {.26f, .69f, .72f, 1});
     for (const auto& e : assets.Entries()) {
@@ -1628,8 +1618,7 @@ void Editor::Demo() {
     pendingSnapshot.reset();
     history.Clear();
     dirty = false;
-    if (scene.objects.size() > 4)
-        selection.SelectSingle(scene.objects[4].id);
+    selection.SelectSingle(orangeBoxId);
 }
 
 void Editor::CommitPendingSnapshot() {
@@ -1638,11 +1627,13 @@ void Editor::CommitPendingSnapshot() {
     }
     PendingSnapshot pending = std::move(*pendingSnapshot);
     pendingSnapshot.reset();
-    std::unique_ptr<IEditCommand> cmd = std::make_unique<SceneSnapshotCommand>(
-        std::move(pending.label), std::move(pending.beforeScene), scene, std::move(pending.beforeSelection),
-        ActiveSelection());
-    history.PushExecuted(std::move(cmd));
-    history.BreakMergeChain();
+    std::unique_ptr<SceneDiffCommand> diffCmd = SceneDiffCommand::CreateFromDiff(
+        std::move(pending.label), pending.beforeScene, scene, std::move(pending.beforeSelection), ActiveSelection());
+    if (diffCmd) {
+        history.PushExecuted(std::move(diffCmd));
+        history.BreakMergeChain();
+        dirty = true;
+    }
 }
 
 void Editor::Remember(const std::string& label) {
@@ -1652,7 +1643,6 @@ void Editor::Remember(const std::string& label) {
     pending.beforeSelection = ActiveSelection();
     pending.label = label.empty() ? std::string("Edit Scene") : label;
     pendingSnapshot = std::move(pending);
-    dirty = true;
 }
 
 void Editor::ExecuteCommand(std::unique_ptr<IEditCommand> command) {
@@ -1747,9 +1737,13 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point) {
         } else {
             o.transform.position = point;
         }
-        selected = scene.Add(std::move(o));
-        SendObjectToCollab(selected);
-        return selected;
+        const std::vector<uint32_t> beforeSel = ActiveSelection();
+        const uint32_t newId = scene.Add(std::move(o));
+        selection.SelectSingle(newId);
+        PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+            "Add " + scene.Find(newId)->name, scene, {newId}, {}, beforeSel, ActiveSelection()));
+        SendObjectToCollab(newId);
+        return newId;
     }
 
     const Model& model = assets.GetModel(key);
@@ -1765,9 +1759,124 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point) {
     o.transform.scale = glm::vec3(scale);
     const auto center = (model.Min() + model.Max()) * .5f;
     o.transform.position = point - glm::vec3(center.x, model.Min().y, center.z) * scale;
-    selected = scene.Add(std::move(o));
-    SendObjectToCollab(selected);
-    return selected;
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
+    const uint32_t newId = scene.Add(std::move(o));
+    selection.SelectSingle(newId);
+    PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+        "Add " + scene.Find(newId)->name, scene, {newId}, {}, beforeSel, ActiveSelection()));
+    SendObjectToCollab(newId);
+    return newId;
+}
+
+uint32_t Editor::CreateEmptyObject() {
+    if (scene.objects.size() >= 10000) {
+        Log("Object limit reached.");
+        return 0;
+    }
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
+    GameObject o;
+    o.name = "Empty Object";
+    o.mesh.clear();
+    const uint32_t newId = scene.Add(std::move(o));
+    selection.SelectSingle(newId);
+    PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+        "Create Empty Object", scene, {newId}, {}, beforeSel, ActiveSelection()));
+    SendObjectToCollab(newId);
+    return newId;
+}
+
+bool Editor::ReparentObject(uint32_t id, uint32_t newParent) {
+    if (IsObjectLockedByOther(id)) {
+        const auto owner = CollabLockOwnerInfo(id);
+        Log("Collab: cannot reparent — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        return false;
+    }
+    const GameObject* existing = scene.Find(id);
+    if (!existing || existing->parent == newParent) {
+        return false;
+    }
+    const uint32_t beforeParent = existing->parent;
+    const Transform beforeTransform = existing->transform;
+    const std::string objName = existing->name;
+    if (!scene.SetParent(id, newParent)) {
+        Log("Cannot keep the world transform under this parent.");
+        return false;
+    }
+    const GameObject* updated = scene.Find(id);
+    std::vector<ReparentObjectsCommand::Entry> entries;
+    entries.push_back({id, beforeParent, beforeTransform, updated->parent, updated->transform});
+    PushExecutedCommand(std::make_unique<ReparentObjectsCommand>("Reparent " + objName, std::move(entries)));
+    history.BreakMergeChain();
+    SendObjectToCollab(id);
+    return true;
+}
+
+bool Editor::AssignMaterialToObject(uint32_t objectId, std::size_t slot, const std::string& token) {
+    GameObject* obj = scene.Find(objectId);
+    if (!obj) {
+        return false;
+    }
+    if (IsObjectLockedByOther(objectId)) {
+        const auto owner = CollabLockOwnerInfo(objectId);
+        Log("Collab: cannot assign material — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        return false;
+    }
+    const std::string beforeJson = Scene::EncodeObjectJson(*obj);
+    if (obj->materials.size() <= slot) {
+        obj->materials.resize(slot + 1);
+    }
+    obj->materials[slot] = token;
+    const std::string afterJson = Scene::EncodeObjectJson(*obj);
+    if (afterJson == beforeJson) {
+        return false;
+    }
+    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+    deltas.push_back({objectId, beforeJson, afterJson});
+    PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Assign Material", std::move(deltas), 0ULL));
+    history.BreakMergeChain();
+    SendObjectToCollab(objectId);
+    return true;
+}
+
+bool Editor::AssignTextureToObject(uint32_t objectId, const std::string& token) {
+    GameObject* obj = scene.Find(objectId);
+    if (!obj) {
+        return false;
+    }
+    if (IsObjectLockedByOther(objectId)) {
+        const auto owner = CollabLockOwnerInfo(objectId);
+        Log("Collab: cannot assign texture — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        return false;
+    }
+    const std::string beforeJson = Scene::EncodeObjectJson(*obj);
+    obj->texture = token;
+    const std::string afterJson = Scene::EncodeObjectJson(*obj);
+    if (afterJson == beforeJson) {
+        return false;
+    }
+    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+    deltas.push_back({objectId, beforeJson, afterJson});
+    PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Assign Texture", std::move(deltas), 0ULL));
+    history.BreakMergeChain();
+    SendObjectToCollab(objectId);
+    return true;
+}
+
+bool Editor::ToggleObjectVisibility(uint32_t objectId) {
+    GameObject* obj = scene.Find(objectId);
+    if (!obj || IsObjectLockedByOther(objectId)) {
+        return false;
+    }
+    const std::string beforeJson = Scene::EncodeObjectJson(*obj);
+    obj->visible = !obj->visible;
+    const std::string afterJson = Scene::EncodeObjectJson(*obj);
+    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+    deltas.push_back({objectId, beforeJson, afterJson});
+    PushExecutedCommand(
+        std::make_unique<ModifyObjectsCommand>("Toggle Visibility " + obj->name, std::move(deltas), 0ULL));
+    history.BreakMergeChain();
+    SendObjectToCollab(objectId);
+    return true;
 }
 
 uint32_t Editor::CreatePlayer() {
@@ -1775,7 +1884,7 @@ uint32_t Editor::CreatePlayer() {
         Log("Object limit reached.");
         return 0;
     }
-    Remember("Create Player FPS");
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
     GameObject player;
     player.name = "Player FPS";
     player.tag = "Player";
@@ -1786,31 +1895,40 @@ uint32_t Editor::CreatePlayer() {
     player.camera->nearPlane = .05f;
     player.transform.position = camera.position + camera.Forward() * 3.f;
     player.transform.rotation = DirectionToRotation(glm::vec3(camera.Forward().x, 0, camera.Forward().z));
+
     std::vector<uint32_t> updatedCameras;
+    std::vector<ModifyObjectsCommand::ObjectDelta> sideEffects;
     for (auto& object : scene.objects) {
         if (object.camera && object.camera->main && !IsObjectLockedByOther(object.id)) {
+            const std::string beforeJson = Scene::EncodeObjectJson(object);
             object.camera->main = false;
+            const std::string afterJson = Scene::EncodeObjectJson(object);
+            sideEffects.push_back({object.id, beforeJson, afterJson});
             updatedCameras.push_back(object.id);
         }
     }
-    selected = scene.Add(std::move(player));
+    const uint32_t newId = scene.Add(std::move(player));
+    selection.SelectSingle(newId);
+    PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+        "Create Player FPS", scene, {newId}, std::move(sideEffects), beforeSel, ActiveSelection()));
     for (uint32_t camId : updatedCameras)
         SendObjectToCollab(camId);
-    SendObjectToCollab(selected);
-    return selected;
+    SendObjectToCollab(newId);
+    return newId;
 }
 
 void Editor::DuplicateSelection() {
-    const auto* object = scene.Find(selected);
+    const uint32_t activeId = selection.Active();
+    const auto* object = scene.Find(activeId);
     if (!object)
         return;
-    if (IsObjectLockedByOther(selected)) {
-        const auto owner = CollabLockOwnerInfo(selected);
+    if (IsObjectLockedByOther(activeId)) {
+        const auto owner = CollabLockOwnerInfo(activeId);
         Log("Cannot duplicate: locked by " + (owner ? owner->name : std::string("another user")) + ".");
         return;
     }
     std::vector<GameObject> copies{*object};
-    std::unordered_set<uint32_t> collected{selected};
+    std::unordered_set<uint32_t> collected{activeId};
     for (size_t i = 0; i < copies.size(); ++i)
         for (const auto& child : scene.objects)
             if (child.parent == copies[i].id && collected.insert(child.id).second)
@@ -1819,7 +1937,7 @@ void Editor::DuplicateSelection() {
         Log("Object limit reached.");
         return;
     }
-    Remember("Duplicate Selection");
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
     std::unordered_map<uint32_t, uint32_t> ids;
     std::vector<uint32_t> createdIds;
     uint32_t root = 0;
@@ -1837,7 +1955,9 @@ void Editor::DuplicateSelection() {
         if (!root)
             root = id;
     }
-    selected = root;
+    selection.SelectSingle(root);
+    PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+        "Duplicate Selection", scene, createdIds, {}, beforeSel, ActiveSelection()));
     for (uint32_t createdId : createdIds)
         SendObjectToCollab(createdId);
 }
@@ -1847,9 +1967,6 @@ void Editor::SelectSingle(uint32_t id) {
 }
 
 void Editor::ToggleSelection(uint32_t id) {
-    if (selected != 0 && !selection.Contains(selected)) {
-        selection.Add(selected);
-    }
     selection.Toggle(id);
 }
 
@@ -1858,11 +1975,6 @@ bool Editor::IsSelected(uint32_t id) const {
 }
 
 std::vector<uint32_t> Editor::ActiveSelection() const {
-    if (selected != 0 && scene.Find(selected) != nullptr && !selection.Contains(selected)) {
-        std::vector<uint32_t> ids = selection.ValidIds(scene);
-        ids.push_back(selected);
-        return ids;
-    }
     return selection.ValidIds(scene);
 }
 
@@ -1904,7 +2016,7 @@ void Editor::PasteSelection() {
         return;
     }
 
-    Remember("Paste Selection");
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
     std::unordered_map<uint32_t, uint32_t> idMap;
     std::vector<uint32_t> createdIds;
     std::vector<uint32_t> pastedRoots;
@@ -1935,6 +2047,8 @@ void Editor::PasteSelection() {
     }
 
     selection.SetSelection(pastedRoots);
+    PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+        "Paste Selection", scene, createdIds, {}, beforeSel, ActiveSelection()));
     for (std::size_t i = 0; i < createdIds.size(); i++) {
         SendObjectToCollab(createdIds[i]);
     }
@@ -1960,14 +2074,19 @@ void Editor::DeleteSelection() {
         return;
     }
 
-    Remember("Delete Selection");
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
+    const DeleteObjectsCommand::Capture capture = DeleteObjectsCommand::CaptureBeforeDelete(scene, removable);
     for (std::size_t i = 0; i < removable.size(); i++) {
         if (scene.Find(removable[i]) != nullptr) {
             scene.Remove(removable[i]);
             SendDeleteToCollab(removable[i]);
         }
     }
-    SelectSingle(0);
+    selection.Clear();
+    if (std::unique_ptr<DeleteObjectsCommand> cmd = DeleteObjectsCommand::FinalizeAfterDelete(
+            "Delete Selection", capture, scene, beforeSel, {})) {
+        PushExecutedCommand(std::move(cmd));
+    }
 }
 
 void Editor::RestoreSceneView() {
@@ -1982,10 +2101,11 @@ void Editor::RestoreSceneView() {
 }
 
 void Editor::FocusSelection() {
-    const auto* object = scene.Find(selected);
+    const uint32_t activeId = selection.Active();
+    const auto* object = scene.Find(activeId);
     if (!object)
         return;
-    const auto world = scene.WorldMatrix(selected);
+    const auto world = scene.WorldMatrix(activeId);
     glm::vec3 center(world[3]);
     float distance = 3.f;
     if (!object->mesh.empty()) {
@@ -2333,19 +2453,20 @@ void Editor::TickPlay(float dt) {
 
 void Editor::ToggleFlashlight() {
     auto& target = playing ? playScene : scene;
-    bool available = false;
-    for (auto& object : target.objects)
+    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+    for (auto& object : target.objects) {
         if (object.light && object.light->type == LightType::Spot && object.light->followCamera) {
-            available = true;
-            break;
-        }
-    if (!available)
-        return;
-    if (!playing)
-        Remember();
-    for (auto& object : target.objects)
-        if (object.light && object.light->type == LightType::Spot && object.light->followCamera)
+            const std::string beforeJson = !playing ? Scene::EncodeObjectJson(object) : std::string();
             object.light->enabled = !object.light->enabled;
+            if (!playing) {
+                deltas.push_back({object.id, beforeJson, Scene::EncodeObjectJson(object)});
+                SendObjectToCollab(object.id);
+            }
+        }
+    }
+    if (!playing && !deltas.empty()) {
+        PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Toggle Flashlight", std::move(deltas), 0ULL));
+    }
 }
 
 uint32_t Editor::CreateLight(LightType type) {
@@ -2353,7 +2474,7 @@ uint32_t Editor::CreateLight(LightType type) {
         Log("Object limit reached.");
         return 0;
     }
-    Remember();
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
     GameObject object;
     object.mesh.clear();
     object.light = LightComponent{};
@@ -2363,12 +2484,17 @@ uint32_t Editor::CreateLight(LightType type) {
                                                  : "Spot Light";
     object.transform.position = camera.position + camera.Forward() * 3.f;
     object.transform.rotation = DirectionToRotation(camera.Forward());
-    selected = scene.Add(std::move(object));
-    SendObjectToCollab(selected);
-    return selected;
+    const std::string label = "Create " + object.name;
+    const uint32_t newId = scene.Add(std::move(object));
+    selection.SelectSingle(newId);
+    PushExecutedCommand(
+        CreateObjectsCommand::FromSceneObjects(label, scene, {newId}, {}, beforeSel, ActiveSelection()));
+    SendObjectToCollab(newId);
+    return newId;
 }
 
 void Editor::SaveScene() {
+    CommitPendingSnapshot();
     try {
         scenePath = assets.Root() / "Assets/Scenes" / (SafeName(sceneName) + ".zealscene");
         scene.view.hasCamera = true;
@@ -2389,6 +2515,7 @@ void Editor::SaveScene() {
 }
 
 void Editor::OpenScene(const std::filesystem::path& path) {
+    CommitPendingSnapshot();
     if (dirty) {
         pendingPath = path;
         pendingNewScene = false;
@@ -2402,9 +2529,10 @@ void Editor::OpenScene(const std::filesystem::path& path) {
 void Editor::ReplaceScene(const std::filesystem::path& path, bool empty) {
     try {
         auto loaded = empty ? Scene{} : Scene::Load(path);
-        Remember();
+        pendingSnapshot.reset();
+        history.Clear();
         scene = std::move(loaded);
-        selected = 0;
+        selection.Clear();
         sceneThumbCaptured = false;
         preloadNeeded = interactiveLoading;
         loadCancelled = false;
@@ -2417,7 +2545,7 @@ void Editor::ReplaceScene(const std::filesystem::path& path, bool empty) {
             Zeal::Platform::CopyString(sceneName, name);
             RestoreSceneView();
             if (!scene.objects.empty())
-                selected = scene.objects.front().id;
+                selection.SelectSingle(scene.objects.front().id);
             dirty = false;
             Log("Scene opened: " + path.filename().string());
         }
@@ -2428,6 +2556,7 @@ void Editor::ReplaceScene(const std::filesystem::path& path, bool empty) {
 }
 
 void Editor::RequestClose() {
+    CommitPendingSnapshot();
     pendingProject.reset();
     pendingProjectFolder.clear();
     projectChangeApproved = false;
@@ -2442,6 +2571,7 @@ void Editor::RequestClose() {
 }
 
 void Editor::RequestProjectChange(const std::filesystem::path& file) {
+    CommitPendingSnapshot();
     pendingProject = Project::Open(file);
     pendingProjectFolder.clear();
     pendingClose = false;
@@ -2450,6 +2580,7 @@ void Editor::RequestProjectChange(const std::filesystem::path& file) {
 }
 
 void Editor::RequestNewProject(const std::filesystem::path& folder) {
+    CommitPendingSnapshot();
     pendingProjectFolder = folder;
     pendingProject.reset();
     pendingClose = false;
@@ -2526,7 +2657,7 @@ void Editor::SceneChangeDialog() {
 }
 
 void Editor::SavePrefab() {
-    const auto* o = scene.Find(selected);
+    const auto* o = scene.Find(selection.Active());
     if (!o)
         return;
     try {
@@ -2570,14 +2701,25 @@ void Editor::AddPrefab(const std::string& key, const glm::vec3& point) {
             spawnPos = point - glm::vec3(center.x, minimum.y, center.z);
         }
 
-        Remember();
-
-        selected = scene.InstantiatePrefab(prefab, spawnPos);
+        const std::vector<uint32_t> beforeSel = ActiveSelection();
+        const std::size_t beforeCount = scene.objects.size();
+        const uint32_t rootId = scene.InstantiatePrefab(prefab, spawnPos);
+        if (rootId == 0) {
+            return;
+        }
+        std::vector<uint32_t> createdIds;
+        for (std::size_t i = beforeCount; i < scene.objects.size(); ++i) {
+            createdIds.push_back(scene.objects[i].id);
+        }
+        selection.SelectSingle(rootId);
+        const std::string prefabLabel = std::filesystem::path(assets.ResolveKey(key)).stem().string();
+        PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+            "Add Prefab: " + prefabLabel, scene, createdIds, {}, beforeSel, ActiveSelection()));
 
         if (prefab.objects.size() > 1) {
             SendSceneSnapshotToCollab();
         } else {
-            SendObjectToCollab(selected);
+            SendObjectToCollab(rootId);
         }
     } catch (const std::exception& e) {
         Log(e.what());
@@ -2712,13 +2854,17 @@ void Editor::Shell() {
         if (ImGui::BeginMenu(TR("View", "Vista"))) {
             bool grid = scene.view.showGrid;
             if (ImGui::MenuItem(TR("Show Grid", "Mostrar rejilla"), nullptr, &grid)) {
-                Remember();
+                const SceneView beforeView = scene.view;
                 scene.view.showGrid = grid;
+                PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                    "Toggle Grid", std::nullopt, std::nullopt, beforeView, scene.view, 0ULL));
             }
             bool highlight = scene.view.highlightSelection;
             if (ImGui::MenuItem(TR("Highlight Selection", "Resaltar selección"), nullptr, &highlight)) {
-                Remember();
+                const SceneView beforeView = scene.view;
                 scene.view.highlightSelection = highlight;
+                PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                    "Toggle Selection Highlight", std::nullopt, std::nullopt, beforeView, scene.view, 0ULL));
             }
             ImGui::MenuItem(TR("Show Selected Collider", "Mostrar collider seleccionado"), nullptr, &showColliders);
             ImGui::Separator();
@@ -3022,7 +3168,7 @@ void Editor::Shell() {
     const float fps = ImGui::GetIO().Framerate;
     const float ms = fps > 0.0f ? 1000.0f / fps : 0.0f;
     const auto& activeScene = playing ? playScene : scene;
-    const auto* selObj = activeScene.Find(selected);
+    const auto* selObj = activeScene.Find(selection.Active());
     ImGui::TextColored(pal.textPrimary, "FPS: %.1f", fps);
     ImGui::SameLine(0.0f, 4.0f);
     ImGui::TextColored(pal.textMuted, "(%.1f ms)  |  %zu %s  |  %s: %s", ms, activeScene.objects.size(),
@@ -3105,21 +3251,123 @@ void Editor::Frame(float dt) {
         }
     }
 
-    // Keep SelectionService synchronized if legacy code assigned selected directly
-    if (selected != selection.Active()) {
-        if (selected == 0) {
-            selection.Clear();
-        } else if (!selection.Contains(selected)) {
-            selection.SelectSingle(selected);
-        }
-    }
-
-    // Finalize pending Remember() snapshots once active widget drags finish
+    // Finalize pending Remember() diffs once active widget drags finish
     if (pendingSnapshot.has_value() && !ImGui::IsAnyItemActive()) {
         CommitPendingSnapshot();
     }
     if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing()) {
         history.BreakMergeChain();
+    }
+}
+
+void Editor::CapturePlayerInput() {
+    if (!playing || !playerController || paused)
+        return;
+    auto& io = ImGui::GetIO();
+    restoreKeyboardNav = (io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+    playerCaptured = true;
+    rawMouseReady = false;
+    navigating = false;
+    if (nativeWindow) {
+        glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        if (glfwRawMouseMotionSupported())
+            glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    }
+}
+
+void Editor::ReleasePlayerInput() {
+    if (!playerCaptured)
+        return;
+    playerCaptured = false;
+    rawMouseReady = false;
+    playerInput = PlayerInput{};
+    auto& io = ImGui::GetIO();
+    io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+    if (restoreKeyboardNav)
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    if (nativeWindow) {
+        if (glfwRawMouseMotionSupported())
+            glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+        glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    }
+}
+
+void Editor::SyncCursorLock() {
+    // If the built-in FPS PlayerController owns cursor capture let it manage GLFW cursor mode.
+    if (playerCaptured) {
+        scriptCursorLocked = false;
+        return;
+    }
+
+    const bool wantLock = playing && !paused && scriptInput.IsCursorLocked();
+    if (wantLock == scriptCursorLocked) {
+        return;
+    }
+
+    scriptCursorLocked = wantLock;
+    inputReader.ResetMouse();
+
+    ImGuiIO& io = ImGui::GetIO();
+    if (wantLock) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+        if (nativeWindow != nullptr) {
+            glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            if (glfwRawMouseMotionSupported()) {
+                glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+            }
+        }
+    } else {
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+        if (nativeWindow != nullptr) {
+            if (glfwRawMouseMotionSupported()) {
+                glfwSetInputMode(nativeWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+            }
+            glfwSetInputMode(nativeWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        }
+    }
+}
+
+void Editor::UpdateEditSkinPalettes() {
+    skinPalettes.clear();
+    for (const GameObject& object : scene.objects) {
+        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
+            continue;
+        if (!object.animator || !object.animator->enabled)
+            continue;
+        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
+        if (!asset || asset->clips.empty())
+            continue;
+        const std::string clip =
+            !object.animator->clipName.empty() ? object.animator->clipName : asset->clips.front().name;
+        AnimatorInstance preview;
+        if (preview.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop)) {
+            skinPalettes[object.id] = preview.GetSkinMatrices();
+        }
+    }
+}
+
+void Editor::UpdateParticles(const Scene& targetScene, float dt) {
+    particleBatches.clear();
+    for (const GameObject& object : targetScene.objects) {
+        if (!object.particleSystem || !object.particleSystem->enabled || !targetScene.IsVisible(object.id)) {
+            continue;
+        }
+        const ParticleSystemComponent& ps = *object.particleSystem;
+        ParticleSystemRuntime& rt = particleRuntimes[object.id];
+        const float stepDt = playing ? (paused ? 0.0f : Time::DeltaTimeFor(ps.timeChannel, 1.0f)) : dt;
+        rt.Update(ps, targetScene.WorldMatrix(object.id), stepDt);
+
+        if (rt.ActiveCount() > 0) {
+            ParticleRenderBatch batch;
+            batch.texture = ps.texture;
+            batch.additiveBlend = ps.additiveBlend;
+            rt.BuildInstances(ps, camera.position, batch.instances);
+            if (!batch.instances.empty()) {
+                particleBatches.push_back(std::move(batch));
+            }
+        }
     }
 }
 

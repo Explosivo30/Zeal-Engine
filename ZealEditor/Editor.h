@@ -67,12 +67,18 @@ public:
 
     bool HasPlayer() const { return playerController!=nullptr; }
     const PlayerController* Player() const { return playerController.get(); }
+    uint32_t SelectedId() const { return selection.Active(); }
     void Remember(const std::string& label = "Edit Scene");
     void ExecuteCommand(std::unique_ptr<IEditCommand> command);
     void PushExecutedCommand(std::unique_ptr<IEditCommand> command);
     void CommitPendingSnapshot();
     uint32_t CreatePlayer();
+    uint32_t CreateEmptyObject();
     uint32_t AddMesh(const std::string& key,const glm::vec3& point);
+    bool ReparentObject(uint32_t id, uint32_t newParent);
+    bool AssignMaterialToObject(uint32_t objectId, std::size_t slot, const std::string& token);
+    bool AssignTextureToObject(uint32_t objectId, const std::string& token);
+    bool ToggleObjectVisibility(uint32_t objectId);
     void DuplicateSelection();
     void DeleteSelection();
     void CopySelection();
@@ -113,7 +119,6 @@ public:
 
     Scene scene;
     EditorCamera camera;
-    uint32_t selected=0;
     std::vector<std::string> messages;
 private:
     enum class SceneChangeChoice { Save, Discard, Cancel };

@@ -49,27 +49,42 @@ void Editor::SceneSettings() {
                 auto color = settings.lighting.ambientColor;
                 const bool changed =
                     ImGui::ColorEdit3("##AmbientCol", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs);
-                if (ImGui::IsItemActivated())
-                    Remember();
-                if (changed)
+                if (changed) {
+                    const SceneLighting prev = settings.lighting;
                     settings.lighting.ambientColor = color;
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            "Edit Ambient Color", prev, settings.lighting, std::nullopt, std::nullopt,
+                            CommandHistory::MakeMergeKey(0u, 9001u)));
+                    }
+                }
 
                 RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
                 float intensity = settings.lighting.ambientIntensity;
                 const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, 0.0f, 4.0f, "%.2f");
-                if (ImGui::IsItemActivated())
-                    Remember();
-                if (valueChanged && std::isfinite(intensity))
+                if (valueChanged && std::isfinite(intensity)) {
+                    const SceneLighting prev = settings.lighting;
                     settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            "Edit Ambient Intensity", prev, settings.lighting, std::nullopt, std::nullopt,
+                            CommandHistory::MakeMergeKey(0u, 9002u)));
+                    }
+                }
 
                 RebelUI::PropertyLabel(TR("Background", "Fondo"));
                 auto bg = settings.lighting.background;
                 const bool bgChanged =
                     ImGui::ColorEdit3("##SceneBgCol", glm::value_ptr(bg), ImGuiColorEditFlags_NoInputs);
-                if (ImGui::IsItemActivated())
-                    Remember();
-                if (bgChanged)
+                if (bgChanged) {
+                    const SceneLighting prev = settings.lighting;
                     settings.lighting.background = bg;
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            "Edit Background Color", prev, settings.lighting, std::nullopt, std::nullopt,
+                            CommandHistory::MakeMergeKey(0u, 9003u)));
+                    }
+                }
 
                 ImGui::EndTable();
             }
@@ -166,15 +181,23 @@ void Editor::SceneSettings() {
                 RebelUI::PropertyLabel(TR("Grid", "Rejilla"));
                 bool grid = settings.view.showGrid;
                 if (RebelUI::ToggleSwitch("##SceneGridToggle", &grid)) {
-                    Remember();
+                    const SceneView prev = settings.view;
                     settings.view.showGrid = grid;
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            "Toggle Grid", std::nullopt, std::nullopt, prev, settings.view, 0ULL));
+                    }
                 }
 
                 RebelUI::PropertyLabel(TR("Wire Selection", "Borde selección"));
                 bool hi = settings.view.highlightSelection;
                 if (RebelUI::ToggleSwitch("##SceneHiToggle", &hi)) {
-                    Remember();
+                    const SceneView prev = settings.view;
                     settings.view.highlightSelection = hi;
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            "Toggle Selection Highlight", std::nullopt, std::nullopt, prev, settings.view, 0ULL));
+                    }
                 }
                 ImGui::EndTable();
             }

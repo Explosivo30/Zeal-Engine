@@ -285,7 +285,9 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Panels/ConsolePanel.cpp
     ZealEditor/Panels/HierarchyPanel.cpp
     ZealEditor/Panels/HistoryPanel.cpp
+    ZealEditor/Panels/InspectorComponents.cpp
     ZealEditor/Panels/InspectorPanel.cpp
+    ZealEditor/Panels/MaterialsInspector.cpp
     ZealEditor/Panels/ProjectPanel.cpp
     ZealEditor/Panels/SceneSettingsPanel.cpp
     ZealEditor/Panels/ViewportPanel.cpp

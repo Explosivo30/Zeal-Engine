@@ -1549,6 +1549,77 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
 
         Require(history.Undo(s), "ModifyObjectsCommand undone");
         Require(s.Find(idA)->name == "CubeA" && s.Find(idA)->tag.empty(), "ModifyObjectsCommand restored original object");
+
+        // SceneDiffCommand: no-op diff returns nullptr (no empty history entries)
+        const Scene untouched = s;
+        Require(SceneDiffCommand::CreateFromDiff("No-Op", untouched, s, {idA}, {idA}) == nullptr,
+            "SceneDiffCommand::CreateFromDiff returns nullptr when scene did not change");
+
+        // SceneDiffCommand: only records actually changed objects, not untouched ones
+        Scene afterDiff = s;
+        afterDiff.Find(idA)->materials.push_back("Assets/Materials/Wood.zealmat");
+        std::unique_ptr<SceneDiffCommand> diffCmd =
+            SceneDiffCommand::CreateFromDiff("Assign Mat Diff", s, afterDiff, {idA}, {idA});
+        Require(diffCmd != nullptr && diffCmd->ModifiedCount() == 1 && diffCmd->AddedCount() == 0 && diffCmd->RemovedCount() == 0,
+            "SceneDiffCommand stores only the 1 modified object");
+        history.Execute(std::move(diffCmd), s);
+        Require(s.Find(idA)->materials.size() == 1, "SceneDiffCommand executed material assignment");
+        Require(history.Undo(s) && s.Find(idA)->materials.empty(), "SceneDiffCommand undone cleanly");
+
+        // CreateObjectsCommand (parent + child) undo/redo preserves hierarchy & selection
+        GameObject child;
+        child.name = "ChildC";
+        child.parent = idA;
+        const uint32_t idC = s.Add(std::move(child));
+        history.PushExecuted(CreateObjectsCommand::FromSceneObjects("Create ChildC", s, {idC}, {}, {idA}, {idC}));
+        std::vector<uint32_t> restoredSel;
+        bool hasSel = false;
+        Require(history.Undo(s, &restoredSel, &hasSel) && s.Find(idC) == nullptr && hasSel && restoredSel.size() == 1 && restoredSel[0] == idA,
+            "CreateObjectsCommand Undo removed object and restored prior selection");
+        Require(history.Redo(s, &restoredSel, &hasSel) && s.Find(idC) != nullptr && s.Find(idC)->parent == idA && hasSel && restoredSel[0] == idC,
+            "CreateObjectsCommand Redo restored object, parent, and selection");
+
+        // ReparentObjectsCommand undo/redo
+        GameObject parentB;
+        parentB.name = "ParentB";
+        const uint32_t idParentB = s.Add(std::move(parentB));
+        const uint32_t prevParent = s.Find(idC)->parent;
+        const Transform prevLocal = s.Find(idC)->transform;
+        Require(s.SetParent(idC, idParentB), "SetParent to idParentB succeeded");
+        std::vector<ReparentObjectsCommand::Entry> reparentEntries;
+        reparentEntries.push_back({idC, prevParent, prevLocal, s.Find(idC)->parent, s.Find(idC)->transform});
+        history.PushExecuted(std::make_unique<ReparentObjectsCommand>("Reparent ChildC", std::move(reparentEntries)));
+        Require(history.Undo(s) && s.Find(idC)->parent == idA, "ReparentObjectsCommand Undo restored original parent");
+        Require(history.Redo(s) && s.Find(idC)->parent == idParentB, "ReparentObjectsCommand Redo reapplied new parent");
+
+        // DeleteObjectsCommand (subtree + script ref + dayNight cleanup) undo/redo
+        s.Find(idA)->scriptObjects["FollowScript"]["target"] = idC;
+        s.dayNight.sun = idParentB;
+        s.dayNight.enabled = true;
+        const DeleteObjectsCommand::Capture delCap = DeleteObjectsCommand::CaptureBeforeDelete(s, {idParentB});
+        Require(s.Remove(idParentB), "Scene::Remove removed idParentB and child idC");
+        Require(s.Find(idParentB) == nullptr && s.Find(idC) == nullptr, "Subtree removed");
+        Require(s.Find(idA)->scriptObjects.empty() && !s.dayNight.enabled, "Dangling script ref and dayNight cleared");
+        history.PushExecuted(DeleteObjectsCommand::FinalizeAfterDelete("Delete Subtree", delCap, s, {idParentB}, {}));
+        Require(history.Undo(s), "DeleteObjectsCommand Undo succeeded");
+        Require(s.Find(idParentB) != nullptr && s.Find(idC) != nullptr && s.Find(idC)->parent == idParentB,
+            "DeleteObjectsCommand Undo restored full parent+child subtree");
+        Require(s.Find(idA)->scriptObjects["FollowScript"]["target"] == idC && s.dayNight.enabled && s.dayNight.sun == idParentB,
+            "DeleteObjectsCommand Undo restored external script ref and dayNight link");
+        Require(history.Redo(s) && s.Find(idParentB) == nullptr && s.Find(idC) == nullptr,
+            "DeleteObjectsCommand Redo removed subtree again");
+
+        // ModifySceneSettingsCommand merge test
+        const SceneLighting l0 = s.lighting;
+        SceneLighting l1 = l0; l1.ambientIntensity = 0.5f;
+        SceneLighting l2 = l0; l2.ambientIntensity = 1.25f;
+        const uint64_t lightKey = CommandHistory::MakeMergeKey(0u, 9002u);
+        history.Execute(std::make_unique<ModifySceneSettingsCommand>("Ambient", l0, l1, std::nullopt, std::nullopt, lightKey), s);
+        const std::size_t depthAfterFirst = history.UndoStack().size();
+        history.Execute(std::make_unique<ModifySceneSettingsCommand>("Ambient", l1, l2, std::nullopt, std::nullopt, lightKey), s);
+        Require(history.UndoStack().size() == depthAfterFirst, "ModifySceneSettingsCommand merged continuous edits");
+        Require(history.Undo(s) && std::fabs(s.lighting.ambientIntensity - l0.ambientIntensity) < 0.001f,
+            "Single Undo restored original ambientIntensity");
     }
 
     void TestActionRegistryAndGuidPathResolution(const std::filesystem::path& dir)
@@ -1643,6 +1714,22 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
         FieldApplySingleVisitor massEdit("mass", 15.0f);
         ReflectComponent(massEdit, rb);
         Require(std::fabs(rb.mass - 15.0f) < 0.001f, "RigidBody mass updated via FieldVisual reflection");
+
+        // Verify PlayerComponent, SkinnedMeshRendererComponent & LightProbeGroupComponent reflection
+        PlayerComponent player;
+        FieldApplySingleVisitor speedEdit("speed", 11.5f);
+        ReflectComponent(speedEdit, player);
+        Require(std::fabs(player.speed - 11.5f) < 0.001f, "PlayerComponent speed updated via reflection");
+
+        SkinnedMeshRendererComponent skinned;
+        FieldApplySingleVisitor modelEdit("modelAsset", AssetReference{"Assets/Models/hero.glb", AssetRefKind::Mesh});
+        ReflectComponent(modelEdit, skinned);
+        Require(skinned.modelAsset == "Assets/Models/hero.glb", "SkinnedMesh modelAsset updated via reflection");
+
+        LightProbeGroupComponent lpg;
+        FieldApplySingleVisitor gridEdit("gridX", 8);
+        ReflectComponent(gridEdit, lpg);
+        Require(lpg.gridSize.x == 8, "LightProbeGroup gridX updated via reflection");
     }
 
 }
