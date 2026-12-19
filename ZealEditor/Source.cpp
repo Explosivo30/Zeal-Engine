@@ -289,6 +289,25 @@ int main(int argc, char** argv) {
         Editor& initialEditor = session->editor;
         initialEditor.AttachWindow(runtime.window);
 
+        // Route OS drag-and-drop files (Windows Explorer) directly into the active Editor session
+        ProjectSession* activeSessionPtr = session.get();
+        glfwSetWindowUserPointer(runtime.window, &activeSessionPtr);
+        glfwSetDropCallback(runtime.window, [](GLFWwindow* win, int count, const char** paths) {
+            if (count <= 0 || paths == nullptr) return;
+            ProjectSession** ptr = static_cast<ProjectSession**>(glfwGetWindowUserPointer(win));
+            if (ptr == nullptr || *ptr == nullptr) return;
+            std::vector<std::filesystem::path> dropped;
+            dropped.reserve(static_cast<std::size_t>(count));
+            for (int i = 0; i < count; ++i) {
+                if (paths[i] != nullptr) {
+                    dropped.push_back(std::filesystem::u8path(paths[i]));
+                }
+            }
+            (*ptr)->editor.ImportDroppedFiles(dropped);
+        });
+
+        std::string lastWindowTitle = title;
+
         if (glProbe) {
             ProbeOpenGL46Capabilities(session->renderer);
             return 0;
@@ -319,8 +338,9 @@ int main(int argc, char** argv) {
                     nextSession->editor.EnableInteractiveLoading();
                     nextSession->editor.Log("Project opened: " + nextProject->Name());
                     session = std::move(nextSession);
+                    activeSessionPtr = session.get();
                     activeProject = std::move(nextProject);
-                    glfwSetWindowTitle(runtime.window, ("Zeal - " + activeProject->Name()).c_str());
+                    lastWindowTitle.clear();
                 } catch (const std::exception& error) {
                     session->editor.Log(error.what());
                 }
@@ -328,6 +348,11 @@ int main(int argc, char** argv) {
 
             Editor& editor = session->editor;
             Renderer& renderer = session->renderer;
+            const std::string currentTitle = editor.WindowTitle();
+            if (currentTitle != lastWindowTitle) {
+                lastWindowTitle = currentTitle;
+                glfwSetWindowTitle(runtime.window, currentTitle.c_str());
+            }
             glfwPollEvents();
             const double now = glfwGetTime();
             const float dt = std::clamp(static_cast<float>(now - last), .0001f, .1f);

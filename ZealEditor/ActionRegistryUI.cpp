@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -35,6 +36,8 @@ ImGuiKey ParseKeyToken(const std::string& token) {
         }
     }
     if (token == "DEL" || token == "DELETE") return ImGuiKey_Delete;
+    if (token == "END") return ImGuiKey_End;
+    if (token == "HOME") return ImGuiKey_Home;
     if (token == "ESC" || token == "ESCAPE") return ImGuiKey_Escape;
     if (token == "ENTER" || token == "RETURN") return ImGuiKey_Enter;
     if (token == "SPACE") return ImGuiKey_Space;
@@ -44,31 +47,36 @@ ImGuiKey ParseKeyToken(const std::string& token) {
     return ImGuiKey_None;
 }
 
-ParsedShortcut ParseShortcut(const std::string& shortcut) {
+const ParsedShortcut& GetCachedShortcut(const std::string& shortcut) {
+    static std::unordered_map<std::string, ParsedShortcut> cache;
+    const auto it = cache.find(shortcut);
+    if (it != cache.end()) {
+        return it->second;
+    }
     ParsedShortcut parsed;
-    if (shortcut.empty()) {
-        return parsed;
-    }
-    std::string upper = UpperAscii(shortcut);
-    std::size_t start = 0;
-    while (start < upper.size()) {
-        const std::size_t plus = upper.find('+', start);
-        const std::string tok = (plus == std::string::npos) ? upper.substr(start) : upper.substr(start, plus - start);
-        if (tok == "CTRL" || tok == "CMD") {
-            parsed.ctrl = true;
-        } else if (tok == "SHIFT") {
-            parsed.shift = true;
-        } else if (tok == "ALT") {
-            parsed.alt = true;
-        } else {
-            parsed.key = ParseKeyToken(tok);
+    if (!shortcut.empty()) {
+        std::string upper = UpperAscii(shortcut);
+        std::size_t start = 0;
+        while (start < upper.size()) {
+            const std::size_t plus = upper.find('+', start);
+            const std::string tok =
+                (plus == std::string::npos) ? upper.substr(start) : upper.substr(start, plus - start);
+            if (tok == "CTRL" || tok == "CMD") {
+                parsed.ctrl = true;
+            } else if (tok == "SHIFT") {
+                parsed.shift = true;
+            } else if (tok == "ALT") {
+                parsed.alt = true;
+            } else {
+                parsed.key = ParseKeyToken(tok);
+            }
+            if (plus == std::string::npos) {
+                break;
+            }
+            start = plus + 1;
         }
-        if (plus == std::string::npos) {
-            break;
-        }
-        start = plus + 1;
     }
-    return parsed;
+    return cache.emplace(shortcut, parsed).first->second;
 }
 
 const char* ActionLabel(const EditorAction& action) {
@@ -102,13 +110,19 @@ void ProcessShortcuts(const ActionRegistry& registry, bool blocked) {
         return;
     }
     const ImGuiIO& io = ImGui::GetIO();
+    // Standard Ctrl+Shift+Z alias for Redo
+    if (io.KeyCtrl && io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+        if (registry.Trigger("edit.redo")) {
+            return;
+        }
+    }
     const std::vector<EditorAction>& all = registry.All();
     for (std::size_t i = 0; i < all.size(); ++i) {
         const EditorAction& action = all[i];
         if (action.shortcut.empty()) {
             continue;
         }
-        const ParsedShortcut sc = ParseShortcut(action.shortcut);
+        const ParsedShortcut& sc = GetCachedShortcut(action.shortcut);
         if (sc.key == ImGuiKey_None) {
             continue;
         }

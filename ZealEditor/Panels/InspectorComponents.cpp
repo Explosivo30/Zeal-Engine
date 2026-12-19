@@ -138,6 +138,64 @@ void Editor::ParticleSystemInspector(GameObject& object) {
         [this](GameObject& obj) { particleRuntimes.erase(obj.id); });
 }
 
+void Editor::AudioListenerInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<AudioListenerComponent>(
+        scene, object, &GameObject::audioListener, "AudioListener", TR("Audio Listener", "Oyente de Audio"),
+        RebelUI::Icon::Play, ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [](GameObject&) {
+            ImGui::TextDisabled("%s", TR("Defines the 3D ear position and orientation in the scene.",
+                                         "Define la posición y orientación del oído 3D en la escena."));
+        },
+        [](GameObject&) {});
+}
+
+void Editor::AudioSourceInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<AudioSourceComponent>(
+        scene, object, &GameObject::audioSource, "AudioSource", TR("Audio Source", "Fuente de Audio"),
+        RebelUI::Icon::Play, ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.audioSource) return;
+            const AudioSourceComponent& src = *obj.audioSource;
+            const Scene& activeScene = playing ? playScene : scene;
+            const bool isPlaying = audioEngine.IsPlaying(obj.id);
+            if (!src.clip.empty()) {
+                try {
+                    const float duration = AudioEngine::ProbeDurationSeconds(assets.Path(src.clip));
+                    if (duration > 0.0f) {
+                        const float cursor = isPlaying ? audioEngine.GetPlaybackSeconds(obj.id) : 0.0f;
+                        ImGui::TextDisabled("%s: %.2fs / %.2fs", TR("Playback", "Tiempo"), cursor, duration);
+                    }
+                } catch (...) {
+                }
+            }
+            ImGui::Spacing();
+            const float halfW = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
+            ImGui::BeginDisabled(src.clip.empty());
+            if (RebelUI::Button(isPlaying ? TR("Restart", "Reiniciar") : TR("Preview Play", "Reproducir"),
+                                {halfW, 24.0f}, RebelUI::Kind::Secondary)) {
+                audioEngine.Play(obj.id, activeScene, assets);
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Stop", "Detener"), {halfW, 24.0f}, RebelUI::Kind::Utility)) {
+                audioEngine.Stop(obj.id);
+            }
+            ImGui::EndDisabled();
+        },
+        [this](GameObject& obj) { audioEngine.Stop(obj.id); });
+}
+
 void Editor::PlayerInspector(GameObject& object) {
     using namespace ZealUI;
     DrawReflectedComponent<PlayerComponent>(

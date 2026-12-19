@@ -14,9 +14,11 @@
 #include "../EngineRuntimeZeal/Material.h"
 #include "../EngineRuntimeZeal/LightProbes.h"
 #include "../EngineRuntimeZeal/Particles.h"
+#include "../EngineRuntimeZeal/Audio.h"
 #include "../EngineRuntimeZeal/ComponentReflection.h"
 
 #include "ActionRegistry.h"
+#include "AssetOperations.h"
 #include "Assets.h"
 #include "CollabCommand.h"
 #include "CollabFrame.h"
@@ -1732,6 +1734,211 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
         Require(lpg.gridSize.x == 8, "LightProbeGroup gridX updated via reflection");
     }
 
+    void TestAssetOperationsAndSearchQuery(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir / "External");
+        const std::filesystem::path extTex = dir / "External" / "brick.png";
+        const std::filesystem::path extScript = dir / "External" / "Script_Spin.cpp";
+        {
+            std::ofstream(extTex) << "PNG";
+            std::ofstream(extScript) << "// script";
+        }
+
+        const std::filesystem::path projRoot = dir / "Proj";
+        std::filesystem::create_directories(projRoot);
+
+        // External file drop routing
+        const AssetOperations::ImportSummary imp =
+            AssetOperations::ImportExternalFiles(projRoot, {extTex, extScript});
+        Require(imp.importedCount == 2 && imp.errors.empty(), "ImportExternalFiles imported texture & script");
+        Require(std::filesystem::is_regular_file(projRoot / "Assets/Textures/brick.png"), "Texture routed to Assets/Textures");
+        Require(std::filesystem::is_regular_file(projRoot / "Scripts/Script_Spin.cpp"), "Script routed to Scripts/");
+
+        // Create material, scan GUID, rename preserving GUID, duplicate with new GUID, delete
+        std::string matKey, err;
+        Require(AssetOperations::CreateMaterialFile(projRoot, "Gold", matKey, err), "CreateMaterialFile created .zealmat");
+        AssetManager mgr(projRoot);
+        const std::string originalGuid = mgr.GuidFor(matKey);
+        Require(!originalGuid.empty(), "Created material received GUID");
+
+        std::string renamedKey;
+        Require(AssetOperations::RenameAssetPreservingGuid(projRoot, matKey, "GoldPolished", renamedKey, err),
+            "RenameAssetPreservingGuid succeeded");
+        mgr.Scan();
+        Require(mgr.GuidFor(renamedKey) == originalGuid, "Renamed asset preserved exact GUID");
+
+        std::string dupKey;
+        Require(AssetOperations::DuplicateAssetFile(projRoot, renamedKey, dupKey, err), "DuplicateAssetFile succeeded");
+        mgr.Scan();
+        const std::string dupGuid = mgr.GuidFor(dupKey);
+        Require(!dupGuid.empty() && dupGuid != originalGuid, "Duplicated asset received distinct fresh GUID");
+
+        Require(AssetOperations::DeleteAssetFile(projRoot, dupKey, err), "DeleteAssetFile removed duplicate");
+        Require(!std::filesystem::exists(projRoot / dupKey), "Deleted file removed from disk");
+
+        // Starter scene template has light, camera, ground
+        const Scene starter = AssetOperations::CreateStarterScene();
+        Require(starter.objects.size() == 3, "Starter scene creates light, camera, and ground");
+
+        // Unity-style t:type search query matching
+        AssetEntry matEntry{"Assets/Materials/GoldPolished.zealmat", "GoldPolished", AssetKind::Material, originalGuid};
+        AssetEntry texEntry{"Assets/Textures/brick.png", "brick", AssetKind::Texture, ""};
+        Require(AssetOperations::MatchesAssetQuery(matEntry, "t:mat gold"), "t:mat + name matches Material");
+        Require(!AssetOperations::MatchesAssetQuery(texEntry, "t:mat"), "t:mat excludes Texture");
+        Require(AssetOperations::MatchesAssetQuery(texEntry, "t:texture brick"), "t:texture + name matches Texture");
+    }
+
+    void WriteSyntheticWav(const std::filesystem::path& path, uint32_t sampleRate, float durationSeconds)
+    {
+        const uint16_t numChannels = 1;
+        const uint16_t bitsPerSample = 16;
+        const uint32_t numSamples = static_cast<uint32_t>(static_cast<float>(sampleRate) * durationSeconds);
+        const uint32_t dataBytes = numSamples * numChannels * (bitsPerSample / 8u);
+        const uint32_t riffChunkSize = 36u + dataBytes;
+        const uint32_t byteRate = sampleRate * numChannels * (bitsPerSample / 8u);
+        const uint16_t blockAlign = numChannels * (bitsPerSample / 8u);
+        const uint16_t audioFormat = 1;
+        const uint32_t fmtChunkSize = 16;
+
+        std::ofstream out(path, std::ios::binary);
+        Require(static_cast<bool>(out), "Open synthetic WAV for write");
+        out.write("RIFF", 4);
+        out.write(reinterpret_cast<const char*>(&riffChunkSize), 4);
+        out.write("WAVE", 4);
+        out.write("fmt ", 4);
+        out.write(reinterpret_cast<const char*>(&fmtChunkSize), 4);
+        out.write(reinterpret_cast<const char*>(&audioFormat), 2);
+        out.write(reinterpret_cast<const char*>(&numChannels), 2);
+        out.write(reinterpret_cast<const char*>(&sampleRate), 4);
+        out.write(reinterpret_cast<const char*>(&byteRate), 4);
+        out.write(reinterpret_cast<const char*>(&blockAlign), 2);
+        out.write(reinterpret_cast<const char*>(&bitsPerSample), 2);
+        out.write("data", 4);
+        out.write(reinterpret_cast<const char*>(&dataBytes), 4);
+
+        for (uint32_t i = 0; i < numSamples; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(sampleRate);
+            const int16_t sample = static_cast<int16_t>(std::sin(2.0f * 3.14159265f * 440.0f * t) * 8000.0f);
+            out.write(reinterpret_cast<const char*>(&sample), 2);
+        }
+        Require(static_cast<bool>(out), "Flush synthetic WAV");
+    }
+
+    void TestAudioSystemHeadless(const std::filesystem::path& dir)
+    {
+        std::filesystem::create_directories(dir / "Assets" / "Audio");
+        const std::filesystem::path wavPath = dir / "Assets" / "Audio" / "tone.wav";
+        WriteSyntheticWav(wavPath, 44100u, 1.0f);
+
+        // Scan WAV as AssetKind::Audio with persistent GUID + probe duration
+        AssetManager mgr(dir);
+        const std::string clipKey = "Assets/Audio/tone.wav";
+        const std::string clipGuid = mgr.GuidFor(clipKey);
+        Require(!clipGuid.empty(), "Audio clip received persistent GUID");
+
+        bool foundAudioEntry = false;
+        for (const AssetEntry& e : mgr.Entries()) {
+            if (e.key == clipKey && e.kind == AssetKind::Audio) {
+                foundAudioEntry = true;
+                break;
+            }
+        }
+        Require(foundAudioEntry, "AssetManager scanned WAV as AssetKind::Audio");
+
+        const float probed = AudioEngine::ProbeDurationSeconds(wavPath);
+        Require(std::fabs(probed - 1.0f) < 0.05f, "ProbeDurationSeconds returned ~1.0s for synthetic WAV");
+
+        // Scene serialization round-trip for AudioListenerComponent & AudioSourceComponent
+        Scene s;
+        GameObject listenerObj;
+        listenerObj.name = "Listener";
+        listenerObj.mesh.clear();
+        listenerObj.audioListener = AudioListenerComponent{};
+        listenerObj.audioListener->masterGain = 0.85f;
+        const uint32_t listenerId = s.Add(listenerObj);
+
+        GameObject speakerObj;
+        speakerObj.name = "VoiceSpeaker";
+        speakerObj.mesh.clear();
+        speakerObj.transform.position = glm::vec3(4.0f, 1.0f, -2.0f);
+        speakerObj.audioSource = AudioSourceComponent{};
+        speakerObj.audioSource->clip = clipGuid;
+        speakerObj.audioSource->bus = AudioBus::Voice;
+        speakerObj.audioSource->loadMode = AudioLoadMode::Stream;
+        speakerObj.audioSource->volume = 0.9f;
+        speakerObj.audioSource->pitch = 1.25f;
+        speakerObj.audioSource->loop = true;
+        speakerObj.audioSource->playOnAwake = false;
+        speakerObj.audioSource->spatialBlend = 0.75f;
+        speakerObj.audioSource->minDistance = 2.0f;
+        speakerObj.audioSource->maxDistance = 50.0f;
+        speakerObj.audioSource->rolloff = AudioRolloff::Linear;
+        const uint32_t speakerId = s.Add(speakerObj);
+        (void)listenerId;
+
+        const std::filesystem::path sceneFile = dir / "audio_scene.zealscene";
+        s.Save(sceneFile);
+        Scene loaded = Scene::Load(sceneFile);
+        Require(loaded.objects.size() == 2, "Audio scene saved and loaded 2 objects");
+        const GameObject* loadedListener = loaded.Find(listenerId);
+        const GameObject* loadedSpeaker = loaded.Find(speakerId);
+        Require(loadedListener != nullptr && loadedListener->audioListener.has_value() &&
+                    std::fabs(loadedListener->audioListener->masterGain - 0.85f) < 0.001f,
+            "AudioListenerComponent round-tripped");
+        Require(loadedSpeaker != nullptr && loadedSpeaker->audioSource.has_value(),
+            "AudioSourceComponent round-tripped");
+        const AudioSourceComponent& ls = *loadedSpeaker->audioSource;
+        Require(ls.clip == clipGuid && ls.bus == AudioBus::Voice && ls.loadMode == AudioLoadMode::Stream &&
+                    ls.rolloff == AudioRolloff::Linear && std::fabs(ls.pitch - 1.25f) < 0.001f &&
+                    std::fabs(ls.spatialBlend - 0.75f) < 0.001f,
+            "AudioSource fields (Voice bus, Stream, Linear rolloff, GUID clip) round-tripped");
+
+        // FieldVisual reflection on AudioSourceComponent
+        AudioSourceComponent reflected = ls;
+        FieldApplySingleVisitor volEdit("volume", 0.42f);
+        ReflectComponent(volEdit, reflected);
+        Require(volEdit.Applied() && std::fabs(reflected.volume - 0.42f) < 0.001f,
+            "AudioSourceComponent reflection updated volume");
+
+        // Headless AudioEngine + Audio:: script facade + PlayFrom seek + Q-D10 StopAll cleanup
+        AudioEngine audio;
+        Require(audio.Initialize(true) && audio.IsInitialized() && audio.IsHeadless(),
+            "AudioEngine initialized in headless mode");
+
+        audio.SetBusVolume(AudioBus::Master, 0.9f);
+        audio.SetBusVolume(AudioBus::SFX, 0.8f);
+        audio.SetBusVolume(AudioBus::Music, 0.6f);
+        audio.SetBusVolume(AudioBus::Voice, 1.1f);
+        Require(std::fabs(audio.GetBusVolume(AudioBus::Voice) - 1.1f) < 0.001f, "Voice bus volume applied");
+
+        Audio::Bind(&audio, &loaded, &mgr);
+        audio.SyncScene(loaded, mgr, false);
+
+        Require(Audio::Play(speakerId) && Audio::IsPlaying(speakerId), "Audio::Play started source voice");
+        Require(Audio::PlayFrom(speakerId, 0.5f) && Audio::IsPlaying(speakerId),
+            "Audio::PlayFrom started voice at 0.5s for timeline sync");
+        Require(Audio::GetPlaybackSeconds(speakerId) >= 0.45f,
+            "Playback cursor matches PlayFrom seek point");
+
+        Audio::Pause(speakerId);
+        Require(!Audio::IsPlaying(speakerId), "Audio::Pause silenced source");
+
+        Require(Audio::PlayOneShot(clipGuid, 0.7f, 1.0f, AudioBus::SFX, glm::vec3(1.0f, 0.0f, 0.0f), 1.0f),
+            "Audio::PlayOneShot succeeded with GUID clip");
+
+        Require(Audio::Play(speakerId) && Audio::IsPlaying(speakerId), "Restarted source before Q-D10 pause/stop test");
+        audio.SetPausedAll(true);
+        Require(!Audio::IsPlaying(speakerId), "SetPausedAll(true) silenced active voice");
+        audio.SetPausedAll(false);
+        Require(Audio::IsPlaying(speakerId), "SetPausedAll(false) resumed previously playing voice");
+
+        audio.StopAll();
+        Require(!Audio::IsPlaying(speakerId), "StopAll (Q-D10) released all active voices");
+        Audio::Unbind();
+        audio.Shutdown();
+        Require(!audio.IsInitialized(), "AudioEngine shut down cleanly");
+    }
+
 }
 //End of namespace
 
@@ -1782,7 +1989,9 @@ int main() {
         {"ParticleSystem Instanced Simulation, Bursts, Flipbook & Serialization", [&] { TestParticleSystemSimulationAndSerialization(tempRoot / "particles"); }},
         {"SelectionService & CommandHistory (Undo/Redo/Merge)", [&] { TestSelectionAndCommandHistory(); }},
         {"ActionRegistry (Ctrl+K) & GUID Asset Path Resolution", [&] { TestActionRegistryAndGuidPathResolution(tempRoot / "actions_guid"); }},
-        {"Component Reflection (FieldVisual Copy/Paste & Multi-Edit)", [&] { TestComponentReflectionCopyPasteAndMultiEdit(); }}
+        {"Component Reflection (FieldVisual Copy/Paste & Multi-Edit)", [&] { TestComponentReflectionCopyPasteAndMultiEdit(); }},
+        {"AssetOperations (Import, GUID-Safe Rename, Template Scene & t:Filter)", [&] { TestAssetOperationsAndSearchQuery(tempRoot / "asset_ops"); }},
+        {"AudioEngine (miniaudio Headless, 4 Buses, 2D/3D, PlayFrom & Serialization)", [&] { TestAudioSystemHeadless(tempRoot / "audio"); }}
     };
 
     int passed = 0;

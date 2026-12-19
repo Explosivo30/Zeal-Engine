@@ -1,6 +1,7 @@
 #include <utility>
 #include "Editor.h"
 #include "ActionRegistryUI.h"
+#include "AssetOperations.h"
 #include "ViewportInput.h"
 #include "../EngineRuntimeZeal/SceneManager.h"
 #include "Project.h"
@@ -212,6 +213,14 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     : assets(a), renderer(r), engineRoot(engineFolder) {
 
     Debug::SetLogHandler(EditorDebugLogHandler, this);
+    selection.Subscribe([this](uint32_t activeId) {
+        if (activeId != 0) {
+            hierarchyScrollToActive = true;
+            if (!inspectorLocked) {
+                inspectedAssetKey.clear();
+            }
+        }
+    });
     scenePath = initial.empty() ? assets.Root() / "Assets/Scenes/Principal.zealscene" : initial;
     if (!initial.empty() && !std::filesystem::exists(scenePath))
         throw std::runtime_error("Scene not found: " + initial.string());
@@ -251,6 +260,12 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     RegisterPanel(CreateViewportPanel());
     RegisterPanel(CreateHistoryPanel());
     RegisterActions();
+
+    // Initialize cross-platform audio backend (gracefully falls back to headless if no output device)
+    if (!audioEngine.Initialize(false)) {
+        audioEngine.Initialize(true);
+        Log("Audio initialized in headless mode (no audio output device detected).");
+    }
 
     Log("Editor ready. Press Ctrl+K for Command Palette or drag an asset into Scene / Inspector.");
 }
@@ -307,11 +322,36 @@ void Editor::RegisterActions() {
                       [this]() { return !playing && !clipboard.empty(); }, [this]() { PasteSelection(); }});
     actions.Register({"edit.delete", "Delete", "Eliminar", "Edit", "Del",
                       [this]() { return !playing && !selection.Empty(); }, [this]() { DeleteSelection(); }});
+    actions.Register({"edit.rename", "Rename Selected Object", "Renombrar objeto seleccionado", "Edit", "F2",
+                      [this]() { return !playing && selection.Active() != 0; },
+                      [this]() { BeginRenameSelectedObject(); }});
     actions.Register({"edit.command_palette", "Command Palette...", "Paleta de Comandos...", "Edit", "Ctrl+K",
                       []() { return true; },
                       [this]() {
                           commandPaletteFilter[0] = '\0';
                           commandPaletteOpen = !commandPaletteOpen;
+                      }});
+
+    actions.Register({"play.toggle", "Play / Stop Scene", "Ejecutar / Detener escena", "Play", "Ctrl+P",
+                      [this]() { return !IsLoading() && !scriptBuild.valid(); },
+                      [this]() {
+                          if (playing) StopPlay();
+                          else StartPlay();
+                      }});
+    actions.Register({"play.pause", "Pause / Resume Play", "Pausar / Reanudar ejecución", "Play", "Ctrl+Shift+P",
+                      [this]() { return playing; },
+                      [this]() {
+                          paused = !paused;
+                          if (paused) ReleasePlayerInput();
+                      }});
+    actions.Register({"play.step", "Step One Frame", "Avanzar un fotograma", "Play", "Ctrl+Alt+P",
+                      [this]() { return playing; },
+                      [this]() {
+                          if (!paused) {
+                              paused = true;
+                              ReleasePlayerInput();
+                          }
+                          stepOneFrame = true;
                       }});
 
     actions.Register({"gizmo.translate", "Gizmo: Move", "Gizmo: Mover", "Transform", "W",
@@ -320,6 +360,8 @@ void Editor::RegisterActions() {
                       [this]() { return !playing; }, [this]() { operation = ImGuizmo::ROTATE; }});
     actions.Register({"gizmo.scale", "Gizmo: Scale", "Gizmo: Escalar", "Transform", "R",
                       [this]() { return !playing; }, [this]() { operation = ImGuizmo::SCALE; }});
+    actions.Register({"object.drop_to_ground", "Snap Selection to Floor", "Bajar selección al suelo", "Transform", "End",
+                      [this]() { return !playing && !selection.Empty(); }, [this]() { DropSelectionToGround(); }});
 
     actions.Register({"view.frame", "Frame Selection", "Enfocar selección", "View", "F",
                       [this]() { return !playing && !selection.Empty(); }, [this]() { FocusSelection(); }});
@@ -339,6 +381,9 @@ void Editor::RegisterActions() {
     actions.Register({"object.create_empty", "Create Empty Object", "Crear objeto vacío", "GameObject", "",
                       [this]() { return !playing; },
                       [this]() { CreateEmptyObject(); }});
+    actions.Register({"object.create_camera", "Create Camera", "Crear cámara", "GameObject", "",
+                      [this]() { return !playing; },
+                      [this]() { CreateCameraObject(); }});
     actions.Register({"object.create_player", "Create Player FPS", "Crear jugador FPS", "GameObject", "",
                       [this]() { return !playing; }, [this]() { CreatePlayer(); }});
     actions.Register({"object.create_dir_light", "Create Directional Light", "Crear luz direccional", "GameObject", "",
@@ -347,6 +392,18 @@ void Editor::RegisterActions() {
                       [this]() { return !playing; }, [this]() { CreateLight(LightType::Point); }});
     actions.Register({"object.create_spot_light", "Create Spot Light", "Crear foco (Spot)", "GameObject", "",
                       [this]() { return !playing; }, [this]() { CreateLight(LightType::Spot); }});
+    actions.Register({"object.create_audio_source", "Create Audio Source", "Crear fuente de audio", "GameObject", "",
+                      [this]() { return !playing; },
+                      [this]() {
+                          Remember("Create Audio Source");
+                          GameObject obj;
+                          obj.name = "Audio Source";
+                          obj.mesh.clear();
+                          obj.audioSource = AudioSourceComponent{};
+                          const uint32_t id = scene.Add(std::move(obj));
+                          selection.SelectSingle(id);
+                          SendObjectToCollab(id);
+                      }});
 
     // Auto-register toggle actions for every registered closeable panel
     for (const std::unique_ptr<EditorPanel>& panel : panels) {
@@ -1291,6 +1348,8 @@ void Editor::CollabPopUp() {
 }
 
 Editor::~Editor() {
+    Audio::Unbind();
+    audioEngine.Shutdown();
     Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
     ClearThumbnails();
@@ -1477,7 +1536,49 @@ void Editor::PreferencesWindow() {
         if (ImGui::SliderFloat("##Rounding", &prefs.rounding, 2.0f, 8.0f, "%.0f px")) {
             changed = true;
         }
+
+        RebelUI::PropertyLabel(TR("Play Mode Tint", "Tinte en Play"));
+        if (RebelUI::ToggleSwitch("##PlayTintOn", &prefs.playModeTintEnabled)) {
+            changed = true;
+        }
+        if (prefs.playModeTintEnabled) {
+            ImGui::SameLine(0.0f, 8.0f);
+            float pt[3] = {prefs.playModeTint.x, prefs.playModeTint.y, prefs.playModeTint.z};
+            if (ImGui::ColorEdit3("##PlayTintCol", pt, ImGuiColorEditFlags_NoInputs)) {
+                prefs.playModeTint = {pt[0], pt[1], pt[2], 1.0f};
+                changed = true;
+            }
+        }
+
+        RebelUI::PropertyLabel(TR("Autosave Backup", "Autoguardado"));
+        if (RebelUI::ToggleSwitch("##AutosaveOn", &prefs.autosaveEnabled)) {
+            changed = true;
+        }
+        if (prefs.autosaveEnabled) {
+            RebelUI::PropertyLabel(TR("Interval (min)", "Intervalo (min)"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderInt("##AutosaveMin", &prefs.autosaveIntervalMinutes, 1, 30)) {
+                changed = true;
+            }
+        }
         ImGui::EndTable();
+    }
+
+    if (ImGui::CollapsingHeader(TR("Keyboard Shortcuts", "Atajos de teclado"))) {
+        if (ImGui::BeginTable("##ShortcutTable", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg, {0.0f, 130.0f})) {
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Keys", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+            const bool es = prefs.language == EditorLanguage::Spanish;
+            for (const EditorAction& act : actions.All()) {
+                if (act.shortcut.empty()) continue;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted((es && !act.labelEs.empty()) ? act.labelEs.c_str() : act.labelEn.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextColored(pal.accentHover, "%s", act.shortcut.c_str());
+            }
+            ImGui::EndTable();
+        }
     }
 
     ImGui::Spacing();
@@ -1709,13 +1810,14 @@ void Editor::Redo() {
     PreserveLockedObjectsAndSyncDiff(previous);
 }
 
-uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point) {
+uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point, uint32_t parentId) {
     std::string ext = std::filesystem::path(key).extension().string();
     for (char& c : ext)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (ext == ".glb" || ext == ".gltf") {
         const SkinnedModelAsset* asset = assets.GetSkinnedAsset(key);
         GameObject o;
+        o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
         o.mesh.clear();
         o.name = std::filesystem::path(key).stem().string();
         o.skinnedMesh = SkinnedMeshRendererComponent{};
@@ -1748,6 +1850,7 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point) {
 
     const Model& model = assets.GetModel(key);
     GameObject o;
+    o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
     o.mesh = key;
     o.collider = ColliderComponent{};
     o.collider->type = key == "builtin:cube" ? ColliderType::Box : ColliderType::Mesh;
@@ -1768,13 +1871,14 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point) {
     return newId;
 }
 
-uint32_t Editor::CreateEmptyObject() {
+uint32_t Editor::CreateEmptyObject(uint32_t parentId) {
     if (scene.objects.size() >= 10000) {
         Log("Object limit reached.");
         return 0;
     }
     const std::vector<uint32_t> beforeSel = ActiveSelection();
     GameObject o;
+    o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
     o.name = "Empty Object";
     o.mesh.clear();
     const uint32_t newId = scene.Add(std::move(o));
@@ -1783,6 +1887,194 @@ uint32_t Editor::CreateEmptyObject() {
         "Create Empty Object", scene, {newId}, {}, beforeSel, ActiveSelection()));
     SendObjectToCollab(newId);
     return newId;
+}
+
+uint32_t Editor::CreateCameraObject(uint32_t parentId) {
+    if (scene.objects.size() >= 10000) {
+        Log("Object limit reached.");
+        return 0;
+    }
+    const std::vector<uint32_t> beforeSel = ActiveSelection();
+    GameObject o;
+    o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
+    o.name = "Camera";
+    o.mesh.clear();
+    o.camera = CameraComponent{};
+    o.camera->main = false;
+    o.transform.position = camera.position + camera.Forward() * 3.0f;
+    o.transform.rotation = DirectionToRotation(camera.Forward());
+    const uint32_t newId = scene.Add(std::move(o));
+    selection.SelectSingle(newId);
+    PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+        "Create Camera", scene, {newId}, {}, beforeSel, ActiveSelection()));
+    SendObjectToCollab(newId);
+    return newId;
+}
+
+bool Editor::AttachScriptToObject(uint32_t objectId, const std::string& scriptKeyOrLabel) {
+    GameObject* obj = scene.Find(objectId);
+    if (!obj) return false;
+    if (IsObjectLockedByOther(objectId)) {
+        const auto owner = CollabLockOwnerInfo(objectId);
+        Log("Collab: cannot attach script — locked by " + (owner ? owner->name : std::string("another user")) + ".");
+        return false;
+    }
+    // Resolve asset key -> script label (class name)
+    std::string scriptName = scriptKeyOrLabel;
+    for (const AssetEntry& e : assets.Entries()) {
+        if (e.kind == AssetKind::Script && (e.key == scriptKeyOrLabel || e.guid == scriptKeyOrLabel || e.label == scriptKeyOrLabel)) {
+            scriptName = e.label;
+            break;
+        }
+    }
+    if (scriptName.empty()) return false;
+    if (std::find(obj->scripts.begin(), obj->scripts.end(), scriptName) != obj->scripts.end()) {
+        Notify("Script already attached: " + scriptName, ToastKind::Warning, 2.2f);
+        return false;
+    }
+    const std::string beforeJson = Scene::EncodeObjectJson(*obj);
+    obj->scripts.push_back(scriptName);
+    const std::string afterJson = Scene::EncodeObjectJson(*obj);
+    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+    deltas.push_back({objectId, beforeJson, afterJson});
+    PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Attach Script " + scriptName, std::move(deltas), 0ULL));
+    history.BreakMergeChain();
+    SendObjectToCollab(objectId);
+    Notify("Attached " + scriptName + " -> " + obj->name, ToastKind::Success, 2.5f);
+    return true;
+}
+
+bool Editor::SaveObjectAsPrefab(uint32_t objectId) {
+    const GameObject* o = scene.Find(objectId);
+    if (!o) return false;
+    try {
+        const std::string stem = SafeName(o->name.empty() ? "Prefab" : o->name.c_str());
+        std::filesystem::path dir = assets.Root() / "Assets" / "Prefabs";
+        std::filesystem::create_directories(dir);
+        std::filesystem::path path = dir / (stem + ".prefab");
+        int suffix = 1;
+        while (std::filesystem::exists(path)) {
+            path = dir / (stem + "_" + std::to_string(suffix++) + ".prefab");
+        }
+        scene.SavePrefabSubtree(o->id, path);
+        assets.Scan();
+        Log("Prefab saved: " + path.filename().string());
+        Notify("Prefab created: " + path.filename().string(), ToastKind::Success, 2.8f);
+        return true;
+    } catch (const std::exception& e) {
+        Log(e.what());
+        Notify(e.what(), ToastKind::Error, 3.5f);
+        return false;
+    }
+}
+
+void Editor::DropSelectionToGround() {
+    const std::vector<uint32_t> ids = ActiveSelection();
+    if (ids.empty()) return;
+    std::vector<EditTransformCommand::Entry> entries;
+    for (uint32_t id : ids) {
+        GameObject* obj = scene.Find(id);
+        if (!obj || IsObjectLockedByOther(id)) continue;
+        const Transform before = obj->transform;
+        float minY = 0.0f;
+        if (!obj->mesh.empty()) {
+            const Model& m = assets.GetModel(obj->mesh);
+            const glm::mat4 world = scene.WorldMatrix(id);
+            float lowest = 1e30f;
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec3 corner((c & 1) ? m.Max().x : m.Min().x,
+                                       (c & 2) ? m.Max().y : m.Min().y,
+                                       (c & 4) ? m.Max().z : m.Min().z);
+                const glm::vec3 wp = glm::vec3(world * glm::vec4(corner, 1.0f));
+                lowest = std::min(lowest, wp.y);
+            }
+            minY = lowest;
+        } else {
+            minY = scene.WorldMatrix(id)[3].y;
+        }
+        if (std::fabs(minY) > 0.0005f) {
+            obj->transform.position.y -= minY;
+            scene.MarkTransformDirty(id);
+            SendTransformToCollab(id, obj->transform);
+            entries.push_back({id, before, obj->transform});
+        }
+    }
+    if (!entries.empty()) {
+        PushExecutedCommand(std::make_unique<EditTransformCommand>("Snap to Floor", std::move(entries), 0ULL));
+        history.BreakMergeChain();
+        Notify("Snapped to floor (Y = 0)", ToastKind::Info, 1.8f);
+    }
+}
+
+void Editor::ImportDroppedFiles(const std::vector<std::filesystem::path>& paths) {
+    if (paths.empty()) return;
+    const AssetOperations::ImportSummary res = AssetOperations::ImportExternalFiles(assets.Root(), paths);
+    if (res.importedCount > 0) {
+        assets.Scan();
+        ClearThumbnails();
+        const std::string msg = "Imported " + std::to_string(res.importedCount) +
+                                (res.importedCount == 1 ? " asset" : " assets");
+        Log(msg);
+        Notify(msg, ToastKind::Success, 3.0f);
+    }
+    for (const std::string& err : res.errors) {
+        Log("[Error] Import failed: " + err);
+        Notify("Import error: " + err, ToastKind::Error, 4.0f);
+    }
+    if (res.importedCount == 0 && res.errors.empty() && res.skippedCount > 0) {
+        Notify("Unsupported file type(s) dropped.", ToastKind::Warning, 2.5f);
+    }
+}
+
+void Editor::Notify(const std::string& text, ToastKind kind, float duration) {
+    toasts.Push(text, kind, duration);
+}
+
+std::string Editor::WindowTitle() const {
+    std::string title = "Zeal Engine - ";
+    title += (sceneName[0] != '\0') ? std::string(sceneName) : std::string("Untitled");
+    if (dirty) {
+        title += "*";
+    }
+    if (playing) {
+        title += paused ? " [PAUSED]" : " [PLAYING]";
+    }
+    return title;
+}
+
+void Editor::SelectAssetForInspector(const std::string& key) {
+    if (inspectorLocked) return;
+    inspectedAssetKey = key;
+}
+
+void Editor::BeginRenameSelectedObject() {
+    const uint32_t activeId = selection.Active();
+    const GameObject* obj = scene.Find(activeId);
+    if (!obj || IsObjectLockedByOther(activeId)) return;
+    hierarchyRenamingId = activeId;
+    Zeal::Platform::CopyString(hierarchyRenameBuf, obj->name);
+    hierarchyRenameFocus = true;
+}
+
+void Editor::TickAutosave(float dt) {
+    const auto& prefs = ZealUI::Preferences();
+    if (!prefs.autosaveEnabled || playing || !dirty || scenePath.empty()) {
+        autosaveTimer = 0.0f;
+        return;
+    }
+    autosaveTimer += dt;
+    const float intervalSec = static_cast<float>(std::clamp(prefs.autosaveIntervalMinutes, 1, 60)) * 60.0f;
+    if (autosaveTimer >= intervalSec) {
+        autosaveTimer = 0.0f;
+        try {
+            std::filesystem::path backup = scenePath;
+            backup += ".autosave";
+            scene.Save(backup);
+            Notify("Autosaved backup: " + backup.filename().string(), ToastKind::Info, 2.5f);
+        } catch (const std::exception& e) {
+            Log(std::string("[Warning] Autosave failed: ") + e.what());
+        }
+    }
 }
 
 bool Editor::ReparentObject(uint32_t id, uint32_t newParent) {
@@ -2124,6 +2416,11 @@ void Editor::StartPlay() {
         return;
     }
 
+    if (ZealUI::Preferences().consoleClearOnPlay) {
+        messages.clear();
+        assets.messages.clear();
+    }
+
     if (scriptBuild.valid()) {
         playRequested = true;
         return;
@@ -2223,6 +2520,8 @@ void Editor::SetupPlaySceneObjects() {
     skinPalettes.clear();
     particleRuntimes.clear();
     particleBatches.clear();
+    audioEngine.StopAll();
+    Audio::Bind(&audioEngine, &playScene, &assets);
 
     physicsAccumulator = 0.0f;
     physicsWorld.BuildFromScene(playScene);
@@ -2358,6 +2657,8 @@ void Editor::StopPlay() {
     skinPalettes.clear();
     particleRuntimes.clear();
     particleBatches.clear();
+    Audio::Unbind();
+    audioEngine.StopAll();
     scriptInput.ClearAllActions();
     inputReader.ResetMouse();
     playRequested = false;
@@ -2506,9 +2807,12 @@ void Editor::SaveScene() {
         scene.view.farPlane = camera.farPlane;
         scene.Save(scenePath);
         dirty = false;
+        autosaveTimer = 0.0f;
+        ZealUI::Preferences().RecordRecentScene(scenePath.u8string());
         assets.Scan();
         CaptureActiveSceneThumbnail();
         Log("Scene saved: " + scenePath.filename().string());
+        Notify("Saved " + scenePath.filename().string(), ToastKind::Success, 2.2f);
     } catch (const std::exception& e) {
         Log(e.what());
     }
@@ -2526,23 +2830,29 @@ void Editor::OpenScene(const std::filesystem::path& path) {
     ReplaceScene(path, false);
 }
 
-void Editor::ReplaceScene(const std::filesystem::path& path, bool empty) {
+void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool starterTemplate) {
     try {
-        auto loaded = empty ? Scene{} : Scene::Load(path);
+        auto loaded = empty ? (starterTemplate ? AssetOperations::CreateStarterScene() : Scene{}) : Scene::Load(path);
         pendingSnapshot.reset();
         history.Clear();
         scene = std::move(loaded);
         selection.Clear();
+        inspectedAssetKey.clear();
         sceneThumbCaptured = false;
         preloadNeeded = interactiveLoading;
         loadCancelled = false;
+        autosaveTimer = 0.0f;
         if (empty) {
             Zeal::Platform::CopyString(sceneName, "Untitled");
+            if (!scene.objects.empty()) {
+                selection.SelectSingle(scene.objects.front().id);
+            }
             dirty = true;
         } else {
             scenePath = path;
             const auto name = path.stem().string();
             Zeal::Platform::CopyString(sceneName, name);
+            ZealUI::Preferences().RecordRecentScene(path.u8string());
             RestoreSceneView();
             if (!scene.objects.empty())
                 selection.SelectSingle(scene.objects.front().id);
@@ -2626,7 +2936,7 @@ bool Editor::ResolveSceneChange(SceneChangeChoice choice) {
     } else if (pendingClose) {
         closeApproved = true;
     } else {
-        ReplaceScene(pendingPath, pendingNewScene);
+        ReplaceScene(pendingPath, pendingNewScene, pendingNewSceneStarter);
     }
     return true;
 }
@@ -2790,14 +3100,42 @@ void Editor::Shell() {
                 assetTab = 5;
                 ImGui::SetWindowFocus("###Assets");
             }
-            if (ImGui::MenuItem(TR("New Scene", "Nueva escena"))) {
+            if (ImGui::MenuItem(TR("New Scene (Starter)", "Nueva escena (Plantilla)"))) {
                 if (dirty) {
                     pendingNewScene = true;
+                    pendingNewSceneStarter = true;
                     pendingClose = false;
                     pendingPath.clear();
                     confirmSceneChange = true;
                 } else
-                    ReplaceScene({}, true);
+                    ReplaceScene({}, true, true);
+            }
+            if (ImGui::MenuItem(TR("New Empty Scene", "Nueva escena vacía"))) {
+                if (dirty) {
+                    pendingNewScene = true;
+                    pendingNewSceneStarter = false;
+                    pendingClose = false;
+                    pendingPath.clear();
+                    confirmSceneChange = true;
+                } else
+                    ReplaceScene({}, true, false);
+            }
+            if (!prefs.recentScenes.empty() && ImGui::BeginMenu(TR("Recent Scenes", "Escenas recientes"))) {
+                for (const std::string& rec : prefs.recentScenes) {
+                    const std::filesystem::path recPath = std::filesystem::u8path(rec);
+                    const std::string label = recPath.filename().u8string() + "##" + rec;
+                    if (ImGui::MenuItem(label.c_str())) {
+                        if (std::filesystem::is_regular_file(recPath)) {
+                            OpenScene(recPath);
+                        } else {
+                            Notify("Scene file not found: " + recPath.filename().u8string(), ToastKind::Warning, 3.0f);
+                        }
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s", rec.c_str());
+                    }
+                }
+                ImGui::EndMenu();
             }
             ImGui::EndMenu();
         }
@@ -2907,6 +3245,7 @@ void Editor::Shell() {
         }
         if (ImGui::BeginMenu(TR("GameObject", "Objeto"))) {
             ActionRegistryUI::MenuItem(actions, "object.create_cube");
+            ActionRegistryUI::MenuItem(actions, "object.create_camera");
             ActionRegistryUI::MenuItem(actions, "object.create_player");
             ImGui::Separator();
             ActionRegistryUI::MenuItem(actions, "object.create_dir_light");
@@ -2914,6 +3253,8 @@ void Editor::Shell() {
             ActionRegistryUI::MenuItem(actions, "object.create_spot_light");
             ImGui::Separator();
             ActionRegistryUI::MenuItem(actions, "object.create_empty");
+            ImGui::Separator();
+            ActionRegistryUI::MenuItem(actions, "object.drop_to_ground");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(TR("Window", "Ventana"))) {
@@ -2974,16 +3315,21 @@ void Editor::Shell() {
     }
     ImGui::EndDisabled();
 
-    // Sleek layered Toolbar
+    // Sleek layered Toolbar (with Unity-style Play Mode Tint when playing)
     const float toolbarHeight = 42.0f;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.bgToolbar);
+    const ImVec4 toolbarBg =
+        (playing && prefs.playModeTintEnabled) ? MixColor(pal.bgToolbar, prefs.playModeTint, 0.55f, 1.0f) : pal.bgToolbar;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, toolbarBg);
     ImGui::BeginChild("Toolbar", {0, toolbarHeight}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     {
         auto* draw = ImGui::GetWindowDrawList();
         const ImVec2 winMin = ImGui::GetWindowPos();
         const ImVec2 winSize = ImGui::GetWindowSize();
+        const ImU32 sepCol = (playing && prefs.playModeTintEnabled)
+                                 ? ImGui::GetColorU32(MixColor(prefs.playModeTint, {1.0f, 1.0f, 1.0f, 1.0f}, 0.25f, 1.0f))
+                                 : ImGui::GetColorU32(pal.borderSubtle);
         draw->AddLine({winMin.x, winMin.y + winSize.y - 1.0f}, {winMin.x + winSize.x, winMin.y + winSize.y - 1.0f},
-                      ImGui::GetColorU32(pal.borderSubtle), 1.0f);
+                      sepCol, (playing && prefs.playModeTintEnabled) ? 2.0f : 1.0f);
     }
     ImGui::BeginDisabled(IsLoading());
 
@@ -3209,6 +3555,21 @@ void Editor::Shortcuts() {
         actions.Trigger("edit.command_palette");
         return;
     }
+    // Always allow Ctrl+P / Ctrl+Shift+P / Ctrl+Alt+P even while playing
+    if (io.KeyCtrl && !io.WantTextInput && !commandPaletteOpen && ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+        if (io.KeyAlt && !io.KeyShift) {
+            actions.Trigger("play.step");
+            return;
+        }
+        if (io.KeyShift && !io.KeyAlt) {
+            actions.Trigger("play.pause");
+            return;
+        }
+        if (!io.KeyShift && !io.KeyAlt) {
+            actions.Trigger("play.toggle");
+            return;
+        }
+    }
     const bool blocked = commandPaletteOpen || playing || io.WantTextInput || ImGui::IsAnyItemActive() || navigating ||
                          ImGuizmo::IsUsing();
     ActionRegistryUI::ProcessShortcuts(actions, blocked);
@@ -3218,6 +3579,10 @@ void Editor::Frame(float dt) {
     if (pingHighlightTimer > 0.0f) {
         pingHighlightTimer = std::max(0.0f, pingHighlightTimer - dt);
     }
+    if (cameraSpeedHudTimer > 0.0f) {
+        cameraSpeedHudTimer = std::max(0.0f, cameraSpeedHudTimer - dt);
+    }
+    TickAutosave(dt);
     PollCollab();
     PollScriptBuild();
     PollScriptWatch(dt);
@@ -3251,6 +3616,10 @@ void Editor::Frame(float dt) {
         }
     }
 
+    if (playing) {
+        audioEngine.SyncScene(playScene, assets, paused);
+    }
+
     // Finalize pending Remember() diffs once active widget drags finish
     if (pendingSnapshot.has_value() && !ImGui::IsAnyItemActive()) {
         CommitPendingSnapshot();
@@ -3258,6 +3627,7 @@ void Editor::Frame(float dt) {
     if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing()) {
         history.BreakMergeChain();
     }
+    toasts.UpdateAndDraw(dt);
 }
 
 void Editor::CapturePlayerInput() {

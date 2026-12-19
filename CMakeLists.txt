@@ -153,6 +153,23 @@ else()
 endif()
 set_target_properties(zeal_meshoptimizer PROPERTIES FOLDER "Dependencies")
 
+# --- miniaudio + stb_vorbis (Cross-platform Audio Engine, MIT-0 / Public Domain) ---
+add_library(zeal_miniaudio STATIC
+    "${ZEAL_DEPS_DIR}/miniaudio/miniaudio_impl.c"
+)
+target_include_directories(zeal_miniaudio PUBLIC
+    "${ZEAL_DEPS_DIR}/miniaudio"
+)
+target_include_directories(zeal_miniaudio PRIVATE
+    "${ZEAL_DEPS_DIR}/STB/include"
+)
+if(MSVC)
+    target_compile_options(zeal_miniaudio PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(zeal_miniaudio PRIVATE -w)
+endif()
+set_target_properties(zeal_miniaudio PROPERTIES FOLDER "Dependencies")
+
 # ------------------------------------------------------------------------------
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
@@ -160,6 +177,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Animation.cpp
     EngineRuntimeZeal/AssetRegistry.cpp
     EngineRuntimeZeal/Assets.cpp
+    EngineRuntimeZeal/Audio.cpp
     EngineRuntimeZeal/Component.cpp
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/Debug.cpp
@@ -186,6 +204,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Animation.h
     EngineRuntimeZeal/AssetRegistry.h
     EngineRuntimeZeal/Assets.h
+    EngineRuntimeZeal/Audio.h
     EngineRuntimeZeal/CameraView.h
     EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/ComponentReflection.h
@@ -234,7 +253,7 @@ target_include_directories(EngineRuntimeZeal PRIVATE
 )
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
 target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
-target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer)
+target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer zeal_miniaudio)
 
 if(WIN32)
     target_compile_definitions(EngineRuntimeZeal PRIVATE
@@ -273,6 +292,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/ActionRegistry.cpp
     ZealEditor/ActionRegistryUI.cpp
     ZealEditor/AssetField.cpp
+    ZealEditor/AssetOperations.cpp
     ZealEditor/CollabClient.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
@@ -306,6 +326,8 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/ActionRegistry.h
     ZealEditor/ActionRegistryUI.h
     ZealEditor/AssetField.h
+    ZealEditor/AssetOperations.h
+    ZealEditor/ToastManager.h
     ZealEditor/CollabClient.h
     ZealEditor/CollabCommand.h
     ZealEditor/CollabFrame.h
@@ -457,6 +479,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/Main.cpp
     ZealTests/PhysicsTests.cpp
     ZealEditor/ActionRegistry.cpp
+    ZealEditor/AssetOperations.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp

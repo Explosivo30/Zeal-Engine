@@ -11,6 +11,7 @@
 #include "Transform.h"
 #include "LightProbes.h"
 #include "Particles.h"
+#include "Audio.h"
 #include <map>
 
 
@@ -139,6 +140,8 @@ struct GameObject {
     std::optional<DecalComponent> decal;
     std::optional<LightProbeGroupComponent> lightProbeGroup;
     std::optional<ParticleSystemComponent> particleSystem;
+    std::optional<AudioListenerComponent> audioListener;
+    std::optional<AudioSourceComponent> audioSource;
 };
 
 struct SceneLighting {

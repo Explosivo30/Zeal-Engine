@@ -14,9 +14,11 @@
 #include "AssetField.h"
 #include "EditorSelection.h"
 #include "EditCommand.h"
+#include "ToastManager.h"
 #include "Panels/EditorPanel.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
+#include "../EngineRuntimeZeal/Audio.h"
 
 #include <optional>
 #include <memory>
@@ -73,12 +75,22 @@ public:
     void PushExecutedCommand(std::unique_ptr<IEditCommand> command);
     void CommitPendingSnapshot();
     uint32_t CreatePlayer();
-    uint32_t CreateEmptyObject();
-    uint32_t AddMesh(const std::string& key,const glm::vec3& point);
+    uint32_t CreateEmptyObject(uint32_t parentId = 0);
+    uint32_t CreateCameraObject(uint32_t parentId = 0);
+    uint32_t AddMesh(const std::string& key,const glm::vec3& point, uint32_t parentId = 0);
     bool ReparentObject(uint32_t id, uint32_t newParent);
     bool AssignMaterialToObject(uint32_t objectId, std::size_t slot, const std::string& token);
     bool AssignTextureToObject(uint32_t objectId, const std::string& token);
+    bool AttachScriptToObject(uint32_t objectId, const std::string& scriptKeyOrLabel);
     bool ToggleObjectVisibility(uint32_t objectId);
+    bool SaveObjectAsPrefab(uint32_t objectId);
+    void DropSelectionToGround();
+    void ImportDroppedFiles(const std::vector<std::filesystem::path>& paths);
+    void Notify(const std::string& text, ToastKind kind = ToastKind::Info, float duration = 3.0f);
+    std::string WindowTitle() const;
+    bool IsDirty() const { return dirty; }
+    void SelectAssetForInspector(const std::string& key);
+    void BeginRenameSelectedObject();
     void DuplicateSelection();
     void DeleteSelection();
     void CopySelection();
@@ -140,8 +152,31 @@ private:
     SelectionService selection;
     CommandHistory history;
     ActionRegistry actions;
+    ToastManager toasts;
     bool commandPaletteOpen = false;
     char commandPaletteFilter[128]{};
+    bool inspectorLocked = false;
+    uint32_t inspectorLockedId = 0;
+    std::string inspectedAssetKey;
+    uint32_t hierarchyRenamingId = 0;
+    char hierarchyRenameBuf[128]{};
+    bool hierarchyRenameFocus = false;
+    bool hierarchyScrollToActive = false;
+    uint32_t hierarchyLastClickedId = 0;
+    bool marqueeActive = false;
+    ImVec2 marqueeStart{};
+    ImVec2 marqueeEnd{};
+    float cameraSpeedHudTimer = 0.0f;
+    float autosaveTimer = 0.0f;
+    char consoleSearch[128]{};
+    std::string projectRenamingKey;
+    char projectRenameBuf[128]{};
+    bool projectRenameFocus = false;
+    std::string projectDeleteKey;
+    bool projectDeleteModal = false;
+    int projectCreateKind = 0; // 1=Folder, 2=Material, 3=Script, 4=Scene
+    char projectCreateBuf[128]{};
+    bool projectCreateModal = false;
     std::optional<PendingSnapshot> pendingSnapshot;
     Scene playScene;
     LiveScripts liveScripts;
@@ -158,6 +193,7 @@ private:
   
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
+    AudioEngine audioEngine;
     std::unordered_map<uint32_t, AnimatorInstance> animators;
     std::unordered_map<uint32_t, std::vector<glm::mat4>> skinPalettes;
     std::unordered_map<uint32_t, ParticleSystemRuntime> particleRuntimes;
@@ -180,7 +216,7 @@ private:
     bool playerCaptured=false,restoreKeyboardNav=false,rawMouseReady=false;
     double lastMouseX=0,lastMouseY=0;
     std::filesystem::path scenePath, pendingPath;
-    bool confirmSceneChange=false, pendingNewScene=false, pendingClose=false, closeApproved=false;
+    bool confirmSceneChange=false, pendingNewScene=false, pendingNewSceneStarter=true, pendingClose=false, closeApproved=false;
     std::optional<Project> pendingProject;
     std::filesystem::path pendingProjectFolder;
     void RequestNewProject(const std::filesystem::path& folder);
@@ -204,7 +240,7 @@ private:
     bool IsSelected(uint32_t id) const;
     std::vector<uint32_t> ActiveSelection() const;
     float snapValue=1.f;
-    int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Materials, 4: Prefabs, 5: Scenes, 6: Scripts
+    int assetTab=0; // 0: All, 1: Models, 2: Textures, 3: Materials, 4: Prefabs, 5: Scenes, 6: Scripts, 7: Audio
     std::string selectedAssetKey;
     std::string pingAssetKey;
     float pingHighlightTimer = 0.0f;
@@ -278,6 +314,8 @@ private:
     void DecalInspector(GameObject& object);
     void LightProbeGroupInspector(GameObject& object);
     void ParticleSystemInspector(GameObject& object);
+    void AudioListenerInspector(GameObject& object);
+    void AudioSourceInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
     void UpdateEditSkinPalettes();
     void UpdateParticles(const Scene& targetScene, float dt);
@@ -293,7 +331,9 @@ private:
     void RestoreSceneView();
     void RegisterActions();
     void Shortcuts();
-    void ReplaceScene(const std::filesystem::path& path, bool empty);
+    void ReplaceScene(const std::filesystem::path& path, bool empty, bool starterTemplate = false);
+    void TickAutosave(float dt);
+    void DrawAssetInspector(const std::string& assetKey);
     void SceneChangeDialog();
     glm::vec3 PlacementPoint(const ImVec2& mouse) const;
     void AddPrefab(const std::string& key,const glm::vec3& point);

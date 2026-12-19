@@ -467,6 +467,7 @@ void AssetManager::Scan() {
         else if (ext == ".zealmat") kind = AssetKind::Material;
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
+        else if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") kind = AssetKind::Audio;
         else continue;
         const std::string key = std::filesystem::relative(entry.path(), root).generic_string();
         const std::string guid = registry.EnsureMetaAndRegister(key, entry.path());

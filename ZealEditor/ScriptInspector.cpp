@@ -42,6 +42,7 @@ AssetKind ToAssetKind(AssetRefKind filter)
     case AssetRefKind::Prefab:   return AssetKind::Prefab;
     case AssetRefKind::Scene:    return AssetKind::Scene;
     case AssetRefKind::Script:   return AssetKind::Script;
+    case AssetRefKind::Audio:    return AssetKind::Audio;
     case AssetRefKind::Any:      break;
     }
     return AssetKind::Mesh;
@@ -348,6 +349,12 @@ void ScriptInspectorFields::Object(const char* key, const char* label, GameObjec
 
     const char* displayLabel = (label != nullptr) ? label : key;
     ImGui::PushID(key);
+    const ImGuiPayload* activeDrag = ImGui::GetDragDropPayload();
+    const bool draggingObject = activeDrag != nullptr && activeDrag->IsDataType("ENGINE_OBJECT");
+    if (draggingObject) {
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.27f, 0.88f, 0.50f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+    }
     if (ImGui::BeginCombo(displayLabel, preview))
     {
         std::uint32_t chosenId = value.id;
@@ -386,6 +393,25 @@ void ScriptInspectorFields::Object(const char* key, const char* label, GameObjec
             object.scriptFields[scriptName][key] = value;
         }
         ImGui::EndCombo();
+    }
+    if (draggingObject) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ENGINE_OBJECT")) {
+            if (payload->DataSize == static_cast<int>(sizeof(uint32_t))) {
+                const uint32_t droppedId = *static_cast<const uint32_t*>(payload->Data);
+                if (droppedId != value.id && scene.Find(droppedId) != nullptr) {
+                    if (onBeforeEdit) {
+                        onBeforeEdit();
+                    }
+                    value.id = droppedId;
+                    object.scriptFields[scriptName][key] = value;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
     }
     ImGui::PopID();
 }

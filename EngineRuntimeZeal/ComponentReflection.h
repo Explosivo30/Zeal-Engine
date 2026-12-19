@@ -16,6 +16,8 @@ ENGINE_API void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& p
 ENGINE_API void ReflectComponent(FieldVisual& fields, PlayerComponent& player);
 ENGINE_API void ReflectComponent(FieldVisual& fields, SkinnedMeshRendererComponent& skinned);
 ENGINE_API void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp);
+ENGINE_API void ReflectComponent(FieldVisual& fields, AudioListenerComponent& listener);
+ENGINE_API void ReflectComponent(FieldVisual& fields, AudioSourceComponent& source);
 
 // Captures all reflected field values of a component into a ScriptFieldMap (for Copy Component & Reset defaults)
 class FieldCaptureVisitor final : public FieldVisual {

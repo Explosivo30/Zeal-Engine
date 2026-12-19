@@ -18,6 +18,7 @@ AssetKind RefKindToAssetKind(AssetRefKind kind) {
     case AssetRefKind::Prefab:   return AssetKind::Prefab;
     case AssetRefKind::Scene:    return AssetKind::Scene;
     case AssetRefKind::Script:   return AssetKind::Script;
+    case AssetRefKind::Audio:    return AssetKind::Audio;
     case AssetRefKind::Any:      break;
     }
     return AssetKind::Mesh;
@@ -399,6 +400,12 @@ void ReflectedFieldDrawer::Object(const char* key, const char* label, GameObject
 
     const GameObject* found = scene.Find(value.id);
     const char* preview = (found != nullptr) ? found->name.c_str() : "None";
+    const ImGuiPayload* activeDrag = ImGui::GetDragDropPayload();
+    const bool draggingObject = activeDrag != nullptr && activeDrag->IsDataType("ENGINE_OBJECT");
+    if (draggingObject) {
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.27f, 0.88f, 0.50f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+    }
     if (ImGui::BeginCombo("##v", preview)) {
         if (ImGui::Selectable("None", value.id == 0)) {
             if (value.id != 0) {
@@ -417,6 +424,22 @@ void ReflectedFieldDrawer::Object(const char* key, const char* label, GameObject
             ImGui::PopID();
         }
         ImGui::EndCombo();
+    }
+    if (draggingObject) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ENGINE_OBJECT")) {
+            if (payload->DataSize == static_cast<int>(sizeof(uint32_t))) {
+                const uint32_t droppedId = *static_cast<const uint32_t*>(payload->Data);
+                if (droppedId != value.id && scene.Find(droppedId) != nullptr) {
+                    value.id = droppedId;
+                    RecordEdit(key, displayLabel, value);
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
     }
     ImGui::PopID();
 }

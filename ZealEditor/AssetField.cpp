@@ -58,6 +58,7 @@ RebelUI::Icon IconForAssetKind(AssetKind kind) {
     case AssetKind::Prefab:   return RebelUI::Icon::Prefab;
     case AssetKind::Scene:    return RebelUI::Icon::Scene;
     case AssetKind::Script:   return RebelUI::Icon::Script;
+    case AssetKind::Audio:    return RebelUI::Icon::Play;
     }
     return RebelUI::Icon::AllAssets;
 }
@@ -70,6 +71,7 @@ ImU32 AccentForAssetKind(AssetKind kind) {
     case AssetKind::Prefab:   return IM_COL32(48, 185, 135, 235);
     case AssetKind::Scene:    return IM_COL32(240, 186, 72, 235);
     case AssetKind::Script:   return IM_COL32(82, 204, 230, 235);
+    case AssetKind::Audio:    return IM_COL32(242, 108, 152, 235);
     }
     return IM_COL32(180, 185, 195, 235);
 }

@@ -23,7 +23,41 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     const std::string title = PanelTitle("Inspector", "Inspector", "Inspector");
     ImGui::Begin(title.c_str(), pOpen);
 
-    auto* object = (playing ? playScene : scene).Find(selection.Active());
+    // Top Inspector Lock bar (pin current object while browsing assets or selecting other objects)
+    {
+        const uint32_t currentTargetId = inspectorLocked ? inspectorLockedId : selection.Active();
+        const char* lockLabel = inspectorLocked ? TR("Locked", "Bloqueado") : TR("Lock", "Fijar");
+        const float btnW = ImGui::CalcTextSize(lockLabel).x + 20.0f;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - btnW));
+        if (RebelUI::Button(lockLabel, {btnW, 22.0f},
+                            inspectorLocked ? RebelUI::Kind::Primary : RebelUI::Kind::Utility, inspectorLocked)) {
+            inspectorLocked = !inspectorLocked;
+            if (inspectorLocked) {
+                inspectorLockedId = selection.Active();
+                inspectedAssetKey.clear();
+            } else {
+                inspectorLockedId = 0;
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", TR("Lock Inspector to the current object.",
+                                       "Fija el Inspector en el objeto actual."));
+        }
+        if (inspectorLocked && currentTargetId != 0 && (playing ? playScene : scene).Find(currentTargetId) == nullptr) {
+            inspectorLocked = false;
+            inspectorLockedId = 0;
+        }
+    }
+
+    // Asset Inspector mode when user clicked an asset in Content Browser (and Inspector is unlocked)
+    if (!inspectorLocked && !inspectedAssetKey.empty()) {
+        DrawAssetInspector(inspectedAssetKey);
+        ImGui::End();
+        return;
+    }
+
+    const uint32_t targetId = inspectorLocked ? inspectorLockedId : selection.Active();
+    auto* object = (playing ? playScene : scene).Find(targetId);
     if (!object) {
         ImGui::Spacing();
         ImGui::TextColored(pal.textMuted, "%s",
@@ -387,6 +421,8 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     if (object->decal) DecalInspector(*object);
     if (object->lightProbeGroup) LightProbeGroupInspector(*object);
     if (object->particleSystem) ParticleSystemInspector(*object);
+    if (object->audioListener) AudioListenerInspector(*object);
+    if (object->audioSource) AudioSourceInspector(*object);
     if (object->collider) ColliderInspector(*object);
     if (object->rigidBody) RigidBodyInspector(*object);
     if (object->player) PlayerInspector(*object);
@@ -452,12 +488,40 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
     }
 
-    // Prominent + Add Component button
+    // Prominent + Add Component button (also accepts Script drag-and-drop!)
     ImGui::Spacing();
     if (RebelUI::Button(TR("Add Component", "Añadir componente"), {ImGui::GetContentRegionAvail().x, 30.0f},
                         RebelUI::Kind::Secondary, false, RebelUI::Icon::Plus)) {
         addComponentFilter[0] = 0;
         ImGui::OpenPopup("AddComponent");
+    }
+    if (!playing && !lockedByOther && ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetDragPayloadType)) {
+            if (payload->DataSize == static_cast<int>(sizeof(AssetDragPayload))) {
+                const AssetDragPayload* asset = static_cast<const AssetDragPayload*>(payload->Data);
+                if (asset->kind == AssetKind::Script) {
+                    AttachScriptToObject(object->id, asset->key);
+                    transformSent = true;
+                } else if (asset->kind == AssetKind::Material) {
+                    AssignMaterialToObject(object->id, 0,
+                                           asset->guid[0] != '\0' ? std::string(asset->guid) : std::string(asset->key));
+                    transformSent = true;
+                } else if (asset->kind == AssetKind::Texture) {
+                    AssignTextureToObject(object->id,
+                                          asset->guid[0] != '\0' ? std::string(asset->guid) : std::string(asset->key));
+                    transformSent = true;
+                } else if (asset->kind == AssetKind::Audio) {
+                    if (!object->audioSource) {
+                        object->audioSource = AudioSourceComponent{};
+                    }
+                    object->audioSource->clip =
+                        asset->guid[0] != '\0' ? std::string(asset->guid) : std::string(asset->key);
+                    commitObjectEdit("Assign Audio Clip");
+                    transformSent = true;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
     }
 
     bool createScript = false;
@@ -529,6 +593,16 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             object->particleSystem = ParticleSystemComponent{};
             object->mesh.clear();
             commitObjectEdit("Add Particle System");
+        }
+        if (!object->audioListener && matches("Audio Listener Oyente Sonido Oido") &&
+            ImGui::MenuItem(TR("Audio Listener", "Oyente de Audio"))) {
+            object->audioListener = AudioListenerComponent{};
+            commitObjectEdit("Add Audio Listener");
+        }
+        if (!object->audioSource && matches("Audio Source Sonido Musica SFX Voz Clip") &&
+            ImGui::MenuItem(TR("Audio Source", "Fuente de Audio"))) {
+            object->audioSource = AudioSourceComponent{};
+            commitObjectEdit("Add Audio Source");
         }
 
         ImGui::Separator();

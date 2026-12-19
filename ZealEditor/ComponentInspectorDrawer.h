@@ -125,6 +125,22 @@ void DrawReflectedComponent(Scene& scene,
     const RebelUI::ComponentCardResult card =
         RebelUI::BeginComponentCard(cardId, title, icon, &enabled, true, true, true);
 
+    std::unordered_map<std::string, ScriptFieldMap>& clipMap = ComponentClipboard();
+    const bool hasClipboard = (clipMap.find(cardId) != clipMap.end());
+    bool ctxReset = false;
+    bool ctxCopy = false;
+    bool ctxPaste = false;
+    bool ctxRemove = false;
+    const std::string ctxId = std::string("##CompCtx_") + cardId;
+    if (ImGui::BeginPopupContextItem(ctxId.c_str())) {
+        if (ImGui::MenuItem(TR("Reset Component", "Restablecer componente"))) ctxReset = true;
+        if (ImGui::MenuItem(TR("Copy Component Values", "Copiar valores"))) ctxCopy = true;
+        if (ImGui::MenuItem(TR("Paste Component Values", "Pegar valores"), nullptr, false, hasClipboard)) ctxPaste = true;
+        ImGui::Separator();
+        if (ImGui::MenuItem(TR("Remove Component", "Eliminar componente"))) ctxRemove = true;
+        ImGui::EndPopup();
+    }
+
     if (card.toggledEnabled) {
         for (std::size_t i = 0; i < targets.size(); ++i) {
             (targets[i]->*memberPtr)->enabled = enabled;
@@ -132,7 +148,7 @@ void DrawReflectedComponent(Scene& scene,
         commitDeltas(std::string("Toggle ") + cardId, 0ULL);
     }
 
-    if (card.resetClicked) {
+    if (card.resetClicked || ctxReset) {
         for (std::size_t i = 0; i < targets.size(); ++i) {
             *(targets[i]->*memberPtr) = ComponentT{};
         }
@@ -140,10 +156,23 @@ void DrawReflectedComponent(Scene& scene,
         commitDeltas(std::string("Reset ") + cardId, 0ULL);
     }
 
+    if (ctxCopy) {
+        FieldCaptureVisitor capture;
+        ReflectComponent(capture, comp);
+        clipMap[cardId] = std::move(capture.captured);
+    }
+    if (ctxPaste && hasClipboard) {
+        const ScriptFieldMap& stored = clipMap[cardId];
+        for (std::size_t i = 0; i < targets.size(); ++i) {
+            FieldApplyMapVisitor applier(stored);
+            ReflectComponent(applier, *(targets[i]->*memberPtr));
+        }
+        onPostEdit(activeObject, "paste");
+        commitDeltas(std::string("Paste ") + cardId, 0ULL);
+    }
+
     if (card.open) {
         // Compact Copy / Paste component strip inside the card
-        std::unordered_map<std::string, ScriptFieldMap>& clipMap = ComponentClipboard();
-        const bool hasClipboard = (clipMap.find(cardId) != clipMap.end());
         if (RebelUI::SmallButton(TR("Copy", "Copiar"))) {
             FieldCaptureVisitor capture;
             ReflectComponent(capture, comp);
@@ -199,7 +228,7 @@ void DrawReflectedComponent(Scene& scene,
         RebelUI::EndComponentCard();
     }
 
-    if (card.removeClicked) {
+    if (card.removeClicked || ctxRemove) {
         for (std::size_t i = 0; i < targets.size(); ++i) {
             (targets[i]->*memberPtr).reset();
             onRemoved(*targets[i]);

@@ -34,7 +34,8 @@ enum class AssetRefKind
 	Prefab,
 	Scene,
 	Script,
-	Material
+	Material,
+	Audio
 };
 
 //Reference to a project asset identified by its asset key

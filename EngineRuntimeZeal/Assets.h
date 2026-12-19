@@ -13,7 +13,7 @@
 #include <vector>
 #include "AssetRegistry.h"
 
-enum class AssetKind { Mesh, Texture, Material, Prefab, Scene, Script };
+enum class AssetKind { Mesh, Texture, Material, Prefab, Scene, Script, Audio };
 struct AssetEntry 
 {
     std::string key, label; 

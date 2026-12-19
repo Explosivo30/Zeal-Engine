@@ -253,6 +253,44 @@ void Editor::SceneSettings() {
         }
     }
 
+    // Audio Mixer Card (Master / SFX / Music / Voice buses)
+    {
+        const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+            "AudioMixer", TR("Audio Mixer (Buses)", "Mezclador de Audio (Buses)"), RebelUI::Icon::Play, nullptr, true,
+            false, false);
+        if (card.open) {
+            if (ImGui::BeginTable("##AudioMixerProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                const struct {
+                    const char* label;
+                    const char* id;
+                    AudioBus bus;
+                } buses[4] = {
+                    {"Master", "##BusMaster", AudioBus::Master},
+                    {"SFX", "##BusSFX", AudioBus::SFX},
+                    {"Music", "##BusMusic", AudioBus::Music},
+                    {"Voice", "##BusVoice", AudioBus::Voice}
+                };
+                for (int i = 0; i < 4; ++i) {
+                    RebelUI::PropertyLabel(buses[i].label);
+                    float vol = audioEngine.GetBusVolume(buses[i].bus);
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat(buses[i].id, &vol, 0.0f, 1.5f, "%.2f")) {
+                        audioEngine.SetBusVolume(buses[i].bus, vol);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            if (RebelUI::Button(TR("Stop All Sounds", "Detener todos los sonidos"),
+                                {ImGui::GetContentRegionAvail().x, 22.0f}, RebelUI::Kind::Utility)) {
+                audioEngine.StopAll();
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
     if (trackSceneDiff) {
         const bool lightingChanged = beforeLighting.position != settings.lighting.position ||
                                      beforeLighting.background != settings.lighting.background ||

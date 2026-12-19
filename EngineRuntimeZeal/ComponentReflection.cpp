@@ -248,6 +248,43 @@ void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp) {
     lp.spacing = glm::clamp(FromVector3(spacing), glm::vec3(0.5f), glm::vec3(50.0f));
 }
 
+void ReflectComponent(FieldVisual& fields, AudioListenerComponent& listener) {
+    fields.FloatRange("masterGain", "Master Gain", listener.masterGain, 0.0f, 2.0f);
+}
+
+void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
+    AssetReference clipRef{src.clip, AssetRefKind::Audio};
+    fields.Asset("clip", "Audio Clip", clipRef);
+    src.clip = clipRef.key;
+
+    static const char* kBuses[] = {"Master", "SFX", "Music", "Voice"};
+    int busIdx = static_cast<int>(src.bus);
+    fields.EnumField("bus", "Bus", busIdx, kBuses, 4);
+    src.bus = static_cast<AudioBus>(std::clamp(busIdx, 0, 3));
+
+    static const char* kModes[] = {"Memory (SFX)", "Stream (Music)"};
+    int modeIdx = static_cast<int>(src.loadMode);
+    fields.EnumField("loadMode", "Load Mode", modeIdx, kModes, 2);
+    src.loadMode = static_cast<AudioLoadMode>(std::clamp(modeIdx, 0, 1));
+
+    fields.FloatRange("volume", "Volume", src.volume, 0.0f, 2.0f);
+    fields.FloatRange("pitch", "Pitch", src.pitch, 0.1f, 4.0f);
+    fields.Bool("loop", "Loop", src.loop);
+    fields.Bool("playOnAwake", "Play On Awake", src.playOnAwake);
+
+    fields.FloatRange("spatialBlend", "Spatial (2D-3D)", src.spatialBlend, 0.0f, 1.0f);
+    if (src.spatialBlend > 0.001f) {
+        fields.FloatRange("minDistance", "Min Distance", src.minDistance, 0.01f, 1000.0f);
+        const float minMax = src.minDistance + 0.01f;
+        fields.FloatRange("maxDistance", "Max Distance", src.maxDistance, minMax, 10000.0f);
+
+        static const char* kRolloffs[] = {"Inverse", "Linear", "Exponential"};
+        int rollIdx = static_cast<int>(src.rolloff);
+        fields.EnumField("rolloff", "Rolloff", rollIdx, kRolloffs, 3);
+        src.rolloff = static_cast<AudioRolloff>(std::clamp(rollIdx, 0, 2));
+    }
+}
+
 void FieldCaptureVisitor::Int(const char* key, const char* label, int& value) {
     (void)label;
     if (key != nullptr) captured[key] = value;

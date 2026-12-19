@@ -2,25 +2,18 @@
 #include "EditorPanel.h"
 #include "EditorPanelHelpers.h"
 #include "../RebelUI.h"
-#include "../ScriptInspector.h"
-#include "../ViewportInput.h"
-#include "../../EngineRuntimeZeal/Debug.h"
-#include "../../EngineRuntimeZeal/EngineAPI.h"
 #include "../../EngineRuntimeZeal/Platform.h"
-#include "../../EngineRuntimeZeal/SceneManager.h"
-#include "../../EngineRuntimeZeal/ZealTime.h"
 
-#include <GLFW/glfw3.h>
 #include <imgui_internal.h>
-#include <gtc/type_ptr.hpp>
 
 #include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
 #include <functional>
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 using namespace ZealEditorUtil;
+
 void Editor::DrawHierarchyPanel(bool* pOpen) {
     using namespace ZealUI;
     const auto pal = BuildPalette();
@@ -41,32 +34,62 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                       {searchPos.x + 12.0f, searchPos.y + ImGui::GetFrameHeight() * 0.5f}, 12.0f,
                       ImGui::GetColorU32(pal.textMuted));
 
+    auto drawCreateMenuItems = [&](uint32_t parentId) {
+        if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))) CreateEmptyObject(parentId);
+        if (ImGui::MenuItem(TR("Cube", "Cubo"))) AddMesh("builtin:cube", {0, 0, 0}, parentId);
+        if (ImGui::MenuItem(TR("Camera", "Cámara"))) CreateCameraObject(parentId);
+        if (parentId == 0 && ImGui::MenuItem(TR("Player FPS", "Jugador FPS"))) CreatePlayer();
+        if (parentId == 0) {
+            ImGui::Separator();
+            if (ImGui::MenuItem(TR("Directional Light", "Luz direccional"))) CreateLight(LightType::Directional);
+            if (ImGui::MenuItem(TR("Point Light", "Luz puntual"))) CreateLight(LightType::Point);
+            if (ImGui::MenuItem(TR("Spot Light", "Foco (Spot)"))) CreateLight(LightType::Spot);
+        }
+    };
+
     ImGui::SameLine(0.0f, 6.0f);
     if (RebelUI::Button(createLabel, {createW, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary, false,
                         RebelUI::Icon::Plus)) {
         ImGui::OpenPopup("CrearObjeto");
     }
     if (ImGui::BeginPopup("CrearObjeto")) {
-        if (ImGui::MenuItem(TR("Cube", "Cubo")))
-            AddMesh("builtin:cube", {0, 0, 0});
-        if (ImGui::MenuItem(TR("Player FPS", "Jugador FPS")))
-            CreatePlayer();
-        ImGui::Separator();
-        if (ImGui::MenuItem(TR("Directional Light", "Luz direccional")))
-            CreateLight(LightType::Directional);
-        if (ImGui::MenuItem(TR("Point Light", "Luz puntual")))
-            CreateLight(LightType::Point);
-        if (ImGui::MenuItem(TR("Spot Light", "Foco (Spot)")))
-            CreateLight(LightType::Spot);
-        ImGui::Separator();
-        if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío")))
-            CreateEmptyObject();
+        drawCreateMenuItems(0);
         ImGui::EndPopup();
     }
     ImGui::Spacing();
 
+    // Pre-collect ancestors of the active object so we can auto-expand them when selected from Viewport
+    std::unordered_set<uint32_t> expandAncestors;
+    if (hierarchyScrollToActive && selection.Active() != 0) {
+        const GameObject* cur = scene.Find(selection.Active());
+        int guard = 0;
+        while (cur != nullptr && cur->parent != 0 && guard++ < 64) {
+            expandAncestors.insert(cur->parent);
+            cur = scene.Find(cur->parent);
+        }
+    }
+
     ImGui::BeginChild("ObjectList", {0, 0});
-    uint32_t duplicate = 0, remove = 0, reparent = 0, newParent = 0;
+    uint32_t duplicate = 0, remove = 0, reparent = 0, newParent = 0, savePrefabId = 0;
+    uint32_t dropAssetTarget = 0;
+    AssetDragPayload droppedAsset{};
+    bool hasDroppedAsset = false;
+    std::vector<uint32_t> visibleOrder;
+    visibleOrder.reserve(scene.objects.size());
+    uint32_t shiftRangeTarget = 0;
+
+    // Detect active asset drag anywhere for row drop feedback
+    const ImGuiPayload* activeDrag = ImGui::GetDragDropPayload();
+    const bool draggingAsset = activeDrag != nullptr && activeDrag->IsDataType(kAssetDragPayloadType) &&
+                               activeDrag->DataSize == static_cast<int>(sizeof(AssetDragPayload));
+    AssetKind draggingAssetKind = AssetKind::Mesh;
+    if (draggingAsset) {
+        draggingAssetKind = static_cast<const AssetDragPayload*>(activeDrag->Data)->kind;
+    }
+    const bool assetDroppableOnRow =
+        draggingAsset && (draggingAssetKind == AssetKind::Material || draggingAssetKind == AssetKind::Texture ||
+                          draggingAssetKind == AssetKind::Script);
+
     const float rowH = 26.0f;
 
     std::function<void(uint32_t, int)> draw = [&](uint32_t parent, int depth) {
@@ -74,6 +97,8 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             const bool searching = hierarchyFilter[0] != 0;
             if (searching ? !Contains(object.name, hierarchyFilter) : object.parent != parent)
                 continue;
+            visibleOrder.push_back(object.id);
+
             const bool hasChildren =
                 !searching && std::any_of(scene.objects.begin(), scene.objects.end(), [&](const GameObject& child) {
                     return child.parent == object.id;
@@ -84,6 +109,15 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             auto* storage = ImGui::GetStateStorage();
             const ImGuiID openKey = ImGui::GetID("##TreeOpen");
             bool isOpen = storage->GetBool(openKey, true);
+            if (expandAncestors.count(object.id) > 0 && !isOpen) {
+                isOpen = true;
+                storage->SetBool(openKey, true);
+            }
+
+            if (hierarchyScrollToActive && object.id == selection.Active()) {
+                ImGui::SetScrollHereY(0.5f);
+                hierarchyScrollToActive = false;
+            }
 
             const ImVec2 rowMin = ImGui::GetCursorScreenPos();
             const float rowW = ImGui::GetContentRegionAvail().x;
@@ -100,20 +134,61 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                 lockBadgeW = std::min(92.0f, ownerSz.x + 20.0f) + 4.0f;
             }
 
-            // Main row interactive hitbox exclud right-side eye icon
+            // Inline F2 rename input box
+            if (hierarchyRenamingId == object.id && !lockOwner) {
+                ImGui::SetCursorScreenPos({rowMin.x + indent + 24.0f, rowMin.y + 2.0f});
+                ImGui::SetNextItemWidth(std::max(80.0f, rowW - indent - eyeAreaW - 30.0f));
+                if (hierarchyRenameFocus) {
+                    ImGui::SetKeyboardFocusHere();
+                    hierarchyRenameFocus = false;
+                }
+                const bool enterPressed = ImGui::InputText(
+                    "##InlineRename", hierarchyRenameBuf, sizeof(hierarchyRenameBuf),
+                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                const bool cancelled = ImGui::IsKeyPressed(ImGuiKey_Escape);
+                const bool lostFocus = !ImGui::IsItemActive() && ImGui::IsItemDeactivated();
+                if (cancelled) {
+                    hierarchyRenamingId = 0;
+                } else if (enterPressed || lostFocus) {
+                    const std::string trimmed(hierarchyRenameBuf);
+                    if (!trimmed.empty() && trimmed != object.name) {
+                        const std::string beforeJson = Scene::EncodeObjectJson(object);
+                        object.name = trimmed;
+                        const std::string afterJson = Scene::EncodeObjectJson(object);
+                        std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                        deltas.push_back({object.id, beforeJson, afterJson});
+                        PushExecutedCommand(
+                            std::make_unique<ModifyObjectsCommand>("Rename Object", std::move(deltas), 0ULL));
+                        history.BreakMergeChain();
+                        SendObjectToCollab(object.id);
+                    }
+                    hierarchyRenamingId = 0;
+                }
+                ImGui::SetCursorScreenPos({rowMin.x, rowMax.y});
+                ImGui::Dummy({0.0f, 1.0f});
+                if (hasChildren && isOpen) draw(object.id, depth + 1);
+                ImGui::PopID();
+                continue;
+            }
+
+            // Main row interactive hitbox excluding right-side eye icon
             ImGui::SetCursorScreenPos(rowMin);
             ImGui::InvisibleButton("##RowHit", {std::max(20.0f, rowW - eyeAreaW), rowH});
             const bool rowHovered = ImGui::IsItemHovered();
             if (ImGui::IsItemClicked(0)) {
-                // Clicking arrow toggles expand/collapse
                 if (hasChildren && ImGui::GetIO().MousePos.x < rowMin.x + indent + 20.0f) {
                     isOpen = !isOpen;
                     storage->SetBool(openKey, isOpen);
                 } else {
-                    if (ImGui::GetIO().KeyCtrl) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    if (io.KeyShift && hierarchyLastClickedId != 0) {
+                        shiftRangeTarget = object.id;
+                    } else if (io.KeyCtrl) {
                         ToggleSelection(object.id);
+                        hierarchyLastClickedId = object.id;
                     } else {
                         SelectSingle(object.id);
+                        hierarchyLastClickedId = object.id;
                     }
                     if (ImGui::IsMouseDoubleClicked(0))
                         FocusSelection();
@@ -125,12 +200,12 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                                       lockOwner->name.c_str());
                 } else {
                     ImGui::SetTooltip("%s\n%s", object.name.c_str(),
-                                      TR("Double-click to frame. Drag to reparent.",
-                                         "Doble clic para enfocar. Arrastra para emparentar."));
+                                      TR("Double-click to frame. F2 to rename. Drag to reparent or drop assets.",
+                                         "Doble clic para enfocar. F2 para renombrar. Arrastra para emparentar o soltar recursos."));
                 }
             }
 
-            // Drag & Drop for reparenting (disabled if locked by another peer)
+            // Drag & Drop source (reparent / drop into Project to create Prefab / drop into Script ObjectRef)
             if (!lockOwner && ImGui::BeginDragDropSource()) {
                 ImGui::SetDragDropPayload("ENGINE_OBJECT", &object.id, sizeof(object.id));
                 ImGui::TextUnformatted(object.name.c_str());
@@ -141,28 +216,51 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                     reparent = *static_cast<const uint32_t*>(payload->Data);
                     newParent = object.id;
                 }
+                if (assetDroppableOnRow) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetDragPayloadType)) {
+                        if (payload->DataSize == static_cast<int>(sizeof(AssetDragPayload))) {
+                            droppedAsset = *static_cast<const AssetDragPayload*>(payload->Data);
+                            dropAssetTarget = object.id;
+                            hasDroppedAsset = true;
+                        }
+                    }
+                }
                 ImGui::EndDragDropTarget();
             }
+
+            // Right-click object context menu
             if (ImGui::BeginPopupContextItem("##ObjCtx")) {
                 if (!IsSelected(object.id)) {
                     SelectSingle(object.id);
                 }
-                if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección")))
+                if (ImGui::MenuItem(TR("Frame Selection", "Enfocar selección"), "F"))
                     FocusSelection();
                 ImGui::BeginDisabled(lockOwner.has_value());
-                if (ImGui::MenuItem(TR("Duplicate", "Duplicar")))
+                if (ImGui::MenuItem(TR("Rename", "Renombrar"), "F2")) {
+                    hierarchyRenamingId = object.id;
+                    Zeal::Platform::CopyString(hierarchyRenameBuf, object.name);
+                    hierarchyRenameFocus = true;
+                }
+                if (ImGui::MenuItem(TR("Duplicate", "Duplicar"), "Ctrl+D"))
                     duplicate = object.id;
-                if (ImGui::MenuItem(TR("Delete Object and Children", "Eliminar objeto e hijos")))
-                    remove = object.id;
+                if (ImGui::MenuItem(TR("Save as Prefab", "Guardar como prefab")))
+                    savePrefabId = object.id;
+                if (ImGui::BeginMenu(TR("Create Child", "Crear hijo"))) {
+                    drawCreateMenuItems(object.id);
+                    ImGui::EndMenu();
+                }
                 if (object.parent && ImGui::MenuItem(TR("Move to Root", "Mover a la raíz"))) {
                     reparent = object.id;
                     newParent = 0;
                 }
+                ImGui::Separator();
+                if (ImGui::MenuItem(TR("Delete Object and Children", "Eliminar objeto e hijos"), "Del"))
+                    remove = object.id;
                 ImGui::EndDisabled();
                 ImGui::EndPopup();
             }
 
-            // Row background + crimson left selection indicator
+            // Row background + selection indicator + asset drop feedback
             if (isSelected) {
                 drawList->AddRectFilled(rowMin, rowMax,
                                         ImGui::GetColorU32(rowHovered ? pal.accentSoftHover : pal.accentSoft), 4.0f);
@@ -170,22 +268,24 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             } else if (rowHovered) {
                 drawList->AddRectFilled(rowMin, rowMax, ImGui::GetColorU32(pal.bgCardHeader), 4.0f);
             }
+            if (rowHovered && draggingAsset) {
+                const ImU32 dropCol = assetDroppableOnRow ? IM_COL32(68, 224, 128, 255) : IM_COL32(238, 82, 83, 255);
+                drawList->AddRect(rowMin, rowMax, dropCol, 4.0f, 0, 1.8f);
+            }
 
-            // Expand/Collapse caret
             const float cy = rowMin.y + rowH * 0.5f;
             if (hasChildren) {
-                const float ax = rowMin.x + indent + 10.0f;
-                const ImU32 caretCol = ImGui::GetColorU32(pal.textMuted);
+                const float ax = rowMin.x + indent + 11.0f;
+                const ImU32 arrowCol = ImGui::GetColorU32(pal.textMuted);
                 if (isOpen) {
-                    drawList->AddTriangleFilled({ax - 3.5f, cy - 2.0f}, {ax + 3.5f, cy - 2.0f}, {ax, cy + 2.5f},
-                                                caretCol);
+                    drawList->AddTriangleFilled({ax - 3.5f, cy - 2.0f}, {ax + 3.5f, cy - 2.0f}, {ax, cy + 3.0f},
+                                                arrowCol);
                 } else {
-                    drawList->AddTriangleFilled({ax - 2.0f, cy - 3.5f}, {ax + 2.5f, cy}, {ax - 2.0f, cy + 3.5f},
-                                                caretCol);
+                    drawList->AddTriangleFilled({ax - 2.0f, cy - 3.5f}, {ax + 3.0f, cy}, {ax - 2.0f, cy + 3.5f},
+                                                arrowCol);
                 }
             }
 
-            // Object type icon
             RebelUI::Icon objIcon = RebelUI::Icon::Cube;
             ImVec4 iconTint = pal.textSecondary;
             if (object.player) {
@@ -204,19 +304,18 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             if (!object.visible)
                 iconTint.w *= 0.45f;
 
-            const float iconX = rowMin.x + indent + 24.0f;
+            const float iconX = rowMin.x + indent + 26.0f;
             RebelUI::DrawIcon(*drawList, objIcon, {iconX, cy}, 13.0f, ImGui::GetColorU32(iconTint));
 
-            // Object name (clipped cleanly before lock badge & eye button)
-            ImVec4 textCol = isSelected       ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f}
-                             : object.visible ? pal.textPrimary
-                                              : pal.textMuted;
-            const ImVec2 nameSize = ImGui::CalcTextSize(object.name.c_str());
-            const ImVec4 textClip{iconX + 12.0f, rowMin.y, rowMax.x - eyeAreaW - lockBadgeW - 4.0f, rowMax.y};
-            drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {iconX + 13.0f, cy - nameSize.y * 0.5f},
-                              ImGui::GetColorU32(textCol), object.name.c_str(), nullptr, 0.0f, &textClip);
+            const float nameX = iconX + 13.0f;
+            const ImVec4 textCol = isSelected       ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f}
+                                   : object.visible ? pal.textPrimary
+                                                    : pal.textMuted;
+            const ImVec4 clip{nameX, rowMin.y, rowMax.x - eyeAreaW - lockBadgeW - 4.0f, rowMax.y};
+            drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                              {nameX, cy - ImGui::GetTextLineHeight() * 0.5f}, ImGui::GetColorU32(textCol),
+                              object.name.c_str(), nullptr, 0.0f, &clip);
 
-            // Collab remote lock badge pill (if locked by another peer)
             if (lockOwner) {
                 const float badgeW = lockBadgeW - 4.0f;
                 const float badgeH = 18.0f;
@@ -259,11 +358,51 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
         }
     };
     draw(0, 0);
+
+    // Right-click on empty Hierarchy background -> Create GameObject menu
+    if (ImGui::BeginPopupContextWindow("##HierarchyBgCtx", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+        drawCreateMenuItems(0);
+        ImGui::EndPopup();
+    }
+
     ImGui::EndChild();
+
+    // Apply Shift+Click range selection across visible hierarchy rows
+    if (shiftRangeTarget != 0 && hierarchyLastClickedId != 0) {
+        auto itA = std::find(visibleOrder.begin(), visibleOrder.end(), hierarchyLastClickedId);
+        auto itB = std::find(visibleOrder.begin(), visibleOrder.end(), shiftRangeTarget);
+        if (itA != visibleOrder.end() && itB != visibleOrder.end()) {
+            if (itA > itB) std::swap(itA, itB);
+            std::vector<uint32_t> rangeIds(itA, itB + 1);
+            selection.SetSelection(rangeIds, shiftRangeTarget);
+        } else {
+            SelectSingle(shiftRangeTarget);
+            hierarchyLastClickedId = shiftRangeTarget;
+        }
+    }
+
+    if (hasDroppedAsset && dropAssetTarget != 0) {
+        const std::string token =
+            (droppedAsset.guid[0] != '\0') ? std::string(droppedAsset.guid) : std::string(droppedAsset.key);
+        if (droppedAsset.kind == AssetKind::Material) {
+            if (AssignMaterialToObject(dropAssetTarget, 0, token)) {
+                Notify("Material assigned", ToastKind::Success, 2.0f);
+            }
+        } else if (droppedAsset.kind == AssetKind::Texture) {
+            if (AssignTextureToObject(dropAssetTarget, token)) {
+                Notify("Texture assigned", ToastKind::Success, 2.0f);
+            }
+        } else if (droppedAsset.kind == AssetKind::Script) {
+            AttachScriptToObject(dropAssetTarget, droppedAsset.key);
+        }
+    }
 
     if (duplicate) {
         SelectSingle(duplicate);
         DuplicateSelection();
+    }
+    if (savePrefabId) {
+        SaveObjectAsPrefab(savePrefabId);
     }
     if (remove) {
         SelectSingle(remove);
@@ -275,17 +414,16 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
     ImGui::End();
 }
 
+namespace {
+class HierarchyPanel final : public EditorPanel {
+public:
+    const char* Id() const override { return "Hierarchy"; }
+    const char* Name() const override { return ZealUI::TR("Hierarchy", "Jerarquía"); }
+    bool DisableDuringPlay() const override { return true; }
+    void Draw(Editor& editor, float) override { editor.DrawHierarchyPanel(&open); }
+};
+} // namespace
 
-namespace
-{
-    class HierarchyPanel final : public EditorPanel
-    {
-    public:
-        const char* Id() const override { return "Hierarchy"; }
-        const char* Name() const override { return ZealUI::TR("Hierarchy", "Jerarquía"); }
-        bool DisableDuringPlay() const override { return true; }
-        void Draw(Editor& editor, float) override { editor.DrawHierarchyPanel(&open); }
-    };
+std::unique_ptr<EditorPanel> CreateHierarchyPanel() {
+    return std::make_unique<HierarchyPanel>();
 }
-
-std::unique_ptr<EditorPanel> CreateHierarchyPanel() { return std::make_unique<HierarchyPanel>(); }

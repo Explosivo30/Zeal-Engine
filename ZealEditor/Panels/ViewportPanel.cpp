@@ -88,6 +88,12 @@ void Editor::DrawViewportPanel(float dt) {
         if (navigating) {
             camera.yaw += io.MouseDelta.x * .20f;
             camera.pitch = std::clamp(camera.pitch - io.MouseDelta.y * .20f, -89.f, 89.f);
+            // Unity-style mouse wheel speed adjustment while flying with RMB held
+            if (io.MouseWheel != 0.0f) {
+                const float factor = io.MouseWheel > 0.0f ? 1.2f : (1.0f / 1.2f);
+                camera.speed = std::clamp(camera.speed * factor, 0.5f, 100.0f);
+                cameraSpeedHudTimer = 1.6f;
+            }
             const auto forward = camera.Forward(), right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0)));
             glm::vec3 movement(0);
             if (ImGui::IsKeyDown(ImGuiKey_W))
@@ -105,12 +111,23 @@ void Editor::DrawViewportPanel(float dt) {
             if (glm::length(movement) > .001f)
                 camera.position += glm::normalize(movement) * camera.speed * (io.KeyShift ? 3.f : 1.f) * dt;
         }
+        // Alt + Left-Mouse Orbit around selected object (or focal point 6m ahead)
+        if (!playing && windowHovered && !navigating && io.KeyAlt && ImGui::IsMouseDragging(0) && !ImGuizmo::IsUsing()) {
+            glm::vec3 pivot = camera.position + camera.Forward() * 6.0f;
+            if (const GameObject* sel = scene.Find(selection.Active())) {
+                pivot = glm::vec3(scene.WorldMatrix(sel->id)[3]);
+            }
+            const float dist = std::max(0.5f, glm::length(camera.position - pivot));
+            camera.yaw += io.MouseDelta.x * 0.30f;
+            camera.pitch = std::clamp(camera.pitch - io.MouseDelta.y * 0.30f, -89.0f, 89.0f);
+            camera.position = pivot - camera.Forward() * dist;
+        }
         if (windowHovered && !navigating && ImGui::IsMouseDragging(2)) {
             const auto right = glm::normalize(glm::cross(camera.Forward(), glm::vec3(0, 1, 0)));
             camera.position -= right * io.MouseDelta.x * .015f;
             camera.position += glm::vec3(0, 1, 0) * io.MouseDelta.y * .015f;
         }
-        if (windowHovered && io.MouseWheel != 0 && !ImGui::IsAnyItemActive())
+        if (windowHovered && !navigating && io.MouseWheel != 0 && !ImGui::IsAnyItemActive())
             camera.position += camera.Forward() * io.MouseWheel * std::max(1.f, camera.speed * .3f);
         if (playing && windowHovered && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
             ToggleFlashlight();
@@ -160,6 +177,32 @@ void Editor::DrawViewportPanel(float dt) {
 
     // Attach Drag & Drop and hover detection directly to the 3D scene image!
     const bool imageHovered = ImGui::IsItemHovered();
+    if (!playing && imageHovered) {
+        const ImGuiPayload* liveDrag = ImGui::GetDragDropPayload();
+        if (liveDrag != nullptr && liveDrag->IsDataType(kAssetDragPayloadType) &&
+            liveDrag->DataSize == static_cast<int>(sizeof(AssetDragPayload))) {
+            const AssetDragPayload* asset = static_cast<const AssetDragPayload*>(liveDrag->Data);
+            if (asset->kind == AssetKind::Material || asset->kind == AssetKind::Texture ||
+                asset->kind == AssetKind::Script) {
+                const int px = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
+                const int py = renderer.Height() - 1 -
+                               static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
+                const uint32_t hoverId = renderer.Pick(px, py);
+                const GameObject* hoverObj = scene.Find(hoverId != 0 ? hoverId : selection.Active());
+                const std::string badge = hoverObj
+                                              ? (std::string(TR("Drop on: ", "Soltar en: ")) + hoverObj->name)
+                                              : std::string(TR("No target object", "Sin objeto destino"));
+                const ImVec2 bSz = ImGui::CalcTextSize(badge.c_str());
+                const ImVec2 bMin{io.MousePos.x + 14.0f, io.MousePos.y + 18.0f};
+                const ImVec2 bMax{bMin.x + bSz.x + 14.0f, bMin.y + bSz.y + 8.0f};
+                ImDrawList* fdl = ImGui::GetForegroundDrawList();
+                const ImU32 border = hoverObj ? IM_COL32(68, 224, 128, 255) : IM_COL32(238, 82, 83, 255);
+                fdl->AddRectFilled(bMin, bMax, IM_COL32(20, 24, 32, 235), 4.0f);
+                fdl->AddRect(bMin, bMax, border, 4.0f, 0, 1.5f);
+                fdl->AddText({bMin.x + 7.0f, bMin.y + 4.0f}, IM_COL32(242, 245, 250, 255), badge.c_str());
+            }
+        }
+    }
     if (!playing && ImGui::BeginDragDropTarget()) {
         const ImGuiPayload* unifiedPayload = ImGui::AcceptDragDropPayload(kAssetDragPayloadType);
         if (unifiedPayload != nullptr && unifiedPayload->DataSize == static_cast<int>(sizeof(AssetDragPayload))) {
@@ -172,7 +215,8 @@ void Editor::DrawViewportPanel(float dt) {
                 AddPrefab(keyStr, PlacementPoint(io.MousePos));
             } else if (asset->kind == AssetKind::Scene) {
                 OpenScene(assets.Path(keyStr));
-            } else if (asset->kind == AssetKind::Texture || asset->kind == AssetKind::Material) {
+            } else if (asset->kind == AssetKind::Texture || asset->kind == AssetKind::Material ||
+                       asset->kind == AssetKind::Script) {
                 // Assign directly to object under cursor (or currently selected object)
                 const int px = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
                 const int py = renderer.Height() - 1 -
@@ -181,9 +225,15 @@ void Editor::DrawViewportPanel(float dt) {
                 const uint32_t targetId = pickedId != 0 ? pickedId : selection.Active();
                 if (targetId != 0) {
                     if (asset->kind == AssetKind::Texture) {
-                        AssignTextureToObject(targetId, tokenStr);
-                    } else {
-                        AssignMaterialToObject(targetId, 0, tokenStr);
+                        if (AssignTextureToObject(targetId, tokenStr)) {
+                            Notify("Texture assigned", ToastKind::Success, 2.0f);
+                        }
+                    } else if (asset->kind == AssetKind::Material) {
+                        if (AssignMaterialToObject(targetId, 0, tokenStr)) {
+                            Notify("Material assigned", ToastKind::Success, 2.0f);
+                        }
+                    } else if (asset->kind == AssetKind::Script) {
+                        AttachScriptToObject(targetId, keyStr);
                     }
                 }
             }
@@ -358,21 +408,122 @@ void Editor::DrawViewportPanel(float dt) {
     if (!playing)
         DrawCollabOverlays(glfwGetTime());
 
-    if (!playing && hovered && ImGui::IsMouseClicked(0) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
-        const int x = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
-        const int y =
-            renderer.Height() - 1 - static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
-        const uint32_t picked = helperHit ? helperHit : renderer.Pick(x, y);
-        if (picked != 0 && IsObjectLockedByOther(picked)) {
-            const auto owner = CollabLockOwnerInfo(picked);
-            Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
+    // Top-right Orientation Gizmo (ImGuizmo::ViewManipulate) for quick Top/Front/Side camera snapping
+    bool viewCubeHovered = false;
+    if (!playing && sceneSize.x > 260.0f && sceneSize.y > 200.0f) {
+        const float cubeSz = 88.0f;
+        const ImVec2 cubePos{sceneOrigin.x + sceneSize.x - cubeSz - 10.0f, sceneOrigin.y + 10.0f};
+        glm::mat4 viewMat = camera.View();
+        glm::mat4 prevViewMat = viewMat;
+        float pivotDist = 6.0f;
+        glm::vec3 pivot = camera.position + camera.Forward() * pivotDist;
+        if (const GameObject* sel = scene.Find(selection.Active())) {
+            pivot = glm::vec3(scene.WorldMatrix(sel->id)[3]);
+            pivotDist = std::max(1.0f, glm::length(camera.position - pivot));
+        }
+        ImGuizmo::SetDrawlist();
+        ImGuizmo::ViewManipulate(glm::value_ptr(viewMat), pivotDist, cubePos, {cubeSz, cubeSz},
+                                 IM_COL32(18, 22, 30, 145));
+        viewCubeHovered = ImGuizmo::IsViewManipulateHovered() || ImGuizmo::IsUsingViewManipulate();
+        if (viewMat != prevViewMat) {
+            const glm::mat4 invView = glm::inverse(viewMat);
+            const glm::vec3 newPos = glm::vec3(invView[3]);
+            const glm::vec3 fwd = glm::normalize(-glm::vec3(invView[2]));
+            camera.position = newPos;
+            camera.pitch = std::clamp(glm::degrees(std::asin(std::clamp(fwd.y, -1.0f, 1.0f))), -89.0f, 89.0f);
+            camera.yaw = glm::degrees(std::atan2(fwd.z, fwd.x));
+        }
+    }
+
+    // Marquee (box) multi-selection & single-click picking
+    if (!playing && !io.KeyAlt && !navigating && !viewCubeHovered && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
+        if (hovered && ImGui::IsMouseClicked(0)) {
+            marqueeActive = true;
+            marqueeStart = io.MousePos;
+            marqueeEnd = io.MousePos;
+        }
+    }
+    if (marqueeActive) {
+        if (ImGui::IsMouseDown(0)) {
+            marqueeEnd = io.MousePos;
+            const float dragDist = std::hypot(marqueeEnd.x - marqueeStart.x, marqueeEnd.y - marqueeStart.y);
+            if (dragDist > 5.0f) {
+                const ImVec2 rMin{std::min(marqueeStart.x, marqueeEnd.x), std::min(marqueeStart.y, marqueeEnd.y)};
+                const ImVec2 rMax{std::max(marqueeStart.x, marqueeEnd.x), std::max(marqueeStart.y, marqueeEnd.y)};
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(rMin, rMax, ImGui::GetColorU32({pal.accent.x, pal.accent.y, pal.accent.z, 0.16f}),
+                                  2.0f);
+                dl->AddRect(rMin, rMax, ImGui::GetColorU32(pal.accentHover), 2.0f, 0, 1.4f);
+            }
         } else {
-            if (io.KeyCtrl && picked != 0) {
-                ToggleSelection(picked);
-            } else {
-                SelectSingle(picked);
+            marqueeActive = false;
+            const float dragDist = std::hypot(marqueeEnd.x - marqueeStart.x, marqueeEnd.y - marqueeStart.y);
+            if (dragDist > 5.0f) {
+                // Box multi-select all visible unlocked objects whose projected center lies inside the marquee
+                const ImVec2 rMin{std::min(marqueeStart.x, marqueeEnd.x), std::min(marqueeStart.y, marqueeEnd.y)};
+                const ImVec2 rMax{std::max(marqueeStart.x, marqueeEnd.x), std::max(marqueeStart.y, marqueeEnd.y)};
+                const glm::mat4 vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
+                std::vector<uint32_t> boxed = io.KeyCtrl ? ActiveSelection() : std::vector<uint32_t>{};
+                for (const GameObject& candidate : scene.objects) {
+                    if (!scene.IsVisible(candidate.id) || IsObjectLockedByOther(candidate.id)) continue;
+                    const glm::vec4 clip = vp * scene.WorldMatrix(candidate.id) * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                    if (clip.w <= 0.0001f) continue;
+                    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                    if (ndc.z < -1.0f || ndc.z > 1.0f) continue;
+                    const float sx = sceneOrigin.x + (ndc.x + 1.0f) * 0.5f * sceneSize.x;
+                    const float sy = sceneOrigin.y + (1.0f - ndc.y) * 0.5f * sceneSize.y;
+                    if (sx >= rMin.x && sx <= rMax.x && sy >= rMin.y && sy <= rMax.y) {
+                        boxed.push_back(candidate.id);
+                    }
+                }
+                selection.SetSelection(boxed);
+            } else if (hovered) {
+                const int x = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
+                const int y = renderer.Height() - 1 -
+                              static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
+                const uint32_t picked = helperHit ? helperHit : renderer.Pick(x, y);
+                if (picked != 0 && IsObjectLockedByOther(picked)) {
+                    const auto owner = CollabLockOwnerInfo(picked);
+                    Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
+                } else {
+                    if (io.KeyCtrl && picked != 0) {
+                        ToggleSelection(picked);
+                    } else {
+                        SelectSingle(picked);
+                    }
+                }
             }
         }
+    }
+
+    // Play Mode visual border & badge so user always knows edits won't persist
+    if (playing && Preferences().playModeTintEnabled) {
+        const ImVec4 tint = MixColor(Preferences().playModeTint, {1.0f, 1.0f, 1.0f, 1.0f}, 0.25f, 1.0f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRect(sceneOrigin, {sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y},
+                    ImGui::GetColorU32(tint), 0.0f, 0, 3.0f);
+        const char* playTag = paused ? TR("PLAY MODE (PAUSED)", "MODO PLAY (PAUSA)")
+                                     : TR("PLAY MODE — Ctrl+P to Stop", "MODO PLAY — Ctrl+P para detener");
+        const ImVec2 tSz = ImGui::CalcTextSize(playTag);
+        const ImVec2 pMin{sceneOrigin.x + (sceneSize.x - tSz.x - 18.0f) * 0.5f, sceneOrigin.y + 10.0f};
+        const ImVec2 pMax{pMin.x + tSz.x + 18.0f, pMin.y + 22.0f};
+        dl->AddRectFilled(pMin, pMax, ImGui::GetColorU32({Preferences().playModeTint.x, Preferences().playModeTint.y,
+                                                          Preferences().playModeTint.z, 0.88f}),
+                          5.0f);
+        dl->AddText({pMin.x + 9.0f, pMin.y + 3.0f}, IM_COL32(248, 250, 252, 255), playTag);
+    }
+
+    // Temporary camera speed indicator when adjusting fly speed with RMB + Mouse Wheel
+    if (!playing && cameraSpeedHudTimer > 0.0f) {
+        char speedBuf[48];
+        std::snprintf(speedBuf, sizeof(speedBuf), "%s: %.1f", TR("Camera Speed", "Vel. cámara"), camera.speed);
+        const ImVec2 sSz = ImGui::CalcTextSize(speedBuf);
+        const ImVec2 pMin{sceneOrigin.x + (sceneSize.x - sSz.x - 20.0f) * 0.5f, sceneOrigin.y + 16.0f};
+        const ImVec2 pMax{pMin.x + sSz.x + 20.0f, pMin.y + 24.0f};
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(pMin, pMax, IM_COL32(18, 22, 30, 220), 6.0f);
+        dl->AddRect(pMin, pMax, ImGui::GetColorU32(pal.accentBorder), 6.0f, 0, 1.0f);
+        dl->AddText({pMin.x + 10.0f, pMin.y + 4.0f}, IM_COL32(245, 247, 250, 255), speedBuf);
     }
 
     PublishCollabPresence(glfwGetTime(), hovered);
@@ -380,7 +531,8 @@ void Editor::DrawViewportPanel(float dt) {
     if (!playing && hovered && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
         FocusSelection();
     if (!playing) {
-        const char* hint = TR("RMB + WASD: Navigate  |  F: Frame", "Clic der. + WASD: Navegar  |  F: Enfocar");
+        const char* hint = TR("RMB+WASD: Fly (Wheel: Speed) | Alt+LMB: Orbit | Drag: Box Select | F: Frame | End: Floor",
+                              "Clic der.+WASD: Volar (Rueda: Vel.) | Alt+Izq: Orbitar | Arrastrar: Caja | F: Enfocar | Fin: Suelo");
         const ImVec2 hSz = ImGui::CalcTextSize(hint);
         const ImVec2 pillMin{sceneOrigin.x + 12.0f, sceneOrigin.y + sceneSize.y - 30.0f};
         const ImVec2 pillMax{pillMin.x + hSz.x + 18.0f, pillMin.y + 22.0f};

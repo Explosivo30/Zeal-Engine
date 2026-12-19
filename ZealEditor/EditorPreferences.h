@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace ZealUI {
 
@@ -34,7 +35,25 @@ struct EditorPreferences {
     float rounding = 5.0f;                    // 2 .. 8 px
     float thumbnailSize = 96.0f;              // 64 .. 160 px
     std::string externalCodeEditor;           // Optional custom code editor executable path (UTF-8)
+    bool playModeTintEnabled = true;
+    ImVec4 playModeTint{0.14f, 0.36f, 0.24f, 1.0f};
+    bool autosaveEnabled = true;
+    int autosaveIntervalMinutes = 5;
+    bool consoleClearOnPlay = false;
+    bool consoleCollapse = false;
+    bool assetListView = false;
+    std::vector<std::string> recentScenes;
     bool loaded = false;
+
+    void RecordRecentScene(const std::string& pathUtf8) {
+        if (pathUtf8.empty()) return;
+        recentScenes.erase(std::remove(recentScenes.begin(), recentScenes.end(), pathUtf8), recentScenes.end());
+        recentScenes.insert(recentScenes.begin(), pathUtf8);
+        if (recentScenes.size() > 8) {
+            recentScenes.resize(8);
+        }
+        Save();
+    }
 
     static ImVec4 PresetAccent(ThemePreset preset) {
         switch (preset) {
@@ -89,6 +108,28 @@ struct EditorPreferences {
             rounding = std::clamp(data.value("rounding", 5.0f), 2.0f, 8.0f);
             thumbnailSize = std::clamp(data.value("thumbnailSize", 96.0f), 64.0f, 160.0f);
             externalCodeEditor = data.value("externalCodeEditor", std::string());
+            playModeTintEnabled = data.value("playModeTintEnabled", true);
+            if (data.contains("playModeTint") && data["playModeTint"].is_array() && data["playModeTint"].size() >= 3) {
+                playModeTint = {
+                    std::clamp(data["playModeTint"][0].get<float>(), 0.0f, 1.0f),
+                    std::clamp(data["playModeTint"][1].get<float>(), 0.0f, 1.0f),
+                    std::clamp(data["playModeTint"][2].get<float>(), 0.0f, 1.0f),
+                    1.0f
+                };
+            }
+            autosaveEnabled = data.value("autosaveEnabled", true);
+            autosaveIntervalMinutes = std::clamp(data.value("autosaveIntervalMinutes", 5), 1, 60);
+            consoleClearOnPlay = data.value("consoleClearOnPlay", false);
+            consoleCollapse = data.value("consoleCollapse", false);
+            assetListView = data.value("assetListView", false);
+            recentScenes.clear();
+            if (data.contains("recentScenes") && data["recentScenes"].is_array()) {
+                for (const auto& item : data["recentScenes"]) {
+                    if (item.is_string() && recentScenes.size() < 8) {
+                        recentScenes.push_back(item.get<std::string>());
+                    }
+                }
+            }
         } catch (...) {
             // Fall back silently to defaults if the preferences file is corrupt or unreadable.
         }
@@ -105,7 +146,15 @@ struct EditorPreferences {
                 {"surfaceLift", surfaceLift},
                 {"rounding", rounding},
                 {"thumbnailSize", thumbnailSize},
-                {"externalCodeEditor", externalCodeEditor}
+                {"externalCodeEditor", externalCodeEditor},
+                {"playModeTintEnabled", playModeTintEnabled},
+                {"playModeTint", {playModeTint.x, playModeTint.y, playModeTint.z}},
+                {"autosaveEnabled", autosaveEnabled},
+                {"autosaveIntervalMinutes", autosaveIntervalMinutes},
+                {"consoleClearOnPlay", consoleClearOnPlay},
+                {"consoleCollapse", consoleCollapse},
+                {"assetListView", assetListView},
+                {"recentScenes", recentScenes}
             };
             Zeal::Platform::WriteFileAtomic(Zeal::Platform::PreferencesFilePath(), data.dump(2) + "\n");
             return true;

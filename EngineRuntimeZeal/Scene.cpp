@@ -439,6 +439,43 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.audioListener)
+    {
+        const AudioListenerComponent& al = *o.audioListener;
+        data["audioListener"] = {
+            { "enabled", al.enabled },
+            { "masterGain", al.masterGain }
+        };
+    }
+
+    if (o.audioSource)
+    {
+        const AudioSourceComponent& as = *o.audioSource;
+        const char* busName = "SFX";
+        if (as.bus == AudioBus::Master) busName = "Master";
+        else if (as.bus == AudioBus::Music) busName = "Music";
+        else if (as.bus == AudioBus::Voice) busName = "Voice";
+
+        const char* rolloffName = "Inverse";
+        if (as.rolloff == AudioRolloff::Linear) rolloffName = "Linear";
+        else if (as.rolloff == AudioRolloff::Exponential) rolloffName = "Exponential";
+
+        data["audioSource"] = {
+            { "enabled", as.enabled },
+            { "clip", as.clip },
+            { "bus", busName },
+            { "loadMode", as.loadMode == AudioLoadMode::Stream ? "Stream" : "Memory" },
+            { "volume", as.volume },
+            { "pitch", as.pitch },
+            { "loop", as.loop },
+            { "playOnAwake", as.playOnAwake },
+            { "spatialBlend", as.spatialBlend },
+            { "minDistance", as.minDistance },
+            { "maxDistance", as.maxDistance },
+            { "rolloff", rolloffName }
+        };
+    }
+
     return data;
 }
 
@@ -840,6 +877,46 @@ GameObject Decode(const Json& j)
         o.particleSystem = ps;
     }
 
+    if (j.contains("audioListener"))
+    {
+        const Json& d = j.at("audioListener");
+        AudioListenerComponent al;
+        al.enabled = d.value("enabled", true);
+        al.masterGain = Number(d, "masterGain", 1.0f, 0.0f, 2.0f);
+        o.audioListener = al;
+    }
+
+    if (j.contains("audioSource"))
+    {
+        const Json& d = j.at("audioSource");
+        AudioSourceComponent as;
+        as.enabled = d.value("enabled", true);
+        as.clip = d.value("clip", std::string());
+
+        const std::string busStr = d.value("bus", std::string("SFX"));
+        if (busStr == "Master") as.bus = AudioBus::Master;
+        else if (busStr == "Music") as.bus = AudioBus::Music;
+        else if (busStr == "Voice") as.bus = AudioBus::Voice;
+        else as.bus = AudioBus::SFX;
+
+        const std::string modeStr = d.value("loadMode", std::string("Memory"));
+        as.loadMode = (modeStr == "Stream") ? AudioLoadMode::Stream : AudioLoadMode::Memory;
+
+        as.volume = Number(d, "volume", 1.0f, 0.0f, 2.0f);
+        as.pitch = Number(d, "pitch", 1.0f, 0.1f, 4.0f);
+        as.loop = d.value("loop", false);
+        as.playOnAwake = d.value("playOnAwake", false);
+        as.spatialBlend = Number(d, "spatialBlend", 1.0f, 0.0f, 1.0f);
+        as.minDistance = Number(d, "minDistance", 1.0f, 0.01f, 10000.0f);
+        as.maxDistance = Number(d, "maxDistance", 35.0f, as.minDistance + 0.01f, 10000.0f);
+
+        const std::string rolloffStr = d.value("rolloff", std::string("Inverse"));
+        if (rolloffStr == "Linear") as.rolloff = AudioRolloff::Linear;
+        else if (rolloffStr == "Exponential") as.rolloff = AudioRolloff::Exponential;
+        else as.rolloff = AudioRolloff::Inverse;
+
+        o.audioSource = as;
+    }
 
     return o;
 }
