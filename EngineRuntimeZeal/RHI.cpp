@@ -31,6 +31,7 @@ namespace Zeal::RHI
             case TextureFormat::SRGB8_ALPHA8: return { GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE };
             case TextureFormat::RGBA16F:      return { GL_RGBA16F, GL_RGBA, GL_FLOAT };
             case TextureFormat::RG16F:        return { GL_RG16F, GL_RG, GL_FLOAT };
+            case TextureFormat::R32F:         return { GL_R32F, GL_RED, GL_FLOAT };
             case TextureFormat::R8:           return { GL_R8, GL_RED, GL_UNSIGNED_BYTE };
             case TextureFormat::R32UI:        return { GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT };
             case TextureFormat::Depth24:      return { GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_FLOAT };
@@ -185,6 +186,13 @@ namespace Zeal::RHI
         glNamedBufferSubData(handle, static_cast<GLintptr>(offsetBytes), static_cast<GLsizeiptr>(bytes), data);
     }
 
+    void GpuBuffer::ReadBack(std::size_t offsetBytes, std::size_t bytes, void* outData) const
+    {
+        if (!handle || !outData || bytes == 0 || offsetBytes + bytes > sizeBytes)
+            return;
+        glGetNamedBufferSubData(handle, static_cast<GLintptr>(offsetBytes), static_cast<GLsizeiptr>(bytes), outData);
+    }
+
     void GpuBuffer::BindBase(BufferBindTarget target, std::uint32_t bindingIndex) const
     {
         if (!handle)
@@ -275,6 +283,17 @@ namespace Zeal::RHI
     void Texture2D::BindUnit(std::uint32_t unit) const
     {
         glBindTextureUnit(unit, handle);
+    }
+
+    void Texture2D::BindImage(std::uint32_t unit, int mipLevel, bool readOnly, bool writeOnly) const
+    {
+        if (!handle)
+            return;
+        const GlFormatInfo info = ToGlFormat(format);
+        const GLenum access = (readOnly && !writeOnly) ? GL_READ_ONLY
+            : (!readOnly && writeOnly) ? GL_WRITE_ONLY
+            : GL_READ_WRITE;
+        glBindImageTexture(unit, handle, std::clamp(mipLevel, 0, std::max(mipLevels - 1, 0)), GL_FALSE, 0, access, info.internalFormat);
     }
 
     void Texture2D::Reset()
@@ -722,6 +741,18 @@ namespace Zeal::RHI
     {
         const int loc = UniformLocation(name);
         if (loc >= 0) glProgramUniform1f(handle, loc, value);
+    }
+
+    void ComputeShader::SetVec2(const std::string& name, const glm::vec2& value) const
+    {
+        const int loc = UniformLocation(name);
+        if (loc >= 0) glProgramUniform2fv(handle, loc, 1, glm::value_ptr(value));
+    }
+
+    void ComputeShader::SetIVec2(const std::string& name, const glm::ivec2& value) const
+    {
+        const int loc = UniformLocation(name);
+        if (loc >= 0) glProgramUniform2iv(handle, loc, 1, glm::value_ptr(value));
     }
 
     void ComputeShader::SetVec3(const std::string& name, const glm::vec3& value) const

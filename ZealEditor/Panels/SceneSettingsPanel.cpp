@@ -239,6 +239,16 @@ void Editor::SceneSettings() {
                     ImGui::SetNextItemWidth(-1.0f);
                     ImGui::SliderFloat("##PipeImpDist", &renderer.impostorDistanceScale, 0.25f, 4.0f, "%.2fx");
                 }
+                RebelUI::PropertyLabel("GPU Culling (MDI)");
+                RebelUI::ToggleSwitch("##PipeGpuDriven", &renderer.gpuDrivenEnabled);
+                if (renderer.gpuDrivenEnabled) {
+                    RebelUI::PropertyLabel("Frustum Cull");
+                    RebelUI::ToggleSwitch("##PipeFrustum", &renderer.gpuFrustumCulling);
+                    RebelUI::PropertyLabel("Hi-Z Occlusion");
+                    RebelUI::ToggleSwitch("##PipeHiZ", &renderer.gpuHiZCulling);
+                    RebelUI::PropertyLabel(TR("Freeze Cull Cam", "Congelar Culling"));
+                    RebelUI::ToggleSwitch("##PipeFreezeCull", &renderer.freezeCullingCamera);
+                }
 
                 RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
                 ImGui::SetNextItemWidth(-1.0f);
@@ -256,6 +266,13 @@ void Editor::SceneSettings() {
             ImGui::Separator();
             const RenderStats& st = renderer.Stats();
             ImGui::Text("GPU Total: %.2f ms  |  Draws: %u (Imp: %u)", st.totalGpuMs, st.drawCalls, st.impostorDraws);
+            if (renderer.gpuDrivenEnabled) {
+                const GpuCullStats& cs = st.cullStats;
+                ImGui::TextDisabled("GPU Cull: %u sub | %u frust | %u Hi-Z | %u vis",
+                    cs.submitted, cs.frustumCulled, cs.hiZCulled, cs.visibleGeometry + cs.visibleImpostors);
+                ImGui::TextDisabled("LOD0: %u | LOD1: %u | LOD2: %u | Imp: %u",
+                    cs.lod0Count, cs.lod1Count, cs.lod2Count, cs.visibleImpostors);
+            }
             ImGui::TextDisabled("Shadows: %.2f ms | PrePass: %.2f ms | SSAO: %.2f ms", st.shadowsMs, st.prepassMs, st.ssaoMs);
             ImGui::TextDisabled("Scene:   %.2f ms | PostFX:  %.2f ms", st.sceneMs, st.postFxMs);
             RebelUI::EndComponentCard();

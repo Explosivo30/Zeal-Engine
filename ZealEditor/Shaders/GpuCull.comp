@@ -1,0 +1,239 @@
+#version 460 core
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct ZealGpuInstance {
+    mat4 model;
+    mat4 invModel;
+    vec4 boundsSphere;
+    vec4 tint;
+    uvec4 meta;         // x = objectId, y = firstCmdIndex, z = lodCount, w = impostorBatchIndex
+    vec4 lodThresholds; // x = lod1, y = lod2, z = impostorThreshold, w = hasImpostor (> 0.5)
+};
+
+struct DrawElementsIndirectCommand {
+    uint count;
+    uint instanceCount;
+    uint firstIndex;
+    int baseVertex;
+    uint baseInstance;
+};
+
+struct DrawArraysIndirectCommand {
+    uint count;
+    uint instanceCount;
+    uint first;
+    uint baseInstance;
+};
+
+struct ZealGpuVisibleEntry {
+    uint instanceIndex;
+    float lodFade;
+};
+
+layout(std430, binding = 4) readonly buffer ZealGpuInstanceBuffer {
+    ZealGpuInstance uInstances[];
+};
+
+layout(std430, binding = 5) buffer ZealDrawElementsIndirectBuffer {
+    DrawElementsIndirectCommand uDrawCommands[];
+};
+
+layout(std430, binding = 6) writeonly buffer ZealVisibleGeometryBuffer {
+    ZealGpuVisibleEntry uVisibleGeometry[];
+};
+
+layout(std430, binding = 7) buffer ZealDrawArraysIndirectBuffer {
+    DrawArraysIndirectCommand uImpostorCommands[];
+};
+
+layout(std430, binding = 8) writeonly buffer ZealVisibleImpostorBuffer {
+    ZealGpuVisibleEntry uVisibleImpostors[];
+};
+
+layout(std430, binding = 9) buffer ZealGpuCullStatsBuffer {
+    uint submitted;
+    uint frustumCulled;
+    uint hiZCulled;
+    uint visibleGeometry;
+    uint visibleImpostors;
+    uint lod0Count;
+    uint lod1Count;
+    uint lod2Count;
+} uStats;
+
+uniform uint uInstanceCount;
+uniform vec4 uFrustumPlanes[6];
+uniform mat4 uPrevView;
+uniform mat4 uPrevProjection;
+uniform vec3 uCullCameraPos;
+uniform float uCullHalfTanFov;
+uniform float uCullNearPlane;
+uniform vec2 uHiZSize;
+uniform int uHiZMaxMip;
+uniform int uFrustumEnabled;
+uniform int uHiZEnabled;
+uniform int uImpostorsEnabled;
+uniform int uForceImpostors;
+uniform float uImpostorDistanceScale;
+uniform int uWriteStats;
+uniform sampler2D uHiZPyramid;
+
+const uint INVALID_BATCH = 0xFFFFFFFFu;
+
+bool IsOccludedByHiZ(vec3 worldCenter, float worldRadius) {
+    float r = max(worldRadius, 0.001);
+    vec3 viewC = (uPrevView * vec4(worldCenter, 1.0)).xyz;
+    float distFromCam = -viewC.z;
+    if (distFromCam - r <= max(uCullNearPlane, 0.001) * 1.05)
+        return false;
+
+    vec2 minUv = vec2(1e9);
+    vec2 maxUv = vec2(-1e9);
+    float minDepth = 1.0;
+
+    for (int i = 0; i < 8; ++i) {
+        vec3 corner = vec3(
+            viewC.x + ((i & 1) != 0 ? r : -r),
+            viewC.y + ((i & 2) != 0 ? r : -r),
+            viewC.z + ((i & 4) != 0 ? r : -r));
+        vec4 clip = uPrevProjection * vec4(corner, 1.0);
+        if (clip.w <= 0.0001)
+            return false;
+
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = ndc.xy * 0.5 + 0.5;
+        float depth = ndc.z * 0.5 + 0.5;
+        minUv = min(minUv, uv);
+        maxUv = max(maxUv, uv);
+        minDepth = min(minDepth, depth);
+    }
+
+    // Do not cull instances that were completely off-screen in the previous frame
+    if (maxUv.x < 0.0 || minUv.x > 1.0 || maxUv.y < 0.0 || minUv.y > 1.0)
+        return false;
+
+    minUv = clamp(minUv, vec2(0.0), vec2(1.0));
+    maxUv = clamp(maxUv, vec2(0.0), vec2(1.0));
+
+    vec2 rectPx = (maxUv - minUv) * uHiZSize;
+    float mip = clamp(ceil(log2(max(max(rectPx.x, rectPx.y), 1.0))), 0.0, float(uHiZMaxMip));
+
+    float d00 = textureLod(uHiZPyramid, vec2(minUv.x, minUv.y), mip).r;
+    float d10 = textureLod(uHiZPyramid, vec2(maxUv.x, minUv.y), mip).r;
+    float d01 = textureLod(uHiZPyramid, vec2(minUv.x, maxUv.y), mip).r;
+    float d11 = textureLod(uHiZPyramid, vec2(maxUv.x, maxUv.y), mip).r;
+    float hiZMax = max(max(d00, d10), max(d01, d11));
+
+    return (minDepth > hiZMax + 0.0005);
+}
+
+void EmitGeometry(uint firstCmd, uint lodIndex, uint instIdx, float fade) {
+    uint cmdIdx = firstCmd + lodIndex;
+    uint slot = atomicAdd(uDrawCommands[cmdIdx].instanceCount, 1u);
+    uint dst = uDrawCommands[cmdIdx].baseInstance + slot;
+    uVisibleGeometry[dst].instanceIndex = instIdx;
+    uVisibleGeometry[dst].lodFade = fade;
+}
+
+void EmitImpostor(uint impBatchIdx, uint instIdx, float fade) {
+    if (impBatchIdx == INVALID_BATCH)
+        return;
+    uint slot = atomicAdd(uImpostorCommands[impBatchIdx].instanceCount, 1u);
+    uint dst = uImpostorCommands[impBatchIdx].baseInstance + slot;
+    uVisibleImpostors[dst].instanceIndex = instIdx;
+    uVisibleImpostors[dst].lodFade = fade;
+    if (uWriteStats != 0)
+        atomicAdd(uStats.visibleImpostors, 1u);
+}
+
+void CountLodStat(uint lodIndex) {
+    if (uWriteStats == 0)
+        return;
+    if (lodIndex == 0u) atomicAdd(uStats.lod0Count, 1u);
+    else if (lodIndex == 1u) atomicAdd(uStats.lod1Count, 1u);
+    else atomicAdd(uStats.lod2Count, 1u);
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uInstanceCount)
+        return;
+
+    if (uWriteStats != 0)
+        atomicAdd(uStats.submitted, 1u);
+
+    ZealGpuInstance inst = uInstances[idx];
+    vec3 center = inst.boundsSphere.xyz;
+    float radius = max(inst.boundsSphere.w, 0.001);
+
+    // Frustum culling against the six normalized camera planes
+    if (uFrustumEnabled != 0) {
+        for (int p = 0; p < 6; ++p) {
+            if (dot(uFrustumPlanes[p].xyz, center) + uFrustumPlanes[p].w < -radius) {
+                if (uWriteStats != 0)
+                    atomicAdd(uStats.frustumCulled, 1u);
+                return;
+            }
+        }
+    }
+
+    // Hi-Z occlusion culling against previous frame's depth pyramid
+    if (uHiZEnabled != 0 && IsOccludedByHiZ(center, radius)) {
+        if (uWriteStats != 0)
+            atomicAdd(uStats.hiZCulled, 1u);
+        return;
+    }
+
+    // Screen-space LOD and Octahedral Impostor selection
+    float dist = max(length(center - uCullCameraPos), 0.001);
+    float screenFrac = radius / max(dist * uCullHalfTanFov, 0.0001);
+
+    uint firstCmd = inst.meta.y;
+    uint lodCount = clamp(inst.meta.z, 1u, 3u);
+    uint impBatch = inst.meta.w;
+    bool hasImp = (uImpostorsEnabled != 0) && (inst.lodThresholds.w > 0.5);
+
+    if (hasImp) {
+        float impThreshold = clamp(inst.lodThresholds.z * max(uImpostorDistanceScale, 0.05), 0.001, 10.0);
+        float impBand = impThreshold * 0.25;
+
+        if (uForceImpostors != 0 || screenFrac <= impThreshold) {
+            EmitImpostor(impBatch, idx, 0.0);
+            return;
+        }
+        if (screenFrac < impThreshold + impBand && impBand > 0.00001) {
+            float fade = clamp((impThreshold + impBand - screenFrac) / impBand, 0.0, 1.0);
+            uint lastLod = lodCount - 1u;
+            EmitGeometry(firstCmd, lastLod, idx, fade);
+            EmitImpostor(impBatch, idx, -fade);
+            if (uWriteStats != 0)
+                atomicAdd(uStats.visibleGeometry, 1u);
+            CountLodStat(lastLod);
+            return;
+        }
+    }
+
+    uint primary = 0u;
+    if (lodCount >= 2u && screenFrac < inst.lodThresholds.x)
+        primary = 1u;
+    if (lodCount >= 3u && screenFrac < inst.lodThresholds.y)
+        primary = 2u;
+
+    if (uWriteStats != 0)
+        atomicAdd(uStats.visibleGeometry, 1u);
+    CountLodStat(primary);
+
+    if (primary + 1u < lodCount) {
+        float nextTh = (primary == 0u) ? inst.lodThresholds.x : inst.lodThresholds.y;
+        float band = nextTh * 0.18;
+        if (screenFrac < nextTh + band && band > 0.00001) {
+            float blend = clamp((nextTh + band - screenFrac) / band, 0.0, 1.0);
+            EmitGeometry(firstCmd, primary, idx, blend);
+            EmitGeometry(firstCmd, primary + 1u, idx, -blend);
+            return;
+        }
+    }
+
+    EmitGeometry(firstCmd, primary, idx, 0.0);
+}

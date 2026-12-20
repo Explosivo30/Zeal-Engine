@@ -32,6 +32,7 @@ namespace Zeal::RHI
         SRGB8_ALPHA8,
         RGBA16F,   // HDR color / normals
         RG16F,     // BRDF LUT / velocity
+        R32F,      // Hi-Z depth pyramid
         R8,        // (SSAO) screen space ambient oclusion / masks
         R32UI,     // Viewport picking object IDs
         Depth24,
@@ -68,6 +69,7 @@ namespace Zeal::RHI
 
         ENGINE_API void Create(std::size_t sizeBytes, const void* initialData = nullptr, BufferUsage usage = BufferUsage::Static);
         ENGINE_API void Update(std::size_t offsetBytes, std::size_t sizeBytes, const void* data) const;
+        ENGINE_API void ReadBack(std::size_t offsetBytes, std::size_t sizeBytes, void* outData) const;
         ENGINE_API void BindBase(BufferBindTarget target, std::uint32_t bindingIndex) const;
         ENGINE_API void BindIndirect() const;
         ENGINE_API void Reset();
@@ -99,11 +101,13 @@ namespace Zeal::RHI
             TextureWrap wrap = TextureWrap::ClampToEdge);
         ENGINE_API void Upload(const void* pixels, bool generateMips = false) const;
         ENGINE_API void BindUnit(std::uint32_t unit) const;
+        ENGINE_API void BindImage(std::uint32_t unit, int mipLevel = 0, bool readOnly = false, bool writeOnly = true) const;
         ENGINE_API void Reset();
 
         std::uint32_t Handle() const { return handle; }
         int Width() const { return width; }
         int Height() const { return height; }
+        int MipLevels() const { return mipLevels; }
         TextureFormat Format() const { return format; }
         bool Valid() const { return handle != 0; }
 
@@ -225,6 +229,8 @@ namespace Zeal::RHI
         ENGINE_API void SetInt(const std::string& name, int value) const;
         ENGINE_API void SetUInt(const std::string& name, std::uint32_t value) const;
         ENGINE_API void SetFloat(const std::string& name, float value) const;
+        ENGINE_API void SetVec2(const std::string& name, const glm::vec2& value) const;
+        ENGINE_API void SetIVec2(const std::string& name, const glm::ivec2& value) const;
         ENGINE_API void SetVec3(const std::string& name, const glm::vec3& value) const;
         ENGINE_API void SetVec4(const std::string& name, const glm::vec4& value) const;
         ENGINE_API void SetMat4(const std::string& name, const glm::mat4& value) const;

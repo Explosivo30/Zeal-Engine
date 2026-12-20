@@ -1,0 +1,52 @@
+#version 460 core
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+uniform sampler2D uSrcDepth;
+layout(r32f, binding = 0) writeonly uniform image2D uDstHiZ;
+
+uniform ivec2 uSrcSize;
+uniform ivec2 uDstSize;
+uniform int uSrcMip; // < 0 copies mip 0 1:1 from depth buffer; >= 0 reduces uSrcMip -> uSrcMip + 1
+
+float FetchSrc(ivec2 coord, int mip) {
+    ivec2 clamped = clamp(coord, ivec2(0), max(uSrcSize - ivec2(1), ivec2(0)));
+    return texelFetch(uSrcDepth, clamped, mip).r;
+}
+
+void main() {
+    ivec2 dstCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (dstCoord.x >= uDstSize.x || dstCoord.y >= uDstSize.y)
+        return;
+
+    if (uSrcMip < 0) {
+        float d = FetchSrc(dstCoord, 0);
+        imageStore(uDstHiZ, dstCoord, vec4(d, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    // Conservative max reduction with extra column/row samples when source dimension is odd
+    ivec2 p = dstCoord * 2;
+    float d00 = FetchSrc(p + ivec2(0, 0), uSrcMip);
+    float d10 = FetchSrc(p + ivec2(1, 0), uSrcMip);
+    float d01 = FetchSrc(p + ivec2(0, 1), uSrcMip);
+    float d11 = FetchSrc(p + ivec2(1, 1), uSrcMip);
+    float maxDepth = max(max(d00, d10), max(d01, d11));
+
+    bool oddX = ((uSrcSize.x & 1) != 0) && (uSrcSize.x > 1);
+    bool oddY = ((uSrcSize.y & 1) != 0) && (uSrcSize.y > 1);
+
+    if (oddX) {
+        maxDepth = max(maxDepth, FetchSrc(p + ivec2(2, 0), uSrcMip));
+        maxDepth = max(maxDepth, FetchSrc(p + ivec2(2, 1), uSrcMip));
+    }
+    if (oddY) {
+        maxDepth = max(maxDepth, FetchSrc(p + ivec2(0, 2), uSrcMip));
+        maxDepth = max(maxDepth, FetchSrc(p + ivec2(1, 2), uSrcMip));
+    }
+    if (oddX && oddY) {
+        maxDepth = max(maxDepth, FetchSrc(p + ivec2(2, 2), uSrcMip));
+    }
+
+    imageStore(uDstHiZ, dstCoord, vec4(maxDepth, 0.0, 0.0, 0.0));
+}

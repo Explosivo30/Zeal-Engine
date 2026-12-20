@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -95,17 +96,39 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
 
     const float rowH = 26.0f;
 
+    // Pre-index children once per frame (O(N) instead of O(N^2) per-row scan)
+    const bool searching = hierarchyFilter[0] != 0;
+    std::unordered_map<uint32_t, std::vector<std::size_t>> childrenByParent;
+    if (!searching) {
+        childrenByParent.reserve(scene.objects.size());
+        for (std::size_t i = 0; i < scene.objects.size(); ++i) {
+            childrenByParent[scene.objects[i].parent].push_back(i);
+        }
+    }
+
     std::function<void(uint32_t, int)> draw = [&](uint32_t parent, int depth) {
-        for (auto& object : scene.objects) {
-            const bool searching = hierarchyFilter[0] != 0;
-            if (searching ? !Contains(object.name, hierarchyFilter) : object.parent != parent)
-                continue;
+        std::vector<std::size_t> searchMatches;
+        const std::vector<std::size_t>* indices = nullptr;
+        if (searching) {
+            if (parent != 0)
+                return;
+            for (std::size_t i = 0; i < scene.objects.size(); ++i) {
+                if (Contains(scene.objects[i].name, hierarchyFilter))
+                    searchMatches.push_back(i);
+            }
+            indices = &searchMatches;
+        } else {
+            const auto it = childrenByParent.find(parent);
+            if (it == childrenByParent.end())
+                return;
+            indices = &it->second;
+        }
+
+        for (std::size_t objIdx : *indices) {
+            GameObject& object = scene.objects[objIdx];
             visibleOrder.push_back(object.id);
 
-            const bool hasChildren =
-                !searching && std::any_of(scene.objects.begin(), scene.objects.end(), [&](const GameObject& child) {
-                    return child.parent == object.id;
-                });
+            const bool hasChildren = !searching && childrenByParent.find(object.id) != childrenByParent.end();
             const bool isSelected = IsSelected(object.id);
 
             ImGui::PushID(static_cast<int>(object.id));

@@ -12,6 +12,10 @@ flat in ivec2 vCell0;
 flat in ivec2 vCell1;
 flat in ivec2 vCell2;
 flat in vec3 vWeights;
+flat in mat4 vModel;
+flat in vec4 vTint;
+flat in float vLodFade;
+flat in uint vObjectId;
 
 uniform sampler2D uAlbedoAtlas;
 uniform sampler2D uNormalDepthAtlas;
@@ -71,7 +75,7 @@ void SampleOctahedronCell(ivec2 cell, vec3 rayOrigin, vec3 rayDir, bool hemi,
 }
 
 void main() {
-    ZealApplyLodDither(uLodFade);
+    ZealApplyLodDither(vLodFade);
 
     vec3 rayDir = normalize(vLocalPos - vLocalCamPos);
     bool hemi = (uHemiOctahedron != 0);
@@ -88,7 +92,7 @@ void main() {
     float awSum = max(aw.x + aw.y + aw.z, 0.0001);
 
     vec3 albedo = (a0.rgb * aw.x + a1.rgb * aw.y + a2.rgb * aw.z) / awSum;
-    albedo *= SRGBToLinear(uTint.rgb);
+    albedo *= SRGBToLinear(vTint.rgb);
 
     vec3 objNormalSum = (nd0.xyz * 2.0 - 1.0) * aw.x
                       + (nd1.xyz * 2.0 - 1.0) * aw.y
@@ -96,12 +100,12 @@ void main() {
     vec3 objN = length(objNormalSum) > 0.0001 ? normalize(objNormalSum) : vec3(0.0, 1.0, 0.0);
     float depth01 = (nd0.a * aw.x + nd1.a * aw.y + nd2.a * aw.z) / awSum;
 
-    mat3 normalMat = transpose(inverse(mat3(uModel)));
+    mat3 normalMat = transpose(inverse(mat3(vModel)));
     vec3 N = normalize(normalMat * objN);
 
     float localOffset = (0.5 - depth01) * (2.0 * uBoundsRadius);
     vec3 localSurfPos = vLocalPos + normalize(vLocalViewDir) * localOffset;
-    vec3 worldPos = (uModel * vec4(localSurfPos, 1.0)).xyz;
+    vec3 worldPos = (vModel * vec4(localSurfPos, 1.0)).xyz;
 
     vec4 clipPos = uCamera.viewProjection * vec4(worldPos, 1.0);
     gl_FragDepth = clamp((clipPos.z / max(clipPos.w, 0.0001)) * 0.5 + 0.5, 0.0, 1.0);
@@ -126,5 +130,5 @@ void main() {
     vec3 ambient = ZealEvaluationAmbient(N, albedo * (1.0 - metallic * 0.5), ssao, uAmbientSky, uAmbientGround);
 
     color = vec4(direct + ambient, 1.0);
-    pickingId = uObjectId;
+    pickingId = vObjectId;
 }

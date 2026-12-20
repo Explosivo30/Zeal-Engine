@@ -224,20 +224,77 @@ void main() {
     probeScene.Add(cubeObj);
 
     const bool prevForce = renderer.forceImpostors;
+    const bool prevGpu = renderer.gpuDrivenEnabled;
+    const bool prevFrustum = renderer.gpuFrustumCulling;
+    const bool prevHiZ = renderer.gpuHiZCulling;
     renderer.Resize(256, 256);
+    renderer.gpuDrivenEnabled = true;
+    renderer.gpuFrustumCulling = true;
+    renderer.gpuHiZCulling = true;
     renderer.forceImpostors = true;
     EditorCamera probeCam;
     probeCam.position = { 3.0f, 2.5f, 4.0f };
     probeCam.LookAt({ 0.0f, 0.5f, 0.0f });
     renderer.Draw(probeScene, probeAssets, probeCam, 0, false);
-    renderer.forceImpostors = prevForce;
-
+    glFinish();
+    renderer.Draw(probeScene, probeAssets, probeCam, 0, false);
     if (renderer.Stats().impostorDraws == 0 || glGetError() != GL_NO_ERROR) {
         throw std::runtime_error("GPU Octahedral Impostor render/shadow probe failed.");
     }
 
+    // Verify GPU-Driven Frustum Culling, Hi-Z Occlusion Culling behind a wall, and MultiDrawIndirect
+    probeAssets.DeleteImpostor("builtin:cube");
+    renderer.forceImpostors = false;
+    Scene cullScene;
+    GameObject wall;
+    wall.name = "OccluderWall";
+    wall.mesh = "builtin:cube";
+    wall.transform.position = { 0.0f, 0.0f, -4.0f };
+    wall.transform.scale = { 14.0f, 14.0f, 0.6f };
+    cullScene.Add(wall);
+
+    for (int i = 0; i < 12; ++i) {
+        GameObject hidden;
+        hidden.name = "HiddenBehindWall_" + std::to_string(i);
+        hidden.mesh = "builtin:cube";
+        hidden.transform.position = { (i % 4 - 1.5f) * 1.2f, (i / 4 - 1.0f) * 1.2f, -12.0f };
+        cullScene.Add(hidden);
+    }
+    for (int i = 0; i < 8; ++i) {
+        GameObject behindCam;
+        behindCam.name = "BehindCamera_" + std::to_string(i);
+        behindCam.mesh = "builtin:cube";
+        behindCam.transform.position = { (i - 3.5f) * 1.5f, 0.0f, 12.0f };
+        cullScene.Add(behindCam);
+    }
+
+    EditorCamera cullCam;
+    cullCam.position = { 0.0f, 0.0f, 0.0f };
+    cullCam.LookAt({ 0.0f, 0.0f, -10.0f });
+    // Frame 1 populates Hi-Z pyramid; Frame 2 culls behind wall; Frame 3 reads Frame 2's telemetry
+    for (int f = 0; f < 3; ++f) {
+        renderer.Draw(cullScene, probeAssets, cullCam, 0, false);
+        glFinish();
+    }
+
+    const GpuCullStats cullStats = renderer.Stats().cullStats;
+    renderer.forceImpostors = prevForce;
+    renderer.gpuDrivenEnabled = prevGpu;
+    renderer.gpuFrustumCulling = prevFrustum;
+    renderer.gpuHiZCulling = prevHiZ;
+
+    if (cullStats.submitted < 21 || cullStats.frustumCulled < 8 || cullStats.hiZCulled < 10 || cullStats.visibleGeometry < 1 ||
+        glGetError() != GL_NO_ERROR) {
+        throw std::runtime_error("GPU-Driven Frustum/Hi-Z/MDI probe failed (sub=" + std::to_string(cullStats.submitted) +
+            " frust=" + std::to_string(cullStats.frustumCulled) +
+            " hiz=" + std::to_string(cullStats.hiZCulled) +
+            " vis=" + std::to_string(cullStats.visibleGeometry) + ").");
+    }
+
     std::cout << "PASS: OpenGL " << caps.majorVersion << "." << caps.minorVersion
-              << " Core, DSA, SSBO, Compute Shader GLSL 460 & Octahedral Impostor Baker (" << caps.renderer << ").\n";
+              << " Core, DSA, SSBO, Compute Shader GLSL 460, Octahedral Impostor & GPU-Driven Culling (sub="
+              << cullStats.submitted << ", frust=" << cullStats.frustumCulled << ", Hi-Z=" << cullStats.hiZCulled
+              << ", vis=" << cullStats.visibleGeometry << ") (" << caps.renderer << ").\n";
 }
 
 } // namespace

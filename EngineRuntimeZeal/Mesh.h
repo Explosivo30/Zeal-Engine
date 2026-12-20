@@ -84,6 +84,7 @@ public:
     ENGINE_API void Reset();
 
     bool Valid() const { return vao != 0 && !lods.empty(); }
+    std::uint32_t Vao() const { return vao; }
     bool IsDynamic() const { return dynamic; }
     std::size_t VertexCount() const { return vertexCount; }
     std::size_t LodCount() const { return lods.size(); }

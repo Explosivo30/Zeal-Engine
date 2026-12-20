@@ -222,6 +222,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
+    EngineRuntimeZeal/GpuCulling.cpp
     EngineRuntimeZeal/Impostor.cpp
     EngineRuntimeZeal/ImpostorBaker.cpp
     EngineRuntimeZeal/Input.cpp
@@ -261,6 +262,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
+    EngineRuntimeZeal/GpuCulling.h
     EngineRuntimeZeal/Impostor.h
     EngineRuntimeZeal/ImpostorBaker.h
     EngineRuntimeZeal/Input.h
@@ -366,6 +368,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/EditCommand.cpp
     ZealEditor/Editor.cpp
     ZealEditor/EditorSelection.cpp
+    ZealEditor/GpuCuller.cpp
     ZealEditor/Panels/ConsolePanel.cpp
     ZealEditor/Panels/HierarchyPanel.cpp
     ZealEditor/Panels/HistoryPanel.cpp
@@ -405,6 +408,7 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/Editor.h
     ZealEditor/EditorPreferences.h
     ZealEditor/EditorSelection.h
+    ZealEditor/GpuCuller.h
     ZealEditor/Panels/EditorPanel.h
     ZealEditor/Panels/EditorPanelHelpers.h
     ZealEditor/LightManager.h
@@ -429,8 +433,11 @@ set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/Fullscreen.vert
     ZealEditor/Shaders/GameUI.frag
     ZealEditor/Shaders/GameUI.vert
+    ZealEditor/Shaders/GpuCull.comp
+    ZealEditor/Shaders/GpuInstance.glsl
     ZealEditor/Shaders/Grid.frag
     ZealEditor/Shaders/Grid.vert
+    ZealEditor/Shaders/HiZDownsample.comp
     ZealEditor/Shaders/Impostor.frag
     ZealEditor/Shaders/Impostor.vert
     ZealEditor/Shaders/ImpostorBake.frag
@@ -560,6 +567,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/PrefabTests.cpp
     ZealTests/NavMeshTests.cpp
     ZealTests/ImpostorTests.cpp
+    ZealTests/GpuCullingTests.cpp
     ZealEditor/ActionRegistry.cpp
     ZealEditor/AssetOperations.cpp
     ZealEditor/CollabClient.cpp

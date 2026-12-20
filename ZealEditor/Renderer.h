@@ -5,6 +5,7 @@
 #include "RHI.h"
 #include "UIRenderer.h"
 #include "ImpostorBaker.h"
+#include "GpuCuller.h"
 
 #include <filesystem>
 #include <string>
@@ -36,6 +37,7 @@ struct RenderStats {
     float totalGpuMs = 0.0f;
     std::uint32_t drawCalls = 0;
     std::uint32_t impostorDraws = 0;
+    GpuCullStats cullStats;
 };
 
 struct EditorCamera {
@@ -94,6 +96,10 @@ public:
     bool impostorsEnabled = true;
     bool forceImpostors = false;
     float impostorDistanceScale = 1.0f;
+    bool gpuDrivenEnabled = true;
+    bool gpuFrustumCulling = true;
+    bool gpuHiZCulling = true;
+    bool freezeCullingCamera = false;
     float exposure = 1.0f;
     float bloomThreshold = 1.0f;
     float bloomIntensity = 0.35f;
@@ -148,6 +154,7 @@ private:
     Zeal::RHI::ShaderProgram impostorShader;
     Zeal::RHI::ShaderProgram impostorShadowShader;
     ImpostorBaker impostorBaker;
+    GpuCuller gpuCuller;
 
     Zeal::RHI::GpuBuffer shadowsUbo;
     Zeal::RHI::GpuBuffer probeUbo;
