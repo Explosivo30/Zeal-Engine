@@ -18,6 +18,15 @@ ENGINE_API void ReflectComponent(FieldVisual& fields, SkinnedMeshRendererCompone
 ENGINE_API void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp);
 ENGINE_API void ReflectComponent(FieldVisual& fields, AudioListenerComponent& listener);
 ENGINE_API void ReflectComponent(FieldVisual& fields, AudioSourceComponent& source);
+ENGINE_API void ReflectComponent(FieldVisual& fields, UICanvasComponent& canvas);
+ENGINE_API void ReflectComponent(FieldVisual& fields, RectTransformComponent& rectTransform);
+ENGINE_API void ReflectComponent(FieldVisual& fields, UIImageComponent& image);
+ENGINE_API void ReflectComponent(FieldVisual& fields, UITextComponent& text);
+ENGINE_API void ReflectComponent(FieldVisual& fields, UIButtonComponent& button);
+ENGINE_API void ReflectComponent(FieldVisual& fields, UISliderComponent& slider);
+ENGINE_API void ReflectComponent(FieldVisual& fields, UIToggleComponent& toggle);
+ENGINE_API void ReflectComponent(FieldVisual& fields, NavMeshSurfaceComponent& surface);
+ENGINE_API void ReflectComponent(FieldVisual& fields, NavMeshAgentComponent& agent);
 
 // Captures all reflected field values of a component into a ScriptFieldMap (for Copy Component & Reset defaults)
 class FieldCaptureVisitor final : public FieldVisual {

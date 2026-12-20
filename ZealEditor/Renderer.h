@@ -3,6 +3,7 @@
 #include "Scene.h"
 #include "CameraView.h"
 #include "RHI.h"
+#include "UIRenderer.h"
 
 #include <filesystem>
 #include <string>
@@ -66,6 +67,7 @@ public:
     void Draw(const Scene& scene, AssetManager& assets, const CameraView& cameraView, uint32_t selected, bool grid,
               const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr,
               const std::vector<ParticleRenderBatch>* particleBatches = nullptr);
+    void DrawGameUI(const std::vector<UIDrawCommand>& commands, AssetManager& assets);
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -147,6 +149,7 @@ private:
     Zeal::RHI::Framebuffer bloomFbo[2];
     Zeal::RHI::Texture2D bloomTex[2];
     Zeal::RHI::Framebuffer postFbo;
+    UIRenderer uiRenderer;
 
     GLuint gpuQueries[2][5]{};
     int queryWriteIdx = 0;

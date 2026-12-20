@@ -293,6 +293,54 @@ std::filesystem::path PreferencesFilePath() {
     return UserConfigDirectory() / "preferences.json";
 }
 
+std::filesystem::path UserDataDirectory(const std::string& appName) {
+    std::string safeName;
+    safeName.reserve(appName.size());
+    for (unsigned char ch : appName) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == ' ') {
+            safeName.push_back(static_cast<char>(ch));
+        }
+    }
+    if (safeName.empty()) {
+        safeName = "ZealEngine";
+    }
+
+#if defined(_WIN32)
+    PWSTR knownPath = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &knownPath)) && knownPath) {
+        std::filesystem::path dir(knownPath);
+        CoTaskMemFree(knownPath);
+        return dir / safeName;
+    }
+    if (knownPath) {
+        CoTaskMemFree(knownPath);
+    }
+    wchar_t* envAppData = nullptr;
+    std::size_t envLen = 0;
+    if (_wdupenv_s(&envAppData, &envLen, L"APPDATA") == 0 && envAppData && envLen > 1) {
+        std::filesystem::path dir(envAppData);
+        std::free(envAppData);
+        return dir / safeName;
+    }
+    if (envAppData) std::free(envAppData);
+    return std::filesystem::current_path() / ".zeal-data" / safeName;
+#elif defined(__APPLE__)
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / "Library/Application Support" / safeName;
+    }
+    return std::filesystem::current_path() / ".zeal-data" / safeName;
+#else
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+        return std::filesystem::path(xdg) / safeName;
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / ".local/share" / safeName;
+    }
+    return std::filesystem::current_path() / ".zeal-data" / safeName;
+#endif
+}
+
 // -----------------------------------------------------------------------------
 // Executable Path, Process ID & Monotonic Clock
 // -----------------------------------------------------------------------------

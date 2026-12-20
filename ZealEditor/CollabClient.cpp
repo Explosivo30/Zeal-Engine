@@ -30,12 +30,25 @@ struct CollabClient::Impl : public std::enable_shared_from_this<CollabClient::Im
     std::string endpointLabel;
 
     std::uint32_t localPeerId = 0;
+    std::uint64_t sceneRevision = 0;
+    bool justSynced = false;
+    double lastReceiveTime = 0.0;
+    double lastPingSentTime = 0.0;
+    double lastRttMs = 0.0;
+    std::uint64_t nextPingNonce = 1;
+    std::uint64_t pendingPingNonce = 0;
     std::vector<CollabPeerInfo> peers;
     std::unordered_map<std::uint32_t, std::uint32_t> locks;
     std::unordered_map<std::uint32_t, CollabPresence> presences;
 
+    struct QueuedFrame
+    {
+        std::string data;
+        bool droppable = false;
+    };
+
     std::string readBuffer;
-    std::deque<std::string> writeQueue;
+    std::deque<QueuedFrame> writeQueue;
     std::vector<CollabMessage> pendingIncoming;
     std::vector<std::string> pendingLogs;
 
@@ -148,7 +161,13 @@ struct CollabClient::Impl : public std::enable_shared_from_this<CollabClient::Im
         }
         readBuffer.clear();
         writeQueue.clear();
+        pendingIncoming.clear();
         localPeerId = 0;
+        sceneRevision = 0;
+        justSynced = false;
+        lastReceiveTime = 0.0;
+        lastPingSentTime = 0.0;
+        pendingPingNonce = 0;
         peers.clear();
         locks.clear();
         presences.clear();
@@ -167,18 +186,33 @@ struct CollabClient::Impl : public std::enable_shared_from_this<CollabClient::Im
         }
     }
 
-    void EnqueueFrame(std::string frame)
+    void EnqueueFrame(std::string frame, bool droppable = false)
     {
         if (!connected) return;
 
-        constexpr std::size_t maxQueuedFrames = 128;
-        if (writeQueue.size() >= maxQueuedFrames)
+        constexpr std::size_t kSoftQueueLimit = 128;
+        constexpr std::size_t kHardQueueLimit = 4096;
+        if (droppable && writeQueue.size() >= kSoftQueueLimit)
         {
-            writeQueue.pop_back();
+            return;
+        }
+        if (writeQueue.size() >= kHardQueueLimit)
+        {
+            auto it = std::find_if(writeQueue.begin() + 1, writeQueue.end(),
+                                   [](const QueuedFrame& q) { return q.droppable; });
+            if (it != writeQueue.end())
+            {
+                writeQueue.erase(it);
+            }
+            else
+            {
+                HandleConnectionDrop("Collab write queue overflow.");
+                return;
+            }
         }
 
         const bool writing = !writeQueue.empty();
-        writeQueue.push_back(std::move(frame));
+        writeQueue.push_back({std::move(frame), droppable});
         if (!writing)
         {
             WriteNext();
@@ -236,7 +270,7 @@ struct CollabClient::Impl : public std::enable_shared_from_this<CollabClient::Im
         const std::shared_ptr<Impl> self = shared_from_this();
         asio::async_write(
             socket,
-            asio::buffer(writeQueue.front()),
+            asio::buffer(writeQueue.front().data),
             [self](const asio::error_code& error, std::size_t)
             {
                 if (error)
@@ -285,6 +319,14 @@ bool CollabClient::IsReconnecting() const { return impl->reconnecting; }
 int CollabClient::ReconnectAttempt() const { return impl->reconnectAttempt; }
 std::string CollabClient::EndpointLabel() const { return impl->endpointLabel; }
 std::uint32_t CollabClient::LocalPeerId() const { return impl->localPeerId; }
+std::uint64_t CollabClient::SceneRevision() const { return impl->sceneRevision; }
+double CollabClient::LastRttMs() const { return impl->lastRttMs; }
+bool CollabClient::ConsumeJustSynced()
+{
+    const bool value = impl->justSynced;
+    impl->justSynced = false;
+    return value;
+}
 const std::vector<CollabPeerInfo>& CollabClient::Peers() const { return impl->peers; }
 const std::unordered_map<std::uint32_t, std::uint32_t>& CollabClient::Locks() const { return impl->locks; }
 const std::unordered_map<std::uint32_t, CollabPresence>& CollabClient::Presences() const { return impl->presences; }
@@ -343,7 +385,13 @@ void CollabClient::SendPresence(const CollabPresence& presence)
     if (!impl->connected) return;
     CollabPresence stamped = presence;
     stamped.peerId = impl->localPeerId;
-    impl->EnqueueFrame(MakeCollabFrame(PresenceToJson(stamped)));
+    impl->EnqueueFrame(MakeCollabFrame(PresenceToJson(stamped)), true);
+}
+
+void CollabClient::RequestSnapshot()
+{
+    if (!impl->connected) return;
+    impl->EnqueueFrame(MakeCollabFrame(RequestSnapshotToJson()));
 }
 
 void CollabClient::Poll(double nowSeconds, std::vector<CollabMessage>& incoming, std::vector<std::string>& logs)
@@ -364,15 +412,44 @@ void CollabClient::Poll(double nowSeconds, std::vector<CollabMessage>& incoming,
 
     if (!impl->pendingIncoming.empty())
     {
+        if (nowSeconds > 0.0)
+        {
+            impl->lastReceiveTime = nowSeconds;
+        }
         std::vector<CollabMessage> batch;
         batch.swap(impl->pendingIncoming);
         for (CollabMessage& msg : batch)
         {
+            if (msg.kind == CollabMessageKind::Ping)
+            {
+                impl->EnqueueFrame(MakeCollabFrame(PongToJson(msg.nonce)));
+                continue;
+            }
+            if (msg.kind == CollabMessageKind::Pong)
+            {
+                if (msg.nonce == impl->pendingPingNonce && nowSeconds > 0.0 && impl->lastPingSentTime > 0.0)
+                {
+                    impl->lastRttMs = std::max(0.0, (nowSeconds - impl->lastPingSentTime) * 1000.0);
+                    impl->pendingPingNonce = 0;
+                }
+                continue;
+            }
             if (msg.kind == CollabMessageKind::Welcome)
             {
                 impl->localPeerId = msg.peerId;
+                impl->sceneRevision = msg.revision;
+                impl->justSynced = true;
                 impl->peers = std::move(msg.peers);
                 impl->locks = std::move(msg.locks);
+                continue;
+            }
+            if (msg.kind == CollabMessageKind::SceneSnapshot)
+            {
+                if (msg.revision > 0)
+                {
+                    impl->sceneRevision = msg.revision;
+                }
+                incoming.push_back(std::move(msg));
                 continue;
             }
             if (msg.kind == CollabMessageKind::PeerList)
@@ -409,6 +486,27 @@ void CollabClient::Poll(double nowSeconds, std::vector<CollabMessage>& incoming,
                 continue;
             }
             incoming.push_back(std::move(msg));
+        }
+    }
+
+    // Send periodic heartbeat ping and detect silent disconnects across physical PCs
+    if (impl->connected && nowSeconds > 0.0)
+    {
+        if (impl->lastReceiveTime <= 0.0)
+        {
+            impl->lastReceiveTime = nowSeconds;
+        }
+        constexpr double kPingIntervalSec = 3.0;
+        constexpr double kHeartbeatTimeoutSec = 12.0;
+        if ((nowSeconds - impl->lastReceiveTime) > kHeartbeatTimeoutSec)
+        {
+            impl->HandleConnectionDrop("Collab heartbeat timed out.");
+        }
+        else if (impl->lastPingSentTime <= 0.0 || (nowSeconds - impl->lastPingSentTime) >= kPingIntervalSec)
+        {
+            impl->lastPingSentTime = nowSeconds;
+            impl->pendingPingNonce = impl->nextPingNonce++;
+            impl->EnqueueFrame(MakeCollabFrame(PingToJson(impl->pendingPingNonce)));
         }
     }
 

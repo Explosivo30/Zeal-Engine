@@ -1,6 +1,7 @@
 #include "CollabServer.h"
 #include "CollabFrame.h"
 #include <asio.hpp>
+#include <algorithm>
 #include <deque>
 #include <set>
 #include <utility>
@@ -29,21 +30,39 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
         std::uint32_t PeerId() const { return peerId; }
         const std::string& Name() const { return peerName; }
         void SetName(const std::string& n) { if (!n.empty()) peerName = n.substr(0, 48); }
+        double LastActivityTime() const { return lastActivityTime; }
+        void Touch(double nowSeconds) { lastActivityTime = nowSeconds; }
 
         void Start() { ReadNext(); }
 
-        void Send(std::string frame)
+        void Send(std::string frame, bool droppable = false)
         {
             if (!socket.is_open()) return;
 
-            constexpr std::size_t maxQueuedFrames = 128;
-            if (writeQueue.size() >= maxQueuedFrames)
+            constexpr std::size_t kSoftQueueLimit = 128;
+            constexpr std::size_t kHardQueueLimit = 4096;
+            if (droppable && writeQueue.size() >= kSoftQueueLimit)
             {
-                writeQueue.pop_back();
+                return;
+            }
+            if (writeQueue.size() >= kHardQueueLimit)
+            {
+                // Drop only droppable frames first so authoritative edits are preserved
+                auto it = std::find_if(writeQueue.begin() + 1, writeQueue.end(),
+                                       [](const QueuedFrame& q) { return q.droppable; });
+                if (it != writeQueue.end())
+                {
+                    writeQueue.erase(it);
+                }
+                else
+                {
+                    NotifyDisconnect("Collab Host client write queue overflow.");
+                    return;
+                }
             }
 
             const bool writing = !writeQueue.empty();
-            writeQueue.push_back(std::move(frame));
+            writeQueue.push_back({std::move(frame), droppable});
             if (!writing)
             {
                 WriteNext();
@@ -62,12 +81,19 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
         }
 
     private:
+        struct QueuedFrame
+        {
+            std::string data;
+            bool droppable = false;
+        };
+
         asio::ip::tcp::socket socket;
         std::weak_ptr<Impl> owner;
         const std::uint32_t peerId;
         std::string peerName;
+        double lastActivityTime = 0.0;
         std::string readBuffer;
-        std::deque<std::string> writeQueue;
+        std::deque<QueuedFrame> writeQueue;
 
         void ReadNext()
         {
@@ -91,7 +117,7 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
             const std::shared_ptr<ClientSession> self = shared_from_this();
             asio::async_write(
                 socket,
-                asio::buffer(writeQueue.front()),
+                asio::buffer(writeQueue.front().data),
                 [self](const asio::error_code& error, std::size_t)
                 {
                     if (error)
@@ -173,6 +199,8 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
     std::uint16_t port = 0;
     std::string hostName = "Host";
     std::uint32_t nextPeerId = 2;
+    std::uint64_t sceneRevision = 1;
+    double lastPollTime = 0.0;
 
     std::set<std::shared_ptr<ClientSession>> sessions;
     std::vector<std::weak_ptr<ClientSession>> pendingInitialSnapshot;
@@ -251,6 +279,8 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
 
         hostName = name.empty() ? "Host" : name.substr(0, 48);
         nextPeerId = 2;
+        sceneRevision = 1;
+        lastPollTime = 0.0;
 
         asio::error_code error;
         const asio::ip::tcp::endpoint endpoint = loopbackOnly
@@ -338,6 +368,7 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
                 const std::uint32_t peerId = self->nextPeerId++;
                 const std::shared_ptr<ClientSession> session =
                     std::make_shared<ClientSession>(std::move(socket), self, peerId);
+                session->Touch(self->lastPollTime);
                 self->sessions.insert(session);
                 self->pendingInitialSnapshot.push_back(session);
                 self->pendingLogs.push_back("Collab client joined (#" + std::to_string(peerId) + "). Active clients: " + std::to_string(self->sessions.size()));
@@ -365,7 +396,9 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
         }
     }
 
-    void BroadcastFrame(const std::string& frame, const std::shared_ptr<ClientSession>& excludeSender = nullptr)
+    void BroadcastFrame(const std::string& frame,
+                        const std::shared_ptr<ClientSession>& excludeSender = nullptr,
+                        bool droppable = false)
     {
         for (const std::shared_ptr<ClientSession>& session : sessions)
         {
@@ -373,7 +406,7 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
             {
                 continue;
             }
-            session->Send(frame);
+            session->Send(frame, droppable);
         }
     }
 };
@@ -398,6 +431,7 @@ void CollabServer::Stop() { impl->Stop(true); }
 bool CollabServer::IsRunning() const { return impl->running; }
 std::uint16_t CollabServer::Port() const { return impl->port; }
 std::size_t CollabServer::ClientCount() const { return impl->sessions.size(); }
+std::uint64_t CollabServer::SceneRevision() const { return impl->sceneRevision; }
 
 void CollabServer::SetHostSelectionLock(std::uint32_t objectId)
 {
@@ -410,19 +444,24 @@ void CollabServer::SetHostSelectionLock(std::uint32_t objectId)
 
 void CollabServer::BroadcastTransform(const SetTransformCommand& command)
 {
-    if (!impl->running || impl->sessions.empty()) return;
+    if (!impl->running) return;
+    ++impl->sceneRevision;
+    if (impl->sessions.empty()) return;
     impl->BroadcastFrame(MakeCollabFrame(TransformToJson(command)));
 }
 
 void CollabServer::BroadcastUpsertObject(const GameObject& object)
 {
-    if (!impl->running || impl->sessions.empty()) return;
+    if (!impl->running) return;
+    ++impl->sceneRevision;
+    if (impl->sessions.empty()) return;
     impl->BroadcastFrame(MakeCollabFrame(UpsertObjectToJson(object)));
 }
 
 void CollabServer::BroadcastDeleteObject(std::uint32_t objectId)
 {
     if (!impl->running) return;
+    ++impl->sceneRevision;
     if (impl->locks.erase(objectId) > 0)
     {
         impl->BroadcastLocks();
@@ -435,10 +474,12 @@ void CollabServer::BroadcastDeleteObject(std::uint32_t objectId)
 
 void CollabServer::BroadcastSceneSnapshot(const Scene& scene)
 {
-    if (!impl->running || impl->sessions.empty()) return;
+    if (!impl->running) return;
+    ++impl->sceneRevision;
+    if (impl->sessions.empty()) return;
     try
     {
-        impl->BroadcastFrame(MakeCollabFrame(SceneSnapshotToJson(scene)));
+        impl->BroadcastFrame(MakeCollabFrame(SceneSnapshotToJson(scene, impl->sceneRevision)));
     }
     catch (const std::exception& e)
     {
@@ -451,7 +492,7 @@ void CollabServer::BroadcastHostPresence(const CollabPresence& presence)
     if (!impl->running || impl->sessions.empty()) return;
     CollabPresence stamped = presence;
     stamped.peerId = 1u;
-    impl->BroadcastFrame(MakeCollabFrame(PresenceToJson(stamped)));
+    impl->BroadcastFrame(MakeCollabFrame(PresenceToJson(stamped)), nullptr, true);
 }
 
 std::vector<CollabPeerInfo> CollabServer::Peers() const
@@ -485,6 +526,7 @@ bool CollabServer::IsLockedByOther(std::uint32_t objectId) const
 void CollabServer::Poll(Scene& scene, bool applyToScene, double nowSeconds,
                         bool& sceneModified, std::vector<std::string>& logs)
 {
+    impl->lastPollTime = nowSeconds;
     if (impl->running)
     {
         impl->io.poll();
@@ -498,12 +540,13 @@ void CollabServer::Poll(Scene& scene, bool applyToScene, double nowSeconds,
         try
         {
             const std::vector<CollabPeerInfo> peers = impl->BuildPeerList();
-            const std::string snapshotFrame = MakeCollabFrame(SceneSnapshotToJson(scene));
+            const std::string snapshotFrame = MakeCollabFrame(SceneSnapshotToJson(scene, impl->sceneRevision));
             for (const std::weak_ptr<Impl::ClientSession>& weakClient : newClients)
             {
                 if (const std::shared_ptr<Impl::ClientSession> client = weakClient.lock())
                 {
-                    client->Send(MakeCollabFrame(WelcomeToJson(client->PeerId(), peers, impl->locks)));
+                    client->Touch(nowSeconds);
+                    client->Send(MakeCollabFrame(WelcomeToJson(client->PeerId(), peers, impl->locks, impl->sceneRevision)));
                     client->Send(snapshotFrame);
                 }
             }
@@ -524,6 +567,41 @@ void CollabServer::Poll(Scene& scene, bool applyToScene, double nowSeconds,
         {
             const std::shared_ptr<Impl::ClientSession> sender = edit.sender.lock();
             const std::uint32_t senderId = edit.senderPeerId;
+            if (sender)
+            {
+                sender->Touch(nowSeconds);
+            }
+
+            if (edit.message.kind == CollabMessageKind::Ping)
+            {
+                if (sender)
+                {
+                    sender->Send(MakeCollabFrame(PongToJson(edit.message.nonce)));
+                }
+                continue;
+            }
+
+            if (edit.message.kind == CollabMessageKind::Pong)
+            {
+                continue;
+            }
+
+            if (edit.message.kind == CollabMessageKind::RequestSnapshot)
+            {
+                if (sender)
+                {
+                    try
+                    {
+                        sender->Send(MakeCollabFrame(LockStateToJson(impl->locks)));
+                        sender->Send(MakeCollabFrame(SceneSnapshotToJson(scene, impl->sceneRevision)));
+                    }
+                    catch (const std::exception& e)
+                    {
+                        impl->pendingLogs.push_back(std::string("Collab Host resync snapshot failed: ") + e.what());
+                    }
+                }
+                continue;
+            }
 
             if (edit.message.kind == CollabMessageKind::Hello)
             {
@@ -561,7 +639,7 @@ void CollabServer::Poll(Scene& scene, bool applyToScene, double nowSeconds,
                     p.lastPointerTime = prev->second.lastPointerTime;
                 }
                 impl->presences[senderId] = p;
-                impl->BroadcastFrame(MakeCollabFrame(PresenceToJson(p)), sender);
+                impl->BroadcastFrame(MakeCollabFrame(PresenceToJson(p)), sender, true);
                 continue;
             }
 
@@ -593,6 +671,7 @@ void CollabServer::Poll(Scene& scene, bool applyToScene, double nowSeconds,
 
                 if (ApplyCollabMessage(scene, edit.message))
                 {
+                    ++impl->sceneRevision;
                     sceneModified = true;
                     if (edit.message.kind == CollabMessageKind::DeleteObject)
                     {
@@ -602,9 +681,39 @@ void CollabServer::Poll(Scene& scene, bool applyToScene, double nowSeconds,
                 }
                 else
                 {
-                    impl->pendingLogs.push_back("Collab Host could not apply remote edit (out of sync).");
+                    impl->pendingLogs.push_back("Collab Host could not apply remote edit; resyncing client.");
+                    if (sender)
+                    {
+                        try
+                        {
+                            sender->Send(MakeCollabFrame(LockStateToJson(impl->locks)));
+                            sender->Send(MakeCollabFrame(SceneSnapshotToJson(scene, impl->sceneRevision)));
+                        }
+                        catch (const std::exception&)
+                        {
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    // Reap silent peers after heartbeat timeout so dropped PCs release locks promptly
+    constexpr double kPeerIdleTimeoutSec = 15.0;
+    if (impl->running && nowSeconds > 0.0 && !impl->sessions.empty())
+    {
+        std::vector<std::shared_ptr<Impl::ClientSession>> timedOut;
+        for (const std::shared_ptr<Impl::ClientSession>& session : impl->sessions)
+        {
+            if (session->LastActivityTime() > 0.0 && (nowSeconds - session->LastActivityTime()) > kPeerIdleTimeoutSec)
+            {
+                timedOut.push_back(session);
+            }
+        }
+        for (const std::shared_ptr<Impl::ClientSession>& session : timedOut)
+        {
+            session->Close();
+            impl->RemoveSession(session, "Collab: " + session->Name() + " timed out.");
         }
     }
 

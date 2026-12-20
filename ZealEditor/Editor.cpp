@@ -1,6 +1,7 @@
 #include <utility>
 #include "Editor.h"
 #include "ActionRegistryUI.h"
+#include "UIEditorActions.h"
 #include "AssetOperations.h"
 #include "ViewportInput.h"
 #include "../EngineRuntimeZeal/SceneManager.h"
@@ -21,6 +22,7 @@
 #include <stdexcept>
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
+#include "../EngineRuntimeZeal/PrefabSystem.h"
 #include "CollabCommand.h"
 #include "Debug.h"
 #include "ScriptInspector.h"
@@ -267,6 +269,11 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
         Log("Audio initialized in headless mode (no audio output device detected).");
     }
 
+    const std::string projectName = assets.Root().filename().u8string();
+    saveStore = std::make_unique<SaveStore>(Zeal::Platform::UserDataDirectory("ZealEngine") /
+                                            (projectName.empty() ? "DefaultProject" : projectName));
+    SaveSystem::Bind(saveStore.get(), &audioEngine);
+
     Log("Editor ready. Press Ctrl+K for Command Palette or drag an asset into Scene / Inspector.");
 }
 
@@ -400,6 +407,30 @@ void Editor::RegisterActions() {
                           obj.name = "Audio Source";
                           obj.mesh.clear();
                           obj.audioSource = AudioSourceComponent{};
+                          const uint32_t id = scene.Add(std::move(obj));
+                          selection.SelectSingle(id);
+                          SendObjectToCollab(id);
+                      }});
+    RegisterUIEditorActions(actions, *this);
+    actions.Register({"object.create_navmesh_surface", "Create NavMesh Surface", "Crear superficie NavMesh",
+                      "Navigation", "", [this]() { return !playing; },
+                      [this]() {
+                          Remember("Create NavMesh Surface");
+                          GameObject obj;
+                          obj.name = "NavMesh Surface";
+                          obj.mesh.clear();
+                          obj.navMeshSurface = NavMeshSurfaceComponent{};
+                          const uint32_t id = scene.Add(std::move(obj));
+                          selection.SelectSingle(id);
+                          SendObjectToCollab(id);
+                      }});
+    actions.Register({"object.create_navmesh_agent", "Create NavMesh Agent", "Crear agente NavMesh",
+                      "Navigation", "", [this]() { return !playing; },
+                      [this]() {
+                          Remember("Create NavMesh Agent");
+                          GameObject obj;
+                          obj.name = "NavMesh Agent";
+                          obj.navMeshAgent = NavMeshAgentComponent{};
                           const uint32_t id = scene.Add(std::move(obj));
                           selection.SelectSingle(id);
                           SendObjectToCollab(id);
@@ -906,12 +937,14 @@ void Editor::PollCollab() {
 
     std::vector<std::string> serverLogs;
     bool serverModified = false;
-    collabServer.Poll(scene, !playing, nowSeconds, serverModified, serverLogs);
+    // Always apply remote edits to the edit Scene even while Play runs on playScene
+    collabServer.Poll(scene, true, nowSeconds, serverModified, serverLogs);
     for (const std::string& msg : serverLogs) {
         Log(msg);
     }
     if (serverModified) {
         dirty = true;
+        preloadNeeded = interactiveLoading;
         selection.PruneInvalid(scene);
     }
 
@@ -923,22 +956,37 @@ void Editor::PollCollab() {
         Log(msg);
     }
 
-    if (!playing) {
-        for (const CollabMessage& msg : incoming) {
-            if (msg.kind == CollabMessageKind::SceneSnapshot) {
-                scene = msg.scene;
-                selection.PruneInvalid(scene);
-                if (selection.Empty() && !scene.objects.empty()) {
-                    selection.SelectSingle(scene.objects.front().id);
-                }
-                dirty = true;
-                Log("Collab: synced scene snapshot (" + std::to_string(scene.objects.size()) + " objects).");
-            } else if (ApplyCollabMessage(scene, msg)) {
-                dirty = true;
-                if (msg.kind == CollabMessageKind::DeleteObject) {
-                    selection.PruneInvalid(scene);
-                }
+    // Clear stale local history and force lock re-acquisition after initial join or reconnect
+    if (collab.ConsumeJustSynced()) {
+        pendingSnapshot.reset();
+        history.Clear();
+        lastSentLockId = 0;
+    }
+
+    for (const CollabMessage& msg : incoming) {
+        if (msg.kind == CollabMessageKind::SceneSnapshot) {
+            pendingSnapshot.reset();
+            history.Clear();
+            lastSentLockId = 0;
+            scene = msg.scene;
+            selection.PruneInvalid(scene);
+            if (selection.Empty() && !scene.objects.empty()) {
+                selection.SelectSingle(scene.objects.front().id);
             }
+            dirty = true;
+            preloadNeeded = interactiveLoading;
+            Log("Collab: synced scene snapshot rev #" + std::to_string(msg.revision) + " (" +
+                std::to_string(scene.objects.size()) + " objects).");
+        } else if (ApplyCollabMessage(scene, msg)) {
+            dirty = true;
+            if (msg.kind == CollabMessageKind::UpsertObject) {
+                preloadNeeded = interactiveLoading;
+            }
+            if (msg.kind == CollabMessageKind::DeleteObject) {
+                selection.PruneInvalid(scene);
+            }
+        } else {
+            collab.RequestSnapshot();
         }
     }
 
@@ -1216,10 +1264,21 @@ void Editor::CollabPopUp() {
         }
 
         if (hosting) {
+            ImGui::TextDisabled("Rev #%llu", static_cast<unsigned long long>(collabServer.SceneRevision()));
             if (RebelUI::Button(TR("Sync Scene to All", "Sincronizar escena"), {panelW, 28.0f},
                                 RebelUI::Kind::Secondary)) {
                 SendSceneSnapshotToCollab();
                 Log("Collab Host pushed full scene snapshot to clients.");
+            }
+            ImGui::Spacing();
+        } else if (connected) {
+            ImGui::TextDisabled("Rev #%llu  |  Ping %.0f ms",
+                                static_cast<unsigned long long>(collab.SceneRevision()),
+                                collab.LastRttMs());
+            if (RebelUI::Button(TR("Resync from Host", "Resincronizar del Host"), {panelW, 28.0f},
+                                RebelUI::Kind::Secondary)) {
+                collab.RequestSnapshot();
+                Log("Collab: requested full scene resync from Host.");
             }
             ImGui::Spacing();
         }
@@ -1348,6 +1407,9 @@ void Editor::CollabPopUp() {
 }
 
 Editor::~Editor() {
+    NavMesh::Unbind();
+    GameUI::Unbind();
+    SaveSystem::Unbind();
     Audio::Unbind();
     audioEngine.Shutdown();
     Debug::SetLogHandler(nullptr, nullptr);
@@ -1956,8 +2018,9 @@ bool Editor::SaveObjectAsPrefab(uint32_t objectId) {
         while (std::filesystem::exists(path)) {
             path = dir / (stem + "_" + std::to_string(suffix++) + ".prefab");
         }
-        scene.SavePrefabSubtree(o->id, path);
-        assets.Scan();
+        Remember("Save Prefab");
+        PrefabSystem::SaveAndLinkPrefab(scene, assets, o->id, path);
+        SendObjectToCollab(o->id);
         Log("Prefab saved: " + path.filename().string());
         Notify("Prefab created: " + path.filename().string(), ToastKind::Success, 2.8f);
         return true;
@@ -2522,6 +2585,25 @@ void Editor::SetupPlaySceneObjects() {
     particleBatches.clear();
     audioEngine.StopAll();
     Audio::Bind(&audioEngine, &playScene, &assets);
+    uiSystem.Clear();
+    GameUI::Bind(&uiSystem, &playScene);
+    SaveSystem::Bind(saveStore.get(), &audioEngine);
+
+    navMeshWorld.ResetAgents();
+    if (!navMeshWorld.HasNavMesh()) {
+        for (const GameObject& obj : playScene.objects) {
+            if (!obj.navMeshSurface || !obj.navMeshSurface->enabled || !playScene.IsVisible(obj.id)) continue;
+            bool loaded = false;
+            if (!obj.navMeshSurface->bakedAsset.empty()) {
+                loaded = navMeshWorld.LoadFromFile(assets.Path(obj.navMeshSurface->bakedAsset));
+            }
+            if (!loaded) {
+                navMeshWorld.BakeFromScene(playScene, &assets, *obj.navMeshSurface);
+            }
+            break;
+        }
+    }
+    NavMesh::Bind(&navMeshWorld, &playScene);
 
     physicsAccumulator = 0.0f;
     physicsWorld.BuildFromScene(playScene);
@@ -2659,6 +2741,10 @@ void Editor::StopPlay() {
     particleBatches.clear();
     Audio::Unbind();
     audioEngine.StopAll();
+    uiSystem.Clear();
+    GameUI::Unbind();
+    navMeshWorld.ResetAgents();
+    NavMesh::Unbind();
     scriptInput.ClearAllActions();
     inputReader.ResetMouse();
     playRequested = false;
@@ -2695,6 +2781,10 @@ void Editor::TickPlay(float dt) {
     {
         const ScopedScriptInput input(scriptInput);
         scriptRunner.Step(stepDt);
+    }
+
+    if (navMeshWorld.HasNavMesh()) {
+        navMeshWorld.UpdateAgents(playScene, stepDt);
     }
 
     // Step Jolt PhysicsWorld  fixed capped at 8 substeps to prevent spiral of death
@@ -2972,8 +3062,9 @@ void Editor::SavePrefab() {
         return;
     try {
         const auto path = assets.Root() / "Assets/Prefabs" / (SafeName(prefabName) + ".prefab");
-        scene.SavePrefabSubtree(o->id, path);
-        assets.Scan();
+        Remember("Save Prefab");
+        PrefabSystem::SaveAndLinkPrefab(scene, assets, o->id, path);
+        SendObjectToCollab(o->id);
         Log("Prefab saved: " + path.filename().string());
     } catch (const std::exception& e) {
         Log(e.what());
@@ -3013,7 +3104,7 @@ void Editor::AddPrefab(const std::string& key, const glm::vec3& point) {
 
         const std::vector<uint32_t> beforeSel = ActiveSelection();
         const std::size_t beforeCount = scene.objects.size();
-        const uint32_t rootId = scene.InstantiatePrefab(prefab, spawnPos);
+        const uint32_t rootId = PrefabSystem::InstantiateLinked(scene, assets, key, spawnPos);
         if (rootId == 0) {
             return;
         }
@@ -3026,10 +3117,8 @@ void Editor::AddPrefab(const std::string& key, const glm::vec3& point) {
         PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
             "Add Prefab: " + prefabLabel, scene, createdIds, {}, beforeSel, ActiveSelection()));
 
-        if (prefab.objects.size() > 1) {
-            SendSceneSnapshotToCollab();
-        } else {
-            SendObjectToCollab(rootId);
+        for (uint32_t createdId : createdIds) {
+            SendObjectToCollab(createdId);
         }
     } catch (const std::exception& e) {
         Log(e.what());

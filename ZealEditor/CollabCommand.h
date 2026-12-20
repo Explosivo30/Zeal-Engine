@@ -44,7 +44,10 @@ enum class CollabMessageKind
 	PeerList,
 	LockRequest,
 	LockState,
-	Presence
+	Presence,
+	RequestSnapshot,
+	Ping,
+	Pong
 };
 
 struct CollabMessage
@@ -59,6 +62,8 @@ struct CollabMessage
 	std::vector<CollabPeerInfo> peers;
 	std::unordered_map<std::uint32_t, std::uint32_t> locks; // objectId -> ownerPeerId
 	CollabPresence presence;
+	std::uint64_t revision = 0;
+	std::uint64_t nonce = 0;
 };
 
 glm::vec3 CollabPeerColorForId(std::uint32_t peerId);
@@ -71,14 +76,18 @@ std::optional<SetTransformCommand> TransformFromJson(const std::string& text);
 
 std::string UpsertObjectToJson(const GameObject& object);
 std::string DeleteObjectToJson(std::uint32_t objectId);
-std::string SceneSnapshotToJson(const Scene& scene);
+std::string SceneSnapshotToJson(const Scene& scene, std::uint64_t revision = 0);
 std::string HelloToJson(const std::string& name);
 std::string WelcomeToJson(std::uint32_t assignedPeerId,
                           const std::vector<CollabPeerInfo>& peers,
-                          const std::unordered_map<std::uint32_t, std::uint32_t>& locks);
+                          const std::unordered_map<std::uint32_t, std::uint32_t>& locks,
+                          std::uint64_t revision = 0);
 std::string PeerListToJson(const std::vector<CollabPeerInfo>& peers);
 std::string LockRequestToJson(std::uint32_t objectId);
 std::string LockStateToJson(const std::unordered_map<std::uint32_t, std::uint32_t>& locks);
 std::string PresenceToJson(const CollabPresence& presence);
+std::string RequestSnapshotToJson();
+std::string PingToJson(std::uint64_t nonce);
+std::string PongToJson(std::uint64_t nonce);
 
 std::optional<CollabMessage> CollabMessageFromJson(const std::string& text);

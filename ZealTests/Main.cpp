@@ -48,6 +48,10 @@
 #include <vector>
 
 void RunPhysicsTests(const std::filesystem::path& tempRoot);
+void RunUITests(const std::filesystem::path& tempRoot);
+void RunCollabTests();
+void RunPrefabTests(const std::filesystem::path& tempRoot);
+void RunNavMeshTests(const std::filesystem::path& tempRoot);
 
 namespace {
 
@@ -1991,7 +1995,11 @@ int main() {
         {"ActionRegistry (Ctrl+K) & GUID Asset Path Resolution", [&] { TestActionRegistryAndGuidPathResolution(tempRoot / "actions_guid"); }},
         {"Component Reflection (FieldVisual Copy/Paste & Multi-Edit)", [&] { TestComponentReflectionCopyPasteAndMultiEdit(); }},
         {"AssetOperations (Import, GUID-Safe Rename, Template Scene & t:Filter)", [&] { TestAssetOperationsAndSearchQuery(tempRoot / "asset_ops"); }},
-        {"AudioEngine (miniaudio Headless, 4 Buses, 2D/3D, PlayFrom & Serialization)", [&] { TestAudioSystemHeadless(tempRoot / "audio"); }}
+        {"AudioEngine (miniaudio Headless, 4 Buses, 2D/3D, PlayFrom & Serialization)", [&] { TestAudioSystemHeadless(tempRoot / "audio"); }},
+        {"Standalone Game UI (Canvas/RectTransform/Widgets) & SaveSystem", [&] { RunUITests(tempRoot / "ui"); }},
+        {"SceneCollab Multi-Client TCP (IDs, Locks, Burst, Undo & Reconnect)", [&] { RunCollabTests(); }},
+        {"Linked Prefabs (GUID, Overrides, Apply/Revert/Unpack & Nested)", [&] { RunPrefabTests(tempRoot / "linked_prefabs"); }},
+        {"3D Navigation (Recast/Detour Bake, Paths, Crowd Avoidance & TimeChannels)", [&] { RunNavMeshTests(tempRoot / "navmesh"); }}
     };
 
     int passed = 0;

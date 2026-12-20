@@ -29,6 +29,9 @@ public:
     std::string EndpointLabel() const;
 
     std::uint32_t LocalPeerId() const;
+    std::uint64_t SceneRevision() const;
+    double LastRttMs() const;
+    bool ConsumeJustSynced();
     const std::vector<CollabPeerInfo>& Peers() const;
     const std::unordered_map<std::uint32_t, std::uint32_t>& Locks() const;
     const std::unordered_map<std::uint32_t, CollabPresence>& Presences() const;
@@ -41,6 +44,7 @@ public:
     void SendSceneSnapshot(const Scene& scene);
     void SendLockRequest(std::uint32_t objectId);
     void SendPresence(const CollabPresence& presence);
+    void RequestSnapshot();
 
     // Processes ready network events and reconnect timers without blocking the UI thread.
     void Poll(double nowSeconds, std::vector<CollabMessage>& incoming, std::vector<std::string>& logs);

@@ -49,7 +49,7 @@ void Editor::DrawViewportPanel(float dt) {
         if (playerCaptured && (ImGui::IsKeyPressed(ImGuiKey_Escape) || paused ||
                                nativeWindow && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED)))
             ReleasePlayerInput();
-        if (!paused && !playerCaptured && windowHovered && ImGui::IsMouseClicked(0))
+        if (!paused && !playerCaptured && windowHovered && ImGui::IsMouseClicked(0) && !uiSystem.WantsMouseCapture())
             CapturePlayerInput();
         playerInput = PlayerInput{};
         playerInput.yaw = camera.yaw;
@@ -163,10 +163,56 @@ void Editor::DrawViewportPanel(float dt) {
     }
     const Scene& visibleScene = RenderScene();
     UpdateParticles(visibleScene, dt);
+    if (navMeshWorld.HasNavMesh()) {
+        for (const GameObject& obj : visibleScene.objects) {
+            if (obj.navMeshSurface && obj.navMeshSurface->enabled && obj.navMeshSurface->showDebugMesh &&
+                visibleScene.IsVisible(obj.id)) {
+                navMeshWorld.DrawDebugOverlay();
+                break;
+            }
+        }
+    }
     const uint32_t activeSelectedId = selection.Active();
     renderer.Resize(static_cast<int>(sceneSize.x), static_cast<int>(sceneSize.y));
     renderer.Draw(visibleScene, assets, camera, playing ? 0 : activeSelectedId, playing ? false : scene.view.showGrid,
                   &skinPalettes, &particleBatches);
+
+    // Update and draw standalone Game UI overlay (interactive during Play, live preview in Edit mode)
+    UIInputState uiInput{};
+    if (playing && !cursorCaptured) {
+        const ImVec2 sceneEnd(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
+        uiInput.pointerValid = windowHovered && ImGui::IsMouseHoveringRect(sceneOrigin, sceneEnd);
+        uiInput.mouseX = io.MousePos.x - sceneOrigin.x;
+        uiInput.mouseY = io.MousePos.y - sceneOrigin.y;
+        uiInput.mouseDown = ImGui::IsMouseDown(0);
+        uiInput.mousePressed = ImGui::IsMouseClicked(0);
+        uiInput.mouseReleased = ImGui::IsMouseReleased(0);
+        if (viewportFocused && !io.WantTextInput) {
+            uiInput.navPrev = ImGui::IsKeyPressed(ImGuiKey_UpArrow) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Tab));
+            uiInput.navNext = ImGui::IsKeyPressed(ImGuiKey_DownArrow) || (!io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Tab));
+            uiInput.navLeft = ImGui::IsKeyPressed(ImGuiKey_LeftArrow);
+            uiInput.navRight = ImGui::IsKeyPressed(ImGuiKey_RightArrow);
+            uiInput.navSubmit = ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_Space);
+        }
+    }
+    uiSystem.Update(playing ? playScene : scene, sceneSize.x, sceneSize.y, uiInput, playing);
+    if (playing) {
+        for (const std::string& action : uiSystem.TriggeredActions()) {
+            if (action == "ui.resume") {
+                paused = false;
+                Time::SetChannelScale(TimeChannels::World, 1.0f);
+            } else if (action == "ui.quicksave") {
+                SaveData data;
+                data.sceneKey = scenePath.empty() ? std::string("Unsaved") : scenePath.filename().u8string();
+                data.summary = "Quick Save";
+                data.SetVector3("cameraPos", Vector3(camera.position));
+                if (SaveSystem::SaveSlot("quicksave", data)) {
+                    Log("Game saved to slot 'quicksave'.");
+                }
+            }
+        }
+    }
+    renderer.DrawGameUI(uiSystem.DrawList(), assets);
     if (!paused) {
         Debug::TickDraw(dt);
     }

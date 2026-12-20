@@ -27,6 +27,7 @@ public:
     std::uint16_t Port() const;
     std::size_t ClientCount() const;
     std::uint32_t LocalPeerId() const { return 1; }
+    std::uint64_t SceneRevision() const;
 
     // Host selection lock management (0 releases Host's current lock).
     void SetHostSelectionLock(std::uint32_t objectId);

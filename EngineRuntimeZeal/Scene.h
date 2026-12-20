@@ -12,6 +12,9 @@
 #include "LightProbes.h"
 #include "Particles.h"
 #include "Audio.h"
+#include "UIComponents.h"
+#include "PrefabData.h"
+#include "NavMeshComponents.h"
 #include <map>
 
 
@@ -142,6 +145,16 @@ struct GameObject {
     std::optional<ParticleSystemComponent> particleSystem;
     std::optional<AudioListenerComponent> audioListener;
     std::optional<AudioSourceComponent> audioSource;
+    std::optional<UICanvasComponent> uiCanvas;
+    std::optional<RectTransformComponent> rectTransform;
+    std::optional<UIImageComponent> uiImage;
+    std::optional<UITextComponent> uiText;
+    std::optional<UIButtonComponent> uiButton;
+    std::optional<UISliderComponent> uiSlider;
+    std::optional<UIToggleComponent> uiToggle;
+    std::optional<NavMeshSurfaceComponent> navMeshSurface;
+    std::optional<NavMeshAgentComponent> navMeshAgent;
+    std::optional<PrefabInstanceData> prefab;
 };
 
 struct SceneLighting {

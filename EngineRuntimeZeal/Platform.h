@@ -51,6 +51,9 @@ ENGINE_API void CreateFileExclusive(const std::filesystem::path& path, const std
 // Returns OS-standard per-user config directory (e.g. %APPDATA%/ZealEngine or ~/.config/ZealEngine).
 ENGINE_API std::filesystem::path UserConfigDirectory();
 
+// Returns OS-standard per-user data directory for game saves and runtime settings
+ENGINE_API std::filesystem::path UserDataDirectory(const std::string& appName = "ZealEngine");
+
 // Returns the JSON preferences file path inside UserConfigDirectory().
 ENGINE_API std::filesystem::path PreferencesFilePath();
 

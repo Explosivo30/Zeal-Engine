@@ -19,6 +19,9 @@
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Audio.h"
+#include "../EngineRuntimeZeal/SaveSystem.h"
+#include "../EngineRuntimeZeal/UISystem.h"
+#include "../EngineRuntimeZeal/NavMeshWorld.h"
 
 #include <optional>
 #include <memory>
@@ -194,6 +197,9 @@ private:
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
     AudioEngine audioEngine;
+    NavMeshWorld navMeshWorld;
+    UISystem uiSystem;
+    std::unique_ptr<SaveStore> saveStore;
     std::unordered_map<uint32_t, AnimatorInstance> animators;
     std::unordered_map<uint32_t, std::vector<glm::mat4>> skinPalettes;
     std::unordered_map<uint32_t, ParticleSystemRuntime> particleRuntimes;
@@ -316,6 +322,9 @@ private:
     void ParticleSystemInspector(GameObject& object);
     void AudioListenerInspector(GameObject& object);
     void AudioSourceInspector(GameObject& object);
+    void UIInspectors(GameObject& object);
+    void NavMeshInspectors(GameObject& object);
+    void PrefabInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
     void UpdateEditSkinPalettes();
     void UpdateParticles(const Scene& targetScene, float dt);

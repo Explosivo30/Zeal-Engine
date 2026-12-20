@@ -423,6 +423,8 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     if (object->particleSystem) ParticleSystemInspector(*object);
     if (object->audioListener) AudioListenerInspector(*object);
     if (object->audioSource) AudioSourceInspector(*object);
+    UIInspectors(*object);
+    NavMeshInspectors(*object);
     if (object->collider) ColliderInspector(*object);
     if (object->rigidBody) RigidBodyInspector(*object);
     if (object->player) PlayerInspector(*object);
@@ -471,22 +473,8 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         ImGui::PopID();
     }
 
-    // Save as Prefab card
-    {
-        const auto card = RebelUI::BeginComponentCard("PrefabCard", TR("Prefab", "Prefab"), RebelUI::Icon::Prefab,
-                                                      nullptr, false, false, false);
-        if (card.open) {
-            ImGui::SetNextItemWidth(-1.0f);
-            ImGui::InputText("##PrefabNombre", prefabName, sizeof(prefabName));
-            if (RebelUI::Button(TR("Save Prefab", "Guardar prefab"), {ImGui::GetContentRegionAvail().x, 26.0f},
-                                RebelUI::Kind::Secondary, false, RebelUI::Icon::Save)) {
-                SavePrefab();
-            }
-            ImGui::TextDisabled("%s", TR("Drag the prefab from Content Browser to instantiate.",
-                                         "Arrastra el prefab desde el Navegador de Contenido."));
-            RebelUI::EndComponentCard();
-        }
-    }
+    // Linked Prefab overrides (Apply / Revert / Unpack / Nested) and Save Prefab card
+    PrefabInspector(*object);
 
     // Prominent + Add Component button (also accepts Script drag-and-drop!)
     ImGui::Spacing();
@@ -603,6 +591,61 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             ImGui::MenuItem(TR("Audio Source", "Fuente de Audio"))) {
             object->audioSource = AudioSourceComponent{};
             commitObjectEdit("Add Audio Source");
+        }
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", TR("Game UI", "UI de Juego"));
+        if (!object->uiCanvas && matches("UI Canvas HUD Menu") && ImGui::MenuItem(TR("UI Canvas", "Canvas UI"))) {
+            object->uiCanvas = UICanvasComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add UI Canvas");
+        }
+        if (!object->rectTransform && matches("Rect Transform UI Layout Anchor") &&
+            ImGui::MenuItem(TR("Rect Transform", "Rect Transform"))) {
+            object->rectTransform = RectTransformComponent{};
+            commitObjectEdit("Add Rect Transform");
+        }
+        if (!object->uiImage && matches("UI Image Panel Bar Barra Imagen") && ImGui::MenuItem(TR("UI Image", "Imagen UI"))) {
+            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+            object->uiImage = UIImageComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add UI Image");
+        }
+        if (!object->uiText && matches("UI Text Label Texto Fuente") && ImGui::MenuItem(TR("UI Text", "Texto UI"))) {
+            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+            object->uiText = UITextComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add UI Text");
+        }
+        if (!object->uiButton && matches("UI Button Boton Click") && ImGui::MenuItem(TR("UI Button", "Botón UI"))) {
+            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+            object->uiButton = UIButtonComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add UI Button");
+        }
+        if (!object->uiSlider && matches("UI Slider Deslizador Volumen") && ImGui::MenuItem(TR("UI Slider", "Slider UI"))) {
+            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+            object->uiSlider = UISliderComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add UI Slider");
+        }
+        if (!object->uiToggle && matches("UI Toggle Checkbox Interruptor") && ImGui::MenuItem(TR("UI Toggle", "Toggle UI"))) {
+            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+            object->uiToggle = UIToggleComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add UI Toggle");
+        }
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", TR("AI Navigation", "Navegación IA"));
+        if (!object->navMeshSurface && matches("NavMesh Surface Pathfinding Recast Navegacion") &&
+            ImGui::MenuItem(TR("NavMesh Surface", "Superficie NavMesh"))) {
+            object->navMeshSurface = NavMeshSurfaceComponent{};
+            object->mesh.clear();
+            commitObjectEdit("Add NavMesh Surface");
+        }
+        if (!object->navMeshAgent && matches("NavMesh Agent AI NPC Enemy Pathfinding") &&
+            ImGui::MenuItem(TR("NavMesh Agent", "Agente NavMesh"))) {
+            object->navMeshAgent = NavMeshAgentComponent{};
+            commitObjectEdit("Add NavMesh Agent");
         }
 
         ImGui::Separator();

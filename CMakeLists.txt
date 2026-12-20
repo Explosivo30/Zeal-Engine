@@ -170,6 +170,46 @@ else()
 endif()
 set_target_properties(zeal_miniaudio PROPERTIES FOLDER "Dependencies")
 
+# --- RecastNavigation v1.6.0 (Recast + Detour + DetourCrowd, Zlib) ---
+set(ZEAL_RECAST_DIR "${ZEAL_DEPS_DIR}/RecastNavigation")
+add_library(zeal_recast STATIC
+    "${ZEAL_RECAST_DIR}/Recast/Source/Recast.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastAlloc.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastArea.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastAssert.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastContour.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastFilter.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastLayers.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastMesh.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastMeshDetail.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastRasterization.cpp"
+    "${ZEAL_RECAST_DIR}/Recast/Source/RecastRegion.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourAlloc.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourAssert.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourCommon.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourNavMesh.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourNavMeshBuilder.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourNavMeshQuery.cpp"
+    "${ZEAL_RECAST_DIR}/Detour/Source/DetourNode.cpp"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Source/DetourCrowd.cpp"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Source/DetourLocalBoundary.cpp"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Source/DetourObstacleAvoidance.cpp"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Source/DetourPathCorridor.cpp"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Source/DetourPathQueue.cpp"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Source/DetourProximityGrid.cpp"
+)
+target_include_directories(zeal_recast PUBLIC
+    "${ZEAL_RECAST_DIR}/Recast/Include"
+    "${ZEAL_RECAST_DIR}/Detour/Include"
+    "${ZEAL_RECAST_DIR}/DetourCrowd/Include"
+)
+if(MSVC)
+    target_compile_options(zeal_recast PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(zeal_recast PRIVATE -w)
+endif()
+set_target_properties(zeal_recast PROPERTIES FOLDER "Dependencies")
+
 # ------------------------------------------------------------------------------
 # EngineRuntimeZeal (Shared Runtime Library + Platform Abstraction Layer)
 # ------------------------------------------------------------------------------
@@ -187,16 +227,24 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Material.cpp
     EngineRuntimeZeal/Mesh.cpp
     EngineRuntimeZeal/Model.cpp
+    EngineRuntimeZeal/NavMeshSerialization.cpp
+    EngineRuntimeZeal/NavMeshWorld.cpp
     EngineRuntimeZeal/Particles.cpp
     EngineRuntimeZeal/Platform.cpp
     EngineRuntimeZeal/PhysicsWorld.cpp
+    EngineRuntimeZeal/PrefabSystem.cpp
     EngineRuntimeZeal/RHI.cpp
+    EngineRuntimeZeal/SaveSystem.cpp
     EngineRuntimeZeal/Scene.cpp
     EngineRuntimeZeal/SceneManager.cpp
     EngineRuntimeZeal/ScriptFields.cpp
     EngineRuntimeZeal/ScriptRunner.cpp
     EngineRuntimeZeal/Stb.cpp
     EngineRuntimeZeal/Transform.cpp
+    EngineRuntimeZeal/UIFont.cpp
+    EngineRuntimeZeal/UIRenderer.cpp
+    EngineRuntimeZeal/UISerialization.cpp
+    EngineRuntimeZeal/UISystem.cpp
     EngineRuntimeZeal/ZealTime.cpp
     EngineRuntimeZeal/ComponentRegistry.cpp
 )
@@ -217,17 +265,29 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Material.h
     EngineRuntimeZeal/Mesh.h
     EngineRuntimeZeal/Model.h
+    EngineRuntimeZeal/NavMeshComponents.h
+    EngineRuntimeZeal/NavMeshSerialization.h
+    EngineRuntimeZeal/NavMeshWorld.h
     EngineRuntimeZeal/Particles.h
     EngineRuntimeZeal/Platform.h
     EngineRuntimeZeal/PhysicsWorld.h
     EngineRuntimeZeal/Polar.h
+    EngineRuntimeZeal/PrefabData.h
+    EngineRuntimeZeal/PrefabSerialization.h
+    EngineRuntimeZeal/PrefabSystem.h
     EngineRuntimeZeal/Quaternion.h
     EngineRuntimeZeal/RHI.h
+    EngineRuntimeZeal/SaveSystem.h
     EngineRuntimeZeal/Scene.h
     EngineRuntimeZeal/SceneManager.h
     EngineRuntimeZeal/ScriptFields.h
     EngineRuntimeZeal/ScriptRunner.h
     EngineRuntimeZeal/Transform.h
+    EngineRuntimeZeal/UIComponents.h
+    EngineRuntimeZeal/UIFont.h
+    EngineRuntimeZeal/UIRenderer.h
+    EngineRuntimeZeal/UISerialization.h
+    EngineRuntimeZeal/UISystem.h
     EngineRuntimeZeal/Vector2.h
     EngineRuntimeZeal/Vector3.h
     EngineRuntimeZeal/ZealTime.h
@@ -253,7 +313,7 @@ target_include_directories(EngineRuntimeZeal PRIVATE
 )
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
 target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
-target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer zeal_miniaudio)
+target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer zeal_miniaudio zeal_recast)
 
 if(WIN32)
     target_compile_definitions(EngineRuntimeZeal PRIVATE
@@ -308,6 +368,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Panels/InspectorComponents.cpp
     ZealEditor/Panels/InspectorPanel.cpp
     ZealEditor/Panels/MaterialsInspector.cpp
+    ZealEditor/Panels/PrefabInspector.cpp
     ZealEditor/Panels/ProjectPanel.cpp
     ZealEditor/Panels/SceneSettingsPanel.cpp
     ZealEditor/Panels/ViewportPanel.cpp
@@ -318,6 +379,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Renderer.cpp
     ZealEditor/ScriptInspector.cpp
     ZealEditor/Source.cpp
+    ZealEditor/UIEditorActions.cpp
     ZealEditor/ViewportInput.cpp
     ${ZEAL_EDITOR_SCRIPTS}
 )
@@ -347,6 +409,7 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/RebelUI.h
     ZealEditor/Renderer.h
     ZealEditor/ScriptInspector.h
+    ZealEditor/UIEditorActions.h
     ZealEditor/ViewportInput.h
 )
 
@@ -359,6 +422,8 @@ set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/DepthNormal.frag
     ZealEditor/Shaders/DepthNormal.vert
     ZealEditor/Shaders/Fullscreen.vert
+    ZealEditor/Shaders/GameUI.frag
+    ZealEditor/Shaders/GameUI.vert
     ZealEditor/Shaders/Grid.frag
     ZealEditor/Shaders/Grid.vert
     ZealEditor/Shaders/Particle.frag
@@ -478,11 +543,17 @@ enable_testing()
 set(ZEAL_TESTS_SOURCES
     ZealTests/Main.cpp
     ZealTests/PhysicsTests.cpp
+    ZealTests/UITests.cpp
+    ZealTests/CollabTests.cpp
+    ZealTests/PrefabTests.cpp
+    ZealTests/NavMeshTests.cpp
     ZealEditor/ActionRegistry.cpp
     ZealEditor/AssetOperations.cpp
+    ZealEditor/CollabClient.cpp
     ZealEditor/CollabCommand.cpp
     ZealEditor/CollabFrame.cpp
     ZealEditor/CollabPeerBridge.cpp
+    ZealEditor/CollabServer.cpp
     ZealEditor/EditCommand.cpp
     ZealEditor/EditorSelection.cpp
     ZealEditor/LiveScripts.cpp

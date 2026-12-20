@@ -401,3 +401,91 @@ void Editor::AnimatorInspector(GameObject& object) {
         commitAnimator("Remove Animator");
     }
 }
+
+void Editor::UIInspectors(GameObject& object) {
+    using namespace ZealUI;
+    auto drawUi = [&](auto memberPtr, const char* id, const char* title, RebelUI::Icon icon) {
+        using CompT = typename std::remove_reference_t<decltype(object.*memberPtr)>::value_type;
+        DrawReflectedComponent<CompT>(
+            scene, object, memberPtr, id, title, icon, ActiveSelection(), MakeAssetFieldContext(),
+            [this](uint32_t objId) { return IsObjectLockedByOther(objId); },
+            [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+            [this](uint32_t objId) { SendObjectToCollab(objId); },
+            [this]() { history.BreakMergeChain(); },
+            [](GameObject&, const std::string&) {},
+            [](GameObject&) {},
+            [](GameObject&) {});
+    };
+
+    if (object.uiCanvas) drawUi(&GameObject::uiCanvas, "UICanvas", TR("UI Canvas", "Canvas UI"), RebelUI::Icon::Grid);
+    if (object.rectTransform) drawUi(&GameObject::rectTransform, "RectTransform", TR("Rect Transform", "Rect Transform"), RebelUI::Icon::Move);
+    if (object.uiImage) drawUi(&GameObject::uiImage, "UIImage", TR("UI Image", "Imagen UI"), RebelUI::Icon::Cube);
+    if (object.uiText) drawUi(&GameObject::uiText, "UIText", TR("UI Text", "Texto UI"), RebelUI::Icon::Script);
+    if (object.uiButton) drawUi(&GameObject::uiButton, "UIButton", TR("UI Button", "Botón UI"), RebelUI::Icon::Plus);
+    if (object.uiSlider) drawUi(&GameObject::uiSlider, "UISlider", TR("UI Slider", "Slider UI"), RebelUI::Icon::Snap);
+    if (object.uiToggle) drawUi(&GameObject::uiToggle, "UIToggle", TR("UI Toggle", "Toggle UI"), RebelUI::Icon::Snap);
+}
+
+void Editor::NavMeshInspectors(GameObject& object) {
+    using namespace ZealUI;
+    if (object.navMeshSurface) {
+        DrawReflectedComponent<NavMeshSurfaceComponent>(
+            scene, object, &GameObject::navMeshSurface, "NavMeshSurface",
+            TR("NavMesh Surface", "Superficie NavMesh"), RebelUI::Icon::Grid, ActiveSelection(), MakeAssetFieldContext(),
+            [this](uint32_t objId) { return IsObjectLockedByOther(objId); },
+            [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+            [this](uint32_t objId) { SendObjectToCollab(objId); },
+            [this]() { history.BreakMergeChain(); },
+            [](GameObject&, const std::string&) {},
+            [this](GameObject& obj) {
+                if (!obj.navMeshSurface) return;
+                const float availW = ImGui::GetContentRegionAvail().x;
+                const float halfW = std::max(40.0f, (availW - 6.0f) * 0.5f);
+                ImGui::BeginDisabled(playing);
+                if (RebelUI::Button(TR("Bake NavMesh", "Hornear NavMesh"), {halfW, 26.0f}, RebelUI::Kind::Primary)) {
+                    if (navMeshWorld.BakeFromScene(scene, &assets, *obj.navMeshSurface)) {
+                        const std::string stem = scenePath.empty() ? std::string("Scene") : scenePath.stem().u8string();
+                        const std::string relKey = "Assets/NavMesh/" + stem + ".zealnav";
+                        if (navMeshWorld.SaveToFile(assets.Root() / relKey)) {
+                            obj.navMeshSurface->bakedAsset = relKey;
+                            dirty = true;
+                            SendObjectToCollab(obj.id);
+                        }
+                        const NavMeshBakeStats st = navMeshWorld.Stats();
+                        Log("NavMesh baked: " + std::to_string(st.polygonCount) + " polygons.");
+                        Notify("NavMesh baked (" + std::to_string(st.polygonCount) + " polys)", ToastKind::Success, 2.5f);
+                    } else {
+                        Log("NavMesh bake failed: no walkable static geometry found.");
+                        Notify("NavMesh bake failed", ToastKind::Error, 3.0f);
+                    }
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (RebelUI::Button(TR("Clear", "Limpiar"), {halfW, 26.0f}, RebelUI::Kind::Utility)) {
+                    navMeshWorld.Clear();
+                    Notify("NavMesh cleared", ToastKind::Info, 2.0f);
+                }
+                ImGui::EndDisabled();
+                if (navMeshWorld.HasNavMesh()) {
+                    const NavMeshBakeStats st = navMeshWorld.Stats();
+                    ImGui::TextDisabled("%d %s, %d %s", st.polygonCount, TR("polygons", "polígonos"),
+                                        st.vertexCount, TR("vertices", "vértices"));
+                } else {
+                    ImGui::TextDisabled("%s", TR("Not baked yet.", "Sin hornear."));
+                }
+            },
+            [](GameObject&) {});
+    }
+
+    if (object.navMeshAgent) {
+        DrawReflectedComponent<NavMeshAgentComponent>(
+            scene, object, &GameObject::navMeshAgent, "NavMeshAgent",
+            TR("NavMesh Agent", "Agente NavMesh"), RebelUI::Icon::Player, ActiveSelection(), MakeAssetFieldContext(),
+            [this](uint32_t objId) { return IsObjectLockedByOther(objId); },
+            [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+            [this](uint32_t objId) { SendObjectToCollab(objId); },
+            [this]() { history.BreakMergeChain(); },
+            [](GameObject&, const std::string&) {},
+            [](GameObject&) {},
+            [](GameObject&) {});
+    }
+}

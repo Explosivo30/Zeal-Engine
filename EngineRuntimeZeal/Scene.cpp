@@ -1,6 +1,9 @@
 #include "Scene.h"
 #include "EngineAPI.h"
 #include "Platform.h"
+#include "NavMeshSerialization.h"
+#include "PrefabSerialization.h"
+#include "UISerialization.h"
 
 #include <json.hpp>
 #include <gtc/matrix_transform.hpp>
@@ -476,6 +479,10 @@ Json Encode(const GameObject& o)
         };
     }
 
+    EncodeUIComponents(o, data);
+    EncodeNavMeshComponents(o, data);
+    EncodePrefabData(o, data);
+
     return data;
 }
 
@@ -917,6 +924,10 @@ GameObject Decode(const Json& j)
 
         o.audioSource = as;
     }
+
+    DecodeUIComponents(j, o);
+    DecodeNavMeshComponents(j, o);
+    DecodePrefabData(j, o);
 
     return o;
 }

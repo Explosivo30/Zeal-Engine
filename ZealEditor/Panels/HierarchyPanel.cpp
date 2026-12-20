@@ -2,6 +2,7 @@
 #include "EditorPanel.h"
 #include "EditorPanelHelpers.h"
 #include "../RebelUI.h"
+#include "../UIEditorActions.h"
 #include "../../EngineRuntimeZeal/Platform.h"
 
 #include <imgui_internal.h>
@@ -45,6 +46,8 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             if (ImGui::MenuItem(TR("Point Light", "Luz puntual"))) CreateLight(LightType::Point);
             if (ImGui::MenuItem(TR("Spot Light", "Foco (Spot)"))) CreateLight(LightType::Spot);
         }
+        ImGui::Separator();
+        DrawUICreateSubmenu(*this, parentId);
     };
 
     ImGui::SameLine(0.0f, 6.0f);

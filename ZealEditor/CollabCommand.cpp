@@ -228,10 +228,11 @@ std::string DeleteObjectToJson(std::uint32_t objectId)
     return message.dump();
 }
 
-std::string SceneSnapshotToJson(const Scene& scene)
+std::string SceneSnapshotToJson(const Scene& scene, std::uint64_t revision)
 {
     const nlohmann::json message = {
         {"type", "sceneSnapshot"},
+        {"revision", revision},
         {"scene", nlohmann::json::parse(scene.ToJsonString())}
     };
     return message.dump();
@@ -248,11 +249,13 @@ std::string HelloToJson(const std::string& name)
 
 std::string WelcomeToJson(std::uint32_t assignedPeerId,
                           const std::vector<CollabPeerInfo>& peers,
-                          const std::unordered_map<std::uint32_t, std::uint32_t>& locks)
+                          const std::unordered_map<std::uint32_t, std::uint32_t>& locks,
+                          std::uint64_t revision)
 {
     const nlohmann::json message = {
         {"type", "welcome"},
         {"peerId", assignedPeerId},
+        {"revision", revision},
         {"peers", EncodePeersArray(peers)},
         {"locks", EncodeLocksArray(locks)}
     };
@@ -299,6 +302,21 @@ std::string PresenceToJson(const CollabPresence& presence)
     return message.dump();
 }
 
+std::string RequestSnapshotToJson()
+{
+    return nlohmann::json{{"type", "requestSnapshot"}}.dump();
+}
+
+std::string PingToJson(std::uint64_t nonce)
+{
+    return nlohmann::json{{"type", "ping"}, {"nonce", nonce}}.dump();
+}
+
+std::string PongToJson(std::uint64_t nonce)
+{
+    return nlohmann::json{{"type", "pong"}, {"nonce", nonce}}.dump();
+}
+
 std::optional<CollabMessage> CollabMessageFromJson(const std::string& text)
 {
     try
@@ -343,6 +361,7 @@ std::optional<CollabMessage> CollabMessageFromJson(const std::string& text)
             const std::string sceneJson = doc.at("scene").dump();
             CollabMessage out{};
             out.kind = CollabMessageKind::SceneSnapshot;
+            out.revision = doc.value("revision", std::uint64_t{0});
             out.scene = Scene::FromJsonString(sceneJson);
             return out;
         }
@@ -360,6 +379,7 @@ std::optional<CollabMessage> CollabMessageFromJson(const std::string& text)
             CollabMessage out{};
             out.kind = CollabMessageKind::Welcome;
             out.peerId = doc.value("peerId", 0u);
+            out.revision = doc.value("revision", std::uint64_t{0});
             if (out.peerId == 0) return std::nullopt;
             if (doc.contains("peers")) out.peers = DecodePeersArray(doc.at("peers"));
             if (doc.contains("locks")) out.locks = DecodeLocksArray(doc.at("locks"));
@@ -411,6 +431,29 @@ std::optional<CollabMessage> CollabMessageFromJson(const std::string& text)
                 if (const auto ptr = ReadTransformVector(doc.at("ptrPos"))) out.presence.pointerPos = *ptr;
                 else out.presence.hasPointer = false;
             }
+            return out;
+        }
+
+        if (type == "requestSnapshot")
+        {
+            CollabMessage out{};
+            out.kind = CollabMessageKind::RequestSnapshot;
+            return out;
+        }
+
+        if (type == "ping")
+        {
+            CollabMessage out{};
+            out.kind = CollabMessageKind::Ping;
+            out.nonce = doc.value("nonce", std::uint64_t{0});
+            return out;
+        }
+
+        if (type == "pong")
+        {
+            CollabMessage out{};
+            out.kind = CollabMessageKind::Pong;
+            out.nonce = doc.value("nonce", std::uint64_t{0});
             return out;
         }
 

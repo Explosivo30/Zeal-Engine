@@ -256,8 +256,10 @@ Renderer::Renderer(const std::filesystem::path& root) {
     glGenQueries(5, gpuQueries[0]);
     glGenQueries(5, gpuQueries[1]);
 
+    uiRenderer.Initialize(shadersRoot);
 }
 Renderer::~Renderer() {
+    uiRenderer.Shutdown();
     if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
     if(thumbFbo) glDeleteFramebuffers(1,&thumbFbo);
     glDeleteRenderbuffers(1,&depth); 
@@ -1115,6 +1117,21 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     queryWriteIdx = 1 - queryWriteIdx;
 
     glBindTexture(GL_TEXTURE_2D,0); glUseProgram(0); glBindFramebuffer(GL_FRAMEBUFFER,0);
+}
+
+void Renderer::DrawGameUI(const std::vector<UIDrawCommand>& commands, AssetManager& assets) {
+    if (commands.empty() || width <= 0 || height <= 0 || !uiRenderer.IsInitialized()) {
+        return;
+    }
+    if (postFbo.Valid()) {
+        postFbo.Bind();
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    }
+    glViewport(0, 0, width, height);
+    uiRenderer.Render(commands, assets, width, height);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 uint32_t Renderer::Pick(int x,int y) const {
     if(x<0||y<0||x>=width||y>=height) return 0;

@@ -29,6 +29,14 @@ glm::vec3 FromVector3(const Vector3& v) {
     return glm::vec3(v.x, v.y, v.z);
 }
 
+Vector2 ToVector2(const glm::vec2& v) {
+    return Vector2{v.x, v.y};
+}
+
+glm::vec2 FromVector2(const Vector2& v) {
+    return glm::vec2(v.x, v.y);
+}
+
 } // namespace
 
 void ReflectComponent(FieldVisual& fields, LightComponent& light) {
@@ -283,6 +291,198 @@ void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
         fields.EnumField("rolloff", "Rolloff", rollIdx, kRolloffs, 3);
         src.rolloff = static_cast<AudioRolloff>(std::clamp(rollIdx, 0, 2));
     }
+}
+
+void ReflectComponent(FieldVisual& fields, UICanvasComponent& canvas) {
+    static const char* kScaleModes[] = {"Constant Pixel Size", "Scale With Screen Size"};
+    int modeIdx = static_cast<int>(canvas.scaleMode);
+    fields.EnumField("scaleMode", "Scale Mode", modeIdx, kScaleModes, 2);
+    canvas.scaleMode = static_cast<UICanvasScaleMode>(std::clamp(modeIdx, 0, 1));
+
+    if (canvas.scaleMode == UICanvasScaleMode::ScaleWithScreenSize) {
+        Vector2 refRes = ToVector2(canvas.referenceResolution);
+        fields.Vector2Field("referenceResolution", "Reference Resolution", refRes);
+        canvas.referenceResolution = glm::max(glm::vec2(320.0f, 200.0f), FromVector2(refRes));
+        fields.FloatRange("matchWidthOrHeight", "Match Width/Height", canvas.matchWidthOrHeight, 0.0f, 1.0f);
+    }
+
+    fields.Int("sortOrder", "Sort Order", canvas.sortOrder);
+    canvas.sortOrder = std::clamp(canvas.sortOrder, -1000, 1000);
+    fields.Bool("blocksGameplayInput", "Blocks Gameplay Input", canvas.blocksGameplayInput);
+}
+
+void ReflectComponent(FieldVisual& fields, RectTransformComponent& rt) {
+    Vector2 anchorMin = ToVector2(rt.anchorMin);
+    fields.Vector2Field("anchorMin", "Anchor Min", anchorMin);
+    rt.anchorMin = glm::clamp(FromVector2(anchorMin), glm::vec2(0.0f), glm::vec2(1.0f));
+
+    Vector2 anchorMax = ToVector2(rt.anchorMax);
+    fields.Vector2Field("anchorMax", "Anchor Max", anchorMax);
+    rt.anchorMax = glm::clamp(FromVector2(anchorMax), glm::vec2(0.0f), glm::vec2(1.0f));
+
+    Vector2 pivot = ToVector2(rt.pivot);
+    fields.Vector2Field("pivot", "Pivot", pivot);
+    rt.pivot = glm::clamp(FromVector2(pivot), glm::vec2(0.0f), glm::vec2(1.0f));
+
+    Vector2 pos = ToVector2(rt.anchoredPosition);
+    fields.Vector2Field("anchoredPosition", "Position", pos);
+    rt.anchoredPosition = FromVector2(pos);
+
+    Vector2 size = ToVector2(rt.sizeDelta);
+    fields.Vector2Field("sizeDelta", "Size", size);
+    rt.sizeDelta = FromVector2(size);
+}
+
+void ReflectComponent(FieldVisual& fields, UIImageComponent& img) {
+    AssetReference texRef{img.texture, AssetRefKind::Texture};
+    fields.Asset("texture", "Texture", texRef);
+    img.texture = texRef.key;
+
+    Color col = ToColor(img.color);
+    fields.ColorField("color", "Color", col);
+    img.color = ToVec4Color(col);
+
+    fields.FloatRange("cornerRadius", "Corner Radius", img.cornerRadius, 0.0f, 256.0f);
+    fields.FloatRange("borderWidth", "Border Width", img.borderWidth, 0.0f, 32.0f);
+    if (img.borderWidth > 0.001f) {
+        Color borderCol = ToColor(img.borderColor);
+        fields.ColorField("borderColor", "Border Color", borderCol);
+        img.borderColor = ToVec4Color(borderCol);
+    }
+
+    static const char* kFillMethods[] = {"None", "Horizontal", "Vertical"};
+    int fillIdx = static_cast<int>(img.fillMethod);
+    fields.EnumField("fillMethod", "Fill Method", fillIdx, kFillMethods, 3);
+    img.fillMethod = static_cast<UIFillMethod>(std::clamp(fillIdx, 0, 2));
+    if (img.fillMethod != UIFillMethod::None) {
+        fields.FloatRange("fillAmount", "Fill Amount", img.fillAmount, 0.0f, 1.0f);
+    }
+
+    fields.Bool("raycastTarget", "Raycast Target", img.raycastTarget);
+}
+
+void ReflectComponent(FieldVisual& fields, UITextComponent& txt) {
+    fields.String("text", "Text", txt.text);
+    fields.String("fontAsset", "Font Path", txt.fontAsset);
+    fields.FloatRange("fontSize", "Font Size", txt.fontSize, 8.0f, 160.0f);
+
+    Color col = ToColor(txt.color);
+    fields.ColorField("color", "Color", col);
+    txt.color = ToVec4Color(col);
+
+    static const char* kAligns[] = {"Left", "Center", "Right"};
+    int alignIdx = static_cast<int>(txt.alignment);
+    fields.EnumField("alignment", "Alignment", alignIdx, kAligns, 3);
+    txt.alignment = static_cast<UITextAlign>(std::clamp(alignIdx, 0, 2));
+    fields.Bool("wordWrap", "Word Wrap", txt.wordWrap);
+}
+
+void ReflectComponent(FieldVisual& fields, UIButtonComponent& btn) {
+    fields.Bool("interactable", "Interactable", btn.interactable);
+
+    Color normal = ToColor(btn.normalColor);
+    fields.ColorField("normalColor", "Normal Color", normal);
+    btn.normalColor = ToVec4Color(normal);
+
+    Color hover = ToColor(btn.hoverColor);
+    fields.ColorField("hoverColor", "Hover Color", hover);
+    btn.hoverColor = ToVec4Color(hover);
+
+    Color pressed = ToColor(btn.pressedColor);
+    fields.ColorField("pressedColor", "Pressed Color", pressed);
+    btn.pressedColor = ToVec4Color(pressed);
+
+    Color disabled = ToColor(btn.disabledColor);
+    fields.ColorField("disabledColor", "Disabled Color", disabled);
+    btn.disabledColor = ToVec4Color(disabled);
+
+    fields.String("actionId", "Action ID", btn.actionId);
+}
+
+void ReflectComponent(FieldVisual& fields, UISliderComponent& slider) {
+    fields.Bool("interactable", "Interactable", slider.interactable);
+    fields.Float("minValue", "Min Value", slider.minValue);
+    fields.Float("maxValue", "Max Value", slider.maxValue);
+    if (slider.maxValue <= slider.minValue) {
+        slider.maxValue = slider.minValue + 0.01f;
+    }
+    fields.FloatRange("value", "Value", slider.value, slider.minValue, slider.maxValue);
+    fields.Bool("wholeNumbers", "Whole Numbers", slider.wholeNumbers);
+
+    Color track = ToColor(slider.trackColor);
+    fields.ColorField("trackColor", "Track Color", track);
+    slider.trackColor = ToVec4Color(track);
+
+    Color fill = ToColor(slider.fillColor);
+    fields.ColorField("fillColor", "Fill Color", fill);
+    slider.fillColor = ToVec4Color(fill);
+
+    Color handle = ToColor(slider.handleColor);
+    fields.ColorField("handleColor", "Handle Color", handle);
+    slider.handleColor = ToVec4Color(handle);
+
+    fields.String("settingKey", "Setting Key", slider.settingKey);
+}
+
+void ReflectComponent(FieldVisual& fields, UIToggleComponent& toggle) {
+    fields.Bool("interactable", "Interactable", toggle.interactable);
+    fields.Bool("isOn", "Is On", toggle.isOn);
+
+    Color offCol = ToColor(toggle.offColor);
+    fields.ColorField("offColor", "Off Color", offCol);
+    toggle.offColor = ToVec4Color(offCol);
+
+    Color onCol = ToColor(toggle.onColor);
+    fields.ColorField("onColor", "On Color", onCol);
+    toggle.onColor = ToVec4Color(onCol);
+
+    Color checkCol = ToColor(toggle.checkColor);
+    fields.ColorField("checkColor", "Check Color", checkCol);
+    toggle.checkColor = ToVec4Color(checkCol);
+
+    fields.String("settingKey", "Setting Key", toggle.settingKey);
+}
+
+void ReflectComponent(FieldVisual& fields, NavMeshSurfaceComponent& surface) {
+    fields.FloatRange("agentRadius", "Agent Radius", surface.agentRadius, 0.1f, 5.0f);
+    fields.FloatRange("agentHeight", "Agent Height", surface.agentHeight, 0.4f, 10.0f);
+    fields.FloatRange("maxSlope", "Max Slope (deg)", surface.maxSlope, 5.0f, 80.0f);
+    fields.FloatRange("maxClimb", "Max Step Height", surface.maxClimb, 0.05f, 3.0f);
+    fields.FloatRange("cellSize", "Cell Size", surface.cellSize, 0.05f, 1.5f);
+    fields.FloatRange("cellHeight", "Cell Height", surface.cellHeight, 0.05f, 1.0f);
+    fields.Bool("useBounds", "Limit To Bounds", surface.useBounds);
+    if (surface.useBounds) {
+        Vector3 center = ToVector3(surface.boundsCenter);
+        fields.Vector3Field("boundsCenter", "Bounds Center", center);
+        surface.boundsCenter = FromVector3(center);
+
+        Vector3 size = ToVector3(surface.boundsSize);
+        fields.Vector3Field("boundsSize", "Bounds Size", size);
+        surface.boundsSize = glm::max(glm::vec3(1.0f), FromVector3(size));
+    }
+    fields.Bool("showDebugMesh", "Show Debug Mesh", surface.showDebugMesh);
+    fields.String("bakedAsset", "Baked NavMesh", surface.bakedAsset);
+}
+
+void ReflectComponent(FieldVisual& fields, NavMeshAgentComponent& agent) {
+    fields.FloatRange("speed", "Speed", agent.speed, 0.0f, 50.0f);
+    fields.FloatRange("acceleration", "Acceleration", agent.acceleration, 0.1f, 100.0f);
+    fields.FloatRange("angularSpeed", "Angular Speed", agent.angularSpeed, 0.0f, 1080.0f);
+    fields.FloatRange("radius", "Radius", agent.radius, 0.1f, 5.0f);
+    fields.FloatRange("height", "Height", agent.height, 0.4f, 10.0f);
+    fields.FloatRange("stoppingDistance", "Stopping Distance", agent.stoppingDistance, 0.0f, 20.0f);
+    fields.Bool("autoBraking", "Auto Braking", agent.autoBraking);
+    fields.Bool("updateRotation", "Update Rotation", agent.updateRotation);
+
+    static const char* kAvoidance[] = {"None", "Low", "Medium", "High"};
+    int qual = std::clamp(agent.avoidanceQuality, 0, 3);
+    fields.EnumField("avoidanceQuality", "Obstacle Avoidance", qual, kAvoidance, 4);
+    agent.avoidanceQuality = std::clamp(qual, 0, 3);
+
+    static const char* kChannels[] = {"World", "Player", "Enemies", "Effects", "UI"};
+    int ch = std::clamp(static_cast<int>(agent.timeChannel), 0, 4);
+    fields.EnumField("timeChannel", "Time Channel", ch, kChannels, 5);
+    agent.timeChannel = static_cast<std::uint32_t>(std::clamp(ch, 0, 4));
 }
 
 void FieldCaptureVisitor::Int(const char* key, const char* label, int& value) {
