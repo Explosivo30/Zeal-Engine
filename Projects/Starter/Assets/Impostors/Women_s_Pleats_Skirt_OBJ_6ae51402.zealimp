@@ -1,0 +1,19 @@
+{
+  "albedoAtlasKey": "Assets/Impostors/Women_s_Pleats_Skirt_OBJ_6ae51402_albedo.tga",
+  "atlasSize": 1024,
+  "boundsCenter": [
+    -0.16280078887939453,
+    95.19120788574219,
+    -0.7323064804077148
+  ],
+  "boundsRadius": 31.873275756835938,
+  "format": "zeal-impostor",
+  "gridSize": 8,
+  "hemiOctahedron": true,
+  "metallic": 0.0,
+  "normalDepthAtlasKey": "Assets/Impostors/Women_s_Pleats_Skirt_OBJ_6ae51402_normaldepth.tga",
+  "roughness": 0.5,
+  "screenSizeThreshold": 0.07999999821186066,
+  "sourceMeshKey": "Assets/Models/Women's Pleats Skirt OBJ.obj",
+  "version": 1
+}

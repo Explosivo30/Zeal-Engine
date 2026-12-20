@@ -52,6 +52,7 @@ void RunUITests(const std::filesystem::path& tempRoot);
 void RunCollabTests();
 void RunPrefabTests(const std::filesystem::path& tempRoot);
 void RunNavMeshTests(const std::filesystem::path& tempRoot);
+void RunImpostorTests(const std::filesystem::path& tempRoot);
 
 namespace {
 
@@ -1999,7 +2000,8 @@ int main() {
         {"Standalone Game UI (Canvas/RectTransform/Widgets) & SaveSystem", [&] { RunUITests(tempRoot / "ui"); }},
         {"SceneCollab Multi-Client TCP (IDs, Locks, Burst, Undo & Reconnect)", [&] { RunCollabTests(); }},
         {"Linked Prefabs (GUID, Overrides, Apply/Revert/Unpack & Nested)", [&] { RunPrefabTests(tempRoot / "linked_prefabs"); }},
-        {"3D Navigation (Recast/Detour Bake, Paths, Crowd Avoidance & TimeChannels)", [&] { RunNavMeshTests(tempRoot / "navmesh"); }}
+        {"3D Navigation (Recast/Detour Bake, Paths, Crowd Avoidance & TimeChannels)", [&] { RunNavMeshTests(tempRoot / "navmesh"); }},
+        {"Octahedral Impostors (Projection, 3-View Blend, Dilation, TGA & Metadata)", [&] { RunImpostorTests(tempRoot / "impostor"); }}
     };
 
     int passed = 0;

@@ -4,6 +4,7 @@
 #include "CameraView.h"
 #include "RHI.h"
 #include "UIRenderer.h"
+#include "ImpostorBaker.h"
 
 #include <filesystem>
 #include <string>
@@ -34,6 +35,7 @@ struct RenderStats {
     float postFxMs = 0.0f;
     float totalGpuMs = 0.0f;
     std::uint32_t drawCalls = 0;
+    std::uint32_t impostorDraws = 0;
 };
 
 struct EditorCamera {
@@ -89,10 +91,19 @@ public:
     bool skyboxEnabled = true;
     bool bloomEnabled = true;
     bool fxaaEnabled = true;
+    bool impostorsEnabled = true;
+    bool forceImpostors = false;
+    float impostorDistanceScale = 1.0f;
     float exposure = 1.0f;
     float bloomThreshold = 1.0f;
     float bloomIntensity = 0.35f;
     const RenderStats& Stats() const { return stats; }
+
+    bool BakeImpostorForMesh(const std::string& meshKey,
+                             AssetManager& assets,
+                             const ImpostorBakeSettings& settings,
+                             ImpostorAsset& outAsset,
+                             const std::vector<MaterialAsset>* slotMaterials = nullptr);
 
 private:
     struct Pipeline {
@@ -134,6 +145,9 @@ private:
     Zeal::RHI::ShaderProgram bloomBlurShader;
     Zeal::RHI::ShaderProgram postProcessShader;
     Zeal::RHI::ShaderProgram particleShader;
+    Zeal::RHI::ShaderProgram impostorShader;
+    Zeal::RHI::ShaderProgram impostorShadowShader;
+    ImpostorBaker impostorBaker;
 
     Zeal::RHI::GpuBuffer shadowsUbo;
     Zeal::RHI::GpuBuffer probeUbo;

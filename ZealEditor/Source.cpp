@@ -138,7 +138,7 @@ void VerifyOpenGL46Context() {
     }
 }
 
-void ProbeOpenGL46Capabilities(const Renderer& renderer) {
+void ProbeOpenGL46Capabilities(Renderer& renderer) {
     const GraphicsCapabilities& caps = renderer.Capabilities();
     if (!caps.computeShaders || !caps.directStateAccess) {
         throw std::runtime_error("OpenGL 4.6 Compute Shaders or DSA not available.");
@@ -192,8 +192,52 @@ void main() {
     glDeleteBuffers(1, &ssbo);
     glDeleteProgram(program);
     glDeleteShader(cs);
+
+    // Verify end-to-end GPU octahedral impostor bake + CSM shadow + PBR impostor render
+    const std::filesystem::path impTempDir = std::filesystem::temp_directory_path() /
+        ("ZealGlImpostorProbe-" + std::to_string(Zeal::Platform::ProcessId()));
+    struct ImpTempGuard {
+        std::filesystem::path dir;
+        ~ImpTempGuard() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } impGuard{ impTempDir };
+
+    std::filesystem::create_directories(impTempDir / "Assets");
+    AssetManager probeAssets(impTempDir);
+    ImpostorBakeSettings bakeSettings;
+    bakeSettings.gridSize = 8;
+    bakeSettings.atlasSize = 512;
+    bakeSettings.hemiOctahedron = true;
+    ImpostorAsset baked;
+    if (!renderer.BakeImpostorForMesh("builtin:cube", probeAssets, bakeSettings, baked) ||
+        probeAssets.GetImpostor("builtin:cube") == nullptr) {
+        throw std::runtime_error("GPU Octahedral Impostor bake probe failed.");
+    }
+
+    Scene probeScene;
+    GameObject cubeObj;
+    cubeObj.name = "ImpostorProbeCube";
+    cubeObj.mesh = "builtin:cube";
+    cubeObj.transform.position = { 0.0f, 0.5f, 0.0f };
+    probeScene.Add(cubeObj);
+
+    const bool prevForce = renderer.forceImpostors;
+    renderer.Resize(256, 256);
+    renderer.forceImpostors = true;
+    EditorCamera probeCam;
+    probeCam.position = { 3.0f, 2.5f, 4.0f };
+    probeCam.LookAt({ 0.0f, 0.5f, 0.0f });
+    renderer.Draw(probeScene, probeAssets, probeCam, 0, false);
+    renderer.forceImpostors = prevForce;
+
+    if (renderer.Stats().impostorDraws == 0 || glGetError() != GL_NO_ERROR) {
+        throw std::runtime_error("GPU Octahedral Impostor render/shadow probe failed.");
+    }
+
     std::cout << "PASS: OpenGL " << caps.majorVersion << "." << caps.minorVersion
-              << " Core, DSA, SSBO y Compute Shader GLSL 460 (" << caps.renderer << ").\n";
+              << " Core, DSA, SSBO, Compute Shader GLSL 460 & Octahedral Impostor Baker (" << caps.renderer << ").\n";
 }
 
 } // namespace
@@ -205,6 +249,8 @@ int main(int argc, char** argv) {
     bool uiPreview = false;
     bool componentPreview = false;
     bool glProbe = false;
+    bool forceImpostorsFlag = false;
+    std::string bakeImpostorMesh;
     int previewWidth = 1440, previewHeight = 900;
     std::string requestedScene;
     std::filesystem::path requestedProject;
@@ -214,6 +260,8 @@ int main(int argc, char** argv) {
         if (argument == "--gl-test") { glProbe = true; uiPreview = true; }
         else if (argument == "--ui-preview") { uiPreview = true; }
         else if (argument == "--ui-components") { uiPreview = true; componentPreview = true; }
+        else if (argument == "--force-impostors") { forceImpostorsFlag = true; }
+        else if (argument == "--bake-impostor" && i + 1 < argc) { bakeImpostorMesh = argv[++i]; uiPreview = true; }
         else if (argument == "--width" && i + 1 < argc) previewWidth = std::clamp(std::atoi(argv[++i]), 1024, 3840);
         else if (argument == "--height" && i + 1 < argc) previewHeight = std::clamp(std::atoi(argv[++i]), 700, 2160);
         else if (argument == "--scene" && i + 1 < argc) requestedScene = argv[++i];
@@ -311,6 +359,19 @@ int main(int argc, char** argv) {
         if (glProbe) {
             ProbeOpenGL46Capabilities(session->renderer);
             return 0;
+        }
+        if (!bakeImpostorMesh.empty()) {
+            ImpostorBakeSettings bakeSettings;
+            ImpostorAsset baked;
+            if (!session->renderer.BakeImpostorForMesh(bakeImpostorMesh, session->assets, bakeSettings, baked)) {
+                throw std::runtime_error("Failed to bake octahedral impostor for: " + bakeImpostorMesh);
+            }
+            std::cout << "PASS: Baked octahedral impostor for " << bakeImpostorMesh
+                      << " (" << baked.gridSize << "x" << baked.gridSize << " @ " << baked.atlasSize << "px)\n";
+            return 0;
+        }
+        if (forceImpostorsFlag) {
+            session->renderer.forceImpostors = true;
         }
         if (!uiPreview) initialEditor.EnableInteractiveLoading();
         for (const auto& object : initialEditor.scene.objects) {

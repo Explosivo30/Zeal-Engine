@@ -3,10 +3,12 @@
 #include "Model.h"
 #include "Mesh.h"
 #include "Material.h"
+#include "Impostor.h"
 
 #include <filesystem>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,7 +39,11 @@ public:
     ENGINE_API const Model* GetSkinnedModel(const std::string& key);
     ENGINE_API const MaterialAsset* GetMaterial(const std::string& key);
     ENGINE_API void ReloadMaterial(const std::string& key);
+    ENGINE_API const ImpostorAsset* GetImpostor(const std::string& meshKey);
+    ENGINE_API void ReloadImpostor(const std::string& meshKey);
+    ENGINE_API bool DeleteImpostor(const std::string& meshKey);
     ENGINE_API GLuint GetTexture(const std::string& key,bool sRGB=true);
+    ENGINE_API void ReloadTexture(const std::string& key);
     // Decode on a worker; PumpLoading uploads at most one resource on the GL thread
     ENGINE_API void Preload(const std::vector<std::string>& meshes,const std::vector<std::string>& textures,bool sRGB);
     ENGINE_API void PumpLoading();
@@ -70,6 +76,7 @@ private:
     std::unordered_map<std::string,std::unique_ptr<SkinnedModelAsset>> skinnedAssets;
     std::unordered_map<std::string,std::unique_ptr<Model>> skinnedModels;
     std::unordered_map<std::string, std::unique_ptr<MaterialAsset>> materials;
+    std::unordered_map<std::string, std::optional<ImpostorAsset>> impostors;
     std::unordered_map<std::string,GLuint> textures;
     std::unordered_map<std::string,NormalsMode> normalsModes;
     std::unordered_set<std::string> failedMeshes, failedGpuMeshes, failedSkinned, failedTextures, failedMaterials;

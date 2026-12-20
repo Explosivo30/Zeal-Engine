@@ -222,6 +222,8 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
+    EngineRuntimeZeal/Impostor.cpp
+    EngineRuntimeZeal/ImpostorBaker.cpp
     EngineRuntimeZeal/Input.cpp
     EngineRuntimeZeal/LightProbes.cpp
     EngineRuntimeZeal/Material.cpp
@@ -259,6 +261,8 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
+    EngineRuntimeZeal/Impostor.h
+    EngineRuntimeZeal/ImpostorBaker.h
     EngineRuntimeZeal/Input.h
     EngineRuntimeZeal/InputState.h
     EngineRuntimeZeal/LightProbes.h
@@ -365,6 +369,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Panels/ConsolePanel.cpp
     ZealEditor/Panels/HierarchyPanel.cpp
     ZealEditor/Panels/HistoryPanel.cpp
+    ZealEditor/Panels/ImpostorInspector.cpp
     ZealEditor/Panels/InspectorComponents.cpp
     ZealEditor/Panels/InspectorPanel.cpp
     ZealEditor/Panels/MaterialsInspector.cpp
@@ -426,6 +431,13 @@ set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/GameUI.vert
     ZealEditor/Shaders/Grid.frag
     ZealEditor/Shaders/Grid.vert
+    ZealEditor/Shaders/Impostor.frag
+    ZealEditor/Shaders/Impostor.vert
+    ZealEditor/Shaders/ImpostorBake.frag
+    ZealEditor/Shaders/ImpostorBake.vert
+    ZealEditor/Shaders/ImpostorCommon.glsl
+    ZealEditor/Shaders/ImpostorShadow.frag
+    ZealEditor/Shaders/ImpostorShadow.vert
     ZealEditor/Shaders/Particle.frag
     ZealEditor/Shaders/Particle.vert
     ZealEditor/Shaders/PostProcess.frag
@@ -547,6 +559,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/CollabTests.cpp
     ZealTests/PrefabTests.cpp
     ZealTests/NavMeshTests.cpp
+    ZealTests/ImpostorTests.cpp
     ZealEditor/ActionRegistry.cpp
     ZealEditor/AssetOperations.cpp
     ZealEditor/CollabClient.cpp

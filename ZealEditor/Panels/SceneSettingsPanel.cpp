@@ -230,6 +230,15 @@ void Editor::SceneSettings() {
                 RebelUI::ToggleSwitch("##PipeBloom", &renderer.bloomEnabled);
                 RebelUI::PropertyLabel("FXAA");
                 RebelUI::ToggleSwitch("##PipeFXAA", &renderer.fxaaEnabled);
+                RebelUI::PropertyLabel(TR("Impostors", "Impostores"));
+                RebelUI::ToggleSwitch("##PipeImpostors", &renderer.impostorsEnabled);
+                if (renderer.impostorsEnabled) {
+                    RebelUI::PropertyLabel(TR("Force Impostors", "Forzar Impostor"));
+                    RebelUI::ToggleSwitch("##PipeForceImp", &renderer.forceImpostors);
+                    RebelUI::PropertyLabel(TR("Impostor Dist.", "Dist. Impostor"));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    ImGui::SliderFloat("##PipeImpDist", &renderer.impostorDistanceScale, 0.25f, 4.0f, "%.2fx");
+                }
 
                 RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
                 ImGui::SetNextItemWidth(-1.0f);
@@ -246,7 +255,7 @@ void Editor::SceneSettings() {
             }
             ImGui::Separator();
             const RenderStats& st = renderer.Stats();
-            ImGui::Text("GPU Total: %.2f ms  |  Draw Calls: %u", st.totalGpuMs, st.drawCalls);
+            ImGui::Text("GPU Total: %.2f ms  |  Draws: %u (Imp: %u)", st.totalGpuMs, st.drawCalls, st.impostorDraws);
             ImGui::TextDisabled("Shadows: %.2f ms | PrePass: %.2f ms | SSAO: %.2f ms", st.shadowsMs, st.prepassMs, st.ssaoMs);
             ImGui::TextDisabled("Scene:   %.2f ms | PostFX:  %.2f ms", st.sceneMs, st.postFxMs);
             RebelUI::EndComponentCard();

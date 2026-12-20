@@ -217,6 +217,9 @@ Renderer::Renderer(const std::filesystem::path& root) {
     bloomBlurShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "BloomBlur.frag");
     postProcessShader.Load(shadersRoot / "Fullscreen.vert", shadersRoot / "PostProcess.frag");
     particleShader.Load(shadersRoot / "Particle.vert", shadersRoot / "Particle.frag");
+    impostorShader.Load(shadersRoot / "Impostor.vert", shadersRoot / "Impostor.frag");
+    impostorShadowShader.Load(shadersRoot / "ImpostorShadow.vert", shadersRoot / "ImpostorShadow.frag");
+    impostorBaker.Initialize(shadersRoot);
 
     // Instanced billboard VAO (binding 1 holds ParticleInstanceGpu with divisor = 1)
     particleInstanceVbo.Create(sizeof(ParticleInstanceGpu) * 2048, nullptr, Zeal::RHI::BufferUsage::Stream);
@@ -259,6 +262,7 @@ Renderer::Renderer(const std::filesystem::path& root) {
     uiRenderer.Initialize(shadersRoot);
 }
 Renderer::~Renderer() {
+    impostorBaker.Shutdown();
     uiRenderer.Shutdown();
     if(thumbDepth) glDeleteRenderbuffers(1,&thumbDepth);
     if(thumbFbo) glDeleteFramebuffers(1,&thumbFbo);
@@ -454,6 +458,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         }
     }
     stats.drawCalls = 0;
+    stats.impostorDraws = 0;
 
     // Upload shared ZealCamera UBO once for all shaders (binding = 0)
     const CameraUniformData camUbo = CameraUniformData::FromView(cameraView, Time::ElapsedTime());
@@ -496,9 +501,18 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         bool selectedOutline = false;
         MaterialAsset material;
     };
+    struct ImpostorRenderItem {
+        const ImpostorAsset* impostor = nullptr;
+        glm::mat4 model{ 1.0f };
+        glm::mat4 invModel{ 1.0f };
+        glm::vec4 tint{ 1.0f };
+        uint32_t objectId = 0;
+        float lodFade = 0.0f;
+    };
     std::vector<RenderItem> opaqueQueue;
     std::vector<RenderItem> cutoutQueue;
     std::vector<RenderItem> transparentQueue;
+    std::vector<ImpostorRenderItem> impostorQueue;
 
     for(const auto& object : scene.objects) {
         if(!scene.IsVisible(object.id))continue;
@@ -519,59 +533,106 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     0.001f
                     });
                 const float worldRadius = gpuMesh->BoundsRadius() * maxScale;
-                const LodSelection lodSel = SelectLodForCamera(
-                    gpuMesh->Lods(), worldCenter, worldRadius, cameraView.position, cameraView.fovDegrees);
                 const glm::vec3 toCam = worldCenter - cameraView.position;
                 const float distSq = glm::dot(toCam, toCam);
+                const float dist = std::max(std::sqrt(distSq), 0.001f);
+                const float halfTan = std::tan(glm::radians(std::clamp(cameraView.fovDegrees, 1.0f, 175.0f)) * 0.5f);
+                const float screenFraction = worldRadius / std::max(dist * halfTan, 0.0001f);
                 const bool isSelected = (object.id == selected && scene.view.highlightSelection);
 
-                std::size_t lodCountToDraw = 1;
-                std::size_t drawLods[2] = { lodSel.primaryLod, lodSel.secondaryLod };
-                float drawFades[2] = { 0.0f, 0.0f };
-                if (lodSel.blend > 0.001f && lodSel.secondaryLod != lodSel.primaryLod) {
-                    lodCountToDraw = 2;
-                    drawFades[0] = lodSel.blend;
-                    drawFades[1] = -lodSel.blend;
+                bool drawGeometry = true;
+                bool overrideGeomFade = false;
+                float geomFadeOut = 0.0f;
+
+                if (const ImpostorAsset* impostor = impostorsEnabled ? assets.GetImpostor(object.mesh) : nullptr) {
+                    const float threshold = std::clamp(impostor->screenSizeThreshold * std::max(impostorDistanceScale, 0.05f), 0.001f, 10.0f);
+                    const float band = threshold * 0.25f;
+                    const bool hasAssignedMaterial = std::any_of(object.materials.begin(), object.materials.end(),
+                        [](const std::string& key) { return !key.empty(); });
+                    const glm::vec4 impostorTint = hasAssignedMaterial ? glm::vec4(1.0f) : glm::vec4(glm::vec3(object.color), 1.0f);
+
+                    if (forceImpostors || screenFraction <= threshold) {
+                        ImpostorRenderItem imp;
+                        imp.impostor = impostor;
+                        imp.model = model;
+                        imp.invModel = glm::inverse(model);
+                        imp.tint = impostorTint;
+                        imp.objectId = object.id;
+                        imp.lodFade = 0.0f;
+                        impostorQueue.push_back(imp);
+                        drawGeometry = false;
+                    }
+                    else if (screenFraction < threshold + band && band > 1e-5f) {
+                        const float fade = std::clamp((threshold + band - screenFraction) / band, 0.0f, 1.0f);
+                        ImpostorRenderItem imp;
+                        imp.impostor = impostor;
+                        imp.model = model;
+                        imp.invModel = glm::inverse(model);
+                        imp.tint = impostorTint;
+                        imp.objectId = object.id;
+                        imp.lodFade = -fade;
+                        impostorQueue.push_back(imp);
+                        overrideGeomFade = true;
+                        geomFadeOut = fade;
+                    }
                 }
 
-                for (std::size_t p = 0; p < lodCountToDraw; ++p) {
-                    const std::size_t lodIdx = drawLods[p];
-                    const std::vector<SubMesh>& subs = gpuMesh->Lods()[lodIdx].submeshes;
-                    for (std::size_t s = 0; s < subs.size(); ++s) {
-                        const std::uint32_t slot = subs[s].materialSlot;
-                        MaterialAsset mat;
-                        const MaterialAsset* loadedMat = (slot < object.materials.size() && !object.materials[slot].empty())
-                            ? assets.GetMaterial(object.materials[slot]) : nullptr;
-                        if (loadedMat) {
-                            mat = *loadedMat;
-                        }
-                        else {
-                            mat.shader = MaterialShader::StandardPBR;
-                            mat.albedoColor = object.color;
-                            mat.albedoMap = object.texture;
-                            mat.doubleSided = object.doubleSided;
-                            mat.alphaCutoff = object.alphaCutoff;
-                            mat.emissiveColor = glm::vec3(object.color);
-                            mat.emissiveIntensity = object.emission;
-                            mat.queue = (object.color.a < 0.999f) ? RenderQueue::Transparent
-                                : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
-                                : RenderQueue::Opaque;
-                        }
+                if (drawGeometry) {
+                    const LodSelection lodSel = SelectLodForCamera(
+                        gpuMesh->Lods(), worldCenter, worldRadius, cameraView.position, cameraView.fovDegrees);
 
-                        RenderItem item;
-                        item.mesh = gpuMesh;
-                        item.lodIndex = lodIdx;
-                        item.subMeshIndex = s;
-                        item.model = model;
-                        item.objectId = object.id;
-                        item.lodFade = drawFades[p];
-                        item.distanceSq = distSq;
-                        item.selectedOutline = (isSelected && p == 0);
-                        item.material = std::move(mat);
+                    std::size_t lodCountToDraw = 1;
+                    std::size_t drawLods[2] = { lodSel.primaryLod, lodSel.secondaryLod };
+                    float drawFades[2] = { 0.0f, 0.0f };
+                    if (overrideGeomFade) {
+                        drawLods[0] = gpuMesh->Lods().size() - 1;
+                        drawFades[0] = geomFadeOut;
+                    }
+                    else if (lodSel.blend > 0.001f && lodSel.secondaryLod != lodSel.primaryLod) {
+                        lodCountToDraw = 2;
+                        drawFades[0] = lodSel.blend;
+                        drawFades[1] = -lodSel.blend;
+                    }
 
-                        if (item.material.queue == RenderQueue::Transparent)      transparentQueue.push_back(std::move(item));
-                        else if (item.material.queue == RenderQueue::AlphaCutout) cutoutQueue.push_back(std::move(item));
-                        else opaqueQueue.push_back(std::move(item));
+                    for (std::size_t p = 0; p < lodCountToDraw; ++p) {
+                        const std::size_t lodIdx = drawLods[p];
+                        const std::vector<SubMesh>& subs = gpuMesh->Lods()[lodIdx].submeshes;
+                        for (std::size_t s = 0; s < subs.size(); ++s) {
+                            const std::uint32_t slot = subs[s].materialSlot;
+                            MaterialAsset mat;
+                            const MaterialAsset* loadedMat = (slot < object.materials.size() && !object.materials[slot].empty())
+                                ? assets.GetMaterial(object.materials[slot]) : nullptr;
+                            if (loadedMat) {
+                                mat = *loadedMat;
+                            }
+                            else {
+                                mat.shader = MaterialShader::StandardPBR;
+                                mat.albedoColor = object.color;
+                                mat.albedoMap = object.texture;
+                                mat.doubleSided = object.doubleSided;
+                                mat.alphaCutoff = object.alphaCutoff;
+                                mat.emissiveColor = glm::vec3(object.color);
+                                mat.emissiveIntensity = object.emission;
+                                mat.queue = (object.color.a < 0.999f) ? RenderQueue::Transparent
+                                    : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
+                                    : RenderQueue::Opaque;
+                            }
+
+                            RenderItem item;
+                            item.mesh = gpuMesh;
+                            item.lodIndex = lodIdx;
+                            item.subMeshIndex = s;
+                            item.model = model;
+                            item.objectId = object.id;
+                            item.lodFade = drawFades[p];
+                            item.distanceSq = distSq;
+                            item.selectedOutline = (isSelected && p == 0);
+                            item.material = std::move(mat);
+
+                            if (item.material.queue == RenderQueue::Transparent)      transparentQueue.push_back(std::move(item));
+                            else if (item.material.queue == RenderQueue::AlphaCutout) cutoutQueue.push_back(std::move(item));
+                            else opaqueQueue.push_back(std::move(item));
+                        }
                     }
                 }
             }
@@ -614,7 +675,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     GpuShadowsData shadowsData;
     glm::vec3 activeSunDir = glm::normalize(glm::vec3(0.5f, 0.85f, 0.35f));
     glm::vec3 activeSunColor(1.0f, 0.96f, 0.90f);
-    if (shadowsEnabled && (!opaqueQueue.empty() || !cutoutQueue.empty())) {
+    if (shadowsEnabled && (!opaqueQueue.empty() || !cutoutQueue.empty() || !impostorQueue.empty())) {
         // Find primary directional light and first spot light
         int spotIndex = -1;
         glm::vec3 spotPos(0.0f), spotDir(0.0f, 0.0f, -1.0f);
@@ -643,8 +704,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             ++lightIdx;
         }
 
-        const std::function<void(const Zeal::RHI::Framebuffer&, const glm::mat4&)> renderShadowMap =
-            [&](const Zeal::RHI::Framebuffer& targetFbo, const glm::mat4& lightVP) {
+        const std::function<void(const Zeal::RHI::Framebuffer&, const glm::mat4&, const glm::vec4&)> renderShadowMap =
+            [&](const Zeal::RHI::Framebuffer& targetFbo, const glm::mat4& lightVP, const glm::vec4& lightDirOrPos) {
                 targetFbo.Bind();
                 glViewport(0, 0, 2048, 2048);
             glDisable(GL_BLEND);
@@ -671,6 +732,30 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     ++stats.drawCalls;
                 }
             }
+
+            if (!impostorQueue.empty() && impostorShadowShader.Valid()) {
+                glDisable(GL_CULL_FACE);
+                impostorShadowShader.Bind();
+                impostorShadowShader.SetMat4("uLightVP", lightVP);
+                impostorShadowShader.SetVec4("uShadowLightDirOrPos", lightDirOrPos);
+                impostorShadowShader.SetInt("uAlbedoAtlas", 0);
+                glBindVertexArray(fullscreenVao);
+                for (const ImpostorRenderItem& item : impostorQueue) {
+                    const ImpostorAsset& imp = *item.impostor;
+                    impostorShadowShader.SetMat4("uModel", item.model);
+                    impostorShadowShader.SetMat4("uInvModel", item.invModel);
+                    impostorShadowShader.SetVec3("uBoundsCenter", imp.boundsCenter);
+                    impostorShadowShader.SetFloat("uBoundsRadius", imp.boundsRadius);
+                    impostorShadowShader.SetInt("uGridSize", imp.gridSize);
+                    impostorShadowShader.SetFloat("uAtlasSize", static_cast<float>(imp.atlasSize));
+                    impostorShadowShader.SetInt("uHemiOctahedron", imp.hemiOctahedron ? 1 : 0);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, assets.GetTexture(imp.albedoAtlasKey, true));
+                    glDrawArrays(GL_TRIANGLES, 0, 6);
+                    ++stats.drawCalls;
+                }
+                glBindVertexArray(0);
+            }
             };
 
         const float radii[3] = { 12.0f, 40.0f, 120.0f };
@@ -689,7 +774,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             const glm::mat4 lightView = glm::lookAt(center + activeSunDir * (r * 2.0f), center, lightUp);
             const glm::mat4 lightProj = glm::ortho(-r, r, -r, r, 0.5f, r * 5.0f);
             shadowsData.csmLightVP[c] = lightProj * lightView;
-            renderShadowMap(csmFbo[c], shadowsData.csmLightVP[c]);
+            renderShadowMap(csmFbo[c], shadowsData.csmLightVP[c], glm::vec4(activeSunDir, 0.0f));
         }
         shadowsData.shadowFlags.x = 1.0f;
 
@@ -700,7 +785,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             shadowsData.spotLightVP = spotProj * spotView;
             shadowsData.shadowFlags.y = 1.0f;
             shadowsData.shadowFlags.z = static_cast<float>(spotIndex);
-            renderShadowMap(spotShadowFbo, shadowsData.spotLightVP);
+            renderShadowMap(spotShadowFbo, shadowsData.spotLightVP, glm::vec4(spotPos, 1.0f));
         }
         glCullFace(GL_BACK);
     }
@@ -922,6 +1007,59 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
     drawQueue(opaqueQueue, false);
     drawQueue(cutoutQueue, false);
+
+    // Octahedral impostor pass (single billboard quad per distant mesh with full PBR, shadows & Light Probes)
+    if (!impostorQueue.empty() && impostorShader.Valid()) {
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        glDisable(GL_CULL_FACE);
+
+        impostorShader.Bind();
+        impostorShader.SetInt("uAlbedoAtlas", 0);
+        impostorShader.SetInt("uNormalDepthAtlas", 1);
+        impostorShader.SetInt("uSsaoMap", 5);
+        impostorShader.SetInt("uCsmMap0", 6);
+        impostorShader.SetInt("uCsmMap1", 7);
+        impostorShader.SetInt("uCsmMap2", 8);
+        impostorShader.SetInt("uSpotShadowMap", 9);
+        impostorShader.SetVec3("uAmbientSky", ambientSky);
+        impostorShader.SetVec3("uAmbientGround", ambientGround);
+
+        glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, (ssaoEnabled && ssaoBlurTex.Valid()) ? ssaoBlurTex.Handle() : assets.GetTexture("", false));
+        csmDepthTex[0].BindUnit(6);
+        csmDepthTex[1].BindUnit(7);
+        csmDepthTex[2].BindUnit(8);
+        spotShadowTex.BindUnit(9);
+
+        glBindVertexArray(fullscreenVao);
+        for (const ImpostorRenderItem& item : impostorQueue) {
+            const ImpostorAsset& imp = *item.impostor;
+            impostorShader.SetMat4("uModel", item.model);
+            impostorShader.SetMat4("uInvModel", item.invModel);
+            impostorShader.SetVec3("uBoundsCenter", imp.boundsCenter);
+            impostorShader.SetFloat("uBoundsRadius", imp.boundsRadius);
+            impostorShader.SetInt("uGridSize", imp.gridSize);
+            impostorShader.SetFloat("uAtlasSize", static_cast<float>(imp.atlasSize));
+            impostorShader.SetInt("uHemiOctahedron", imp.hemiOctahedron ? 1 : 0);
+            impostorShader.SetFloat("uRoughness", imp.roughness);
+            impostorShader.SetFloat("uMetallic", imp.metallic);
+            impostorShader.SetVec4("uTint", item.tint);
+            impostorShader.SetFloat("uLodFade", item.lodFade);
+            impostorShader.SetUInt("uObjectId", item.objectId);
+
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, assets.GetTexture(imp.albedoAtlasKey, true));
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, assets.GetTexture(imp.normalDepthAtlasKey, false));
+
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            ++stats.drawCalls;
+            ++stats.impostorDraws;
+        }
+        glBindVertexArray(0);
+    }
 
     // 3. Projected Decals (OBB boxes reading prepassDepthTex & prepassNormalTex)
     struct DecalEntry { const GameObject* obj = nullptr; glm::mat4 world{ 1.0f }; };
@@ -1318,4 +1456,20 @@ GLuint Renderer::CaptureViewportThumbnail(int outW, int outH) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     return tex;
+}
+
+bool Renderer::BakeImpostorForMesh(const std::string& meshKey,
+                                   AssetManager& assets,
+                                   const ImpostorBakeSettings& settings,
+                                   ImpostorAsset& outAsset,
+                                   const std::vector<MaterialAsset>* slotMaterials) {
+    const GpuMesh* gpuMesh = assets.GetGpuMesh(meshKey);
+    if (!gpuMesh || !gpuMesh->Valid())
+        return false;
+
+    MaterialAsset defaultMat;
+    if (meshKey != "builtin:cube") {
+        defaultMat.albedoMap = assets.MatchingTexture(meshKey);
+    }
+    return impostorBaker.Bake(*gpuMesh, defaultMat, assets, meshKey, settings, outAsset, slotMaterials);
 }

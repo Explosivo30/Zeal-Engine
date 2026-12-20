@@ -271,6 +271,7 @@ void Editor::DrawAssetInspector(const std::string& assetKey) {
                             RebelUI::Kind::Primary)) {
             AddMesh(found->key, {0, 0, 0});
         }
+        DrawMeshImpostorInspector(found->key);
     } else if (found->kind == AssetKind::Script) {
         if (RebelUI::Button(TR("Open Script", "Abrir script"), {ImGui::GetContentRegionAvail().x, 26.0f},
                             RebelUI::Kind::Primary)) {

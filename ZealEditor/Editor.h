@@ -343,6 +343,7 @@ private:
     void ReplaceScene(const std::filesystem::path& path, bool empty, bool starterTemplate = false);
     void TickAutosave(float dt);
     void DrawAssetInspector(const std::string& assetKey);
+    void DrawMeshImpostorInspector(const std::string& meshKey);
     void SceneChangeDialog();
     glm::vec3 PlacementPoint(const ImVec2& mouse) const;
     void AddPrefab(const std::string& key,const glm::vec3& point);

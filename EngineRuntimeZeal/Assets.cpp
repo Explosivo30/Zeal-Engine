@@ -271,7 +271,7 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
             }
 
             std::unique_ptr<MeshAsset> asset = std::make_unique<MeshAsset>(std::move(loaded));
-            GenerateMeshLods(loaded);
+            GenerateMeshLods(*asset);
             const MeshAsset* ptr = asset.get();
             meshAssets.emplace(resolved, std::move(asset));
             return ptr;
@@ -387,6 +387,99 @@ void AssetManager::ReloadMaterial(const std::string& key)
     failedMaterials.erase(resolved);
 }
 
+const ImpostorAsset* AssetManager::GetImpostor(const std::string& meshKey)
+{
+    if (meshKey.empty())
+        return nullptr;
+    const std::string resolved = (meshKey == "builtin:cube") ? meshKey : ResolveKey(meshKey);
+    if (resolved.empty())
+        return nullptr;
+
+    const std::unordered_map<std::string, std::optional<ImpostorAsset>>::const_iterator found = impostors.find(resolved);
+    if (found != impostors.end())
+        return found->second ? &(*found->second) : nullptr;
+
+    std::optional<ImpostorAsset> loaded = LoadImpostorAsset(ImpostorMetadataPathForMesh(root, resolved));
+    if (!loaded && resolved != "builtin:cube")
+    {
+        try
+        {
+            std::filesystem::path sidecar = Path(resolved);
+            sidecar += ".zealimp";
+            loaded = LoadImpostorAsset(sidecar);
+        }
+        catch (...)
+        {
+        }
+    }
+
+    const std::pair<std::unordered_map<std::string, std::optional<ImpostorAsset>>::iterator, bool> inserted =
+        impostors.emplace(resolved, std::move(loaded));
+    return inserted.first->second ? &(*inserted.first->second) : nullptr;
+}
+
+void AssetManager::ReloadImpostor(const std::string& meshKey)
+{
+    const std::string resolved = (meshKey == "builtin:cube") ? meshKey : ResolveKey(meshKey);
+    impostors.erase(resolved);
+}
+
+bool AssetManager::DeleteImpostor(const std::string& meshKey)
+{
+    if (meshKey.empty())
+        return false;
+    const std::string resolved = (meshKey == "builtin:cube") ? meshKey : ResolveKey(meshKey);
+    const ImpostorAsset* existing = GetImpostor(resolved);
+    std::string albedoKey;
+    std::string normalDepthKey;
+    if (existing)
+    {
+        albedoKey = existing->albedoAtlasKey;
+        normalDepthKey = existing->normalDepthAtlasKey;
+    }
+
+    bool removedAny = false;
+    std::error_code ec;
+    const std::filesystem::path metaPath = ImpostorMetadataPathForMesh(root, resolved);
+    if (std::filesystem::remove(metaPath, ec))
+        removedAny = true;
+    if (!albedoKey.empty())
+    {
+        ReloadTexture(albedoKey);
+        if (std::filesystem::remove(root / albedoKey, ec))
+            removedAny = true;
+        std::filesystem::remove(AssetRegistry::MetaPathFor(root / albedoKey), ec);
+    }
+    if (!normalDepthKey.empty())
+    {
+        ReloadTexture(normalDepthKey);
+        if (std::filesystem::remove(root / normalDepthKey, ec))
+            removedAny = true;
+        std::filesystem::remove(AssetRegistry::MetaPathFor(root / normalDepthKey), ec);
+    }
+    impostors.erase(resolved);
+    return removedAny;
+}
+
+void AssetManager::ReloadTexture(const std::string& key)
+{
+    if (key.empty())
+        return;
+    const std::string resolved = ResolveKey(key);
+    const std::string keys[2] = { "srgb:" + resolved, "raw:" + resolved };
+    for (const std::string& cacheKey : keys)
+    {
+        const std::unordered_map<std::string, GLuint>::iterator it = textures.find(cacheKey);
+        if (it != textures.end())
+        {
+            if (glDeleteTextures != nullptr && it->second != 0)
+                glDeleteTextures(1, &it->second);
+            textures.erase(it);
+        }
+        failedTextures.erase(cacheKey);
+    }
+}
+
 GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     if(key.empty())return textures.at("");
     const std::string resolved = ResolveKey(key);
@@ -460,6 +553,9 @@ void AssetManager::Scan() {
     if (!std::filesystem::exists(folder)) return;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
         if (!entry.is_regular_file()) continue;
+        const std::string relPreview = std::filesystem::relative(entry.path(), root).generic_string();
+        // Keep auto-baked octahedral impostor atlases out of the user-facing asset list
+        if (relPreview.rfind("Assets/Impostors/", 0) == 0) continue;
         const std::string ext=Lower(entry.path().extension().string());
         AssetKind kind;
         if (ext == ".obj" || ext == ".glb" || ext == ".gltf") kind = AssetKind::Mesh;
@@ -479,6 +575,7 @@ void AssetManager::Scan() {
     failedTextures.clear();
     failedGpuMeshes.clear();
     failedMaterials.clear();
+    impostors.clear();
 }
 
 std::string AssetManager::MatchingTexture(const std::string& mesh) const {
