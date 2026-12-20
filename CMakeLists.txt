@@ -437,9 +437,12 @@ if(WIN32)
         _WIN32_WINNT=0x0A00
         NOMINMAX
         WIN32_LEAN_AND_MEAN
-        _CONSOLE
     )
     target_link_libraries(ZealPlayer PRIVATE User32 Gdi32 Shell32)
+    set_target_properties(ZealPlayer PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MSVC)
+        target_link_options(ZealPlayer PRIVATE /ENTRY:mainCRTStartup)
+    endif()
 else()
     target_link_libraries(ZealPlayer PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(ZealPlayer PROPERTIES
@@ -627,9 +630,12 @@ if(WIN32)
         _WIN32_WINNT=0x0A00
         NOMINMAX
         WIN32_LEAN_AND_MEAN
-        _CONSOLE
     )
     target_link_libraries(ZealEditor PRIVATE Ws2_32 User32 Gdi32 Shell32)
+    set_target_properties(ZealEditor PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MSVC)
+        target_link_options(ZealEditor PRIVATE /ENTRY:mainCRTStartup)
+    endif()
 else()
     target_link_libraries(ZealEditor PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(ZealEditor PROPERTIES

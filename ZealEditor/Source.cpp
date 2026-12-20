@@ -4,6 +4,7 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include "Editor.h"
+#include "GamePackager.h"
 #include "Project.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
@@ -363,13 +364,14 @@ void main() {
 } // namespace
 
 int main(int argc, char** argv) {
-    const int runtimeVersion = GetRuntimeApiVersion();
-    std::cout << "Engine RuntimeZeal API v" << runtimeVersion << '\n';
-
     bool uiPreview = false;
     bool componentPreview = false;
     bool glProbe = false;
     bool forceImpostorsFlag = false;
+    bool buildGameCli = false;
+    bool noOpenFolderCli = false;
+    bool attachConsoleFlag = false;
+    std::string buildPlatformCli;
     std::string bakeImpostorMesh;
     int previewWidth = 1440, previewHeight = 900;
     std::string requestedScene;
@@ -378,6 +380,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--gl-test") { glProbe = true; uiPreview = true; }
+        else if (argument == "--build-game") { buildGameCli = true; uiPreview = true; }
+        else if (argument == "--console") { attachConsoleFlag = true; }
+        else if (argument == "--no-open") { noOpenFolderCli = true; }
+        else if (argument == "--platform" && i + 1 < argc) { buildPlatformCli = argv[++i]; }
         else if (argument == "--ui-preview") { uiPreview = true; }
         else if (argument == "--ui-components") { uiPreview = true; componentPreview = true; }
         else if (argument == "--force-impostors") { forceImpostorsFlag = true; }
@@ -387,6 +393,7 @@ int main(int argc, char** argv) {
         else if (argument == "--scene" && i + 1 < argc) requestedScene = argv[++i];
         else if (argument == "--project") {
             if (i + 1 >= argc || std::string(argv[i + 1]).rfind("--", 0) == 0) {
+                Zeal::Platform::AttachParentConsoleIfAvailable();
                 std::cerr << "--project requires a path to a .zeal file.\n";
                 return 1;
             }
@@ -394,7 +401,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!uiPreview) Zeal::Platform::HideConsoleWindow();
+    if (uiPreview || attachConsoleFlag) {
+        Zeal::Platform::AttachParentConsoleIfAvailable();
+    }
+
+    const int runtimeVersion = GetRuntimeApiVersion();
+    std::cout << "Engine RuntimeZeal API v" << runtimeVersion << '\n';
 
     try {
         const std::filesystem::path root = FindProject();
@@ -412,6 +424,40 @@ int main(int argc, char** argv) {
 
         const std::filesystem::path projectRoot =
             activeProject.has_value() ? activeProject->Root() : root;
+
+        if (buildGameCli) {
+            std::string startupScene = requestedScene;
+            if (startupScene.empty()) {
+                AssetManager scanAssets(projectRoot);
+                const std::filesystem::path principal = scanAssets.Path("Assets/Scenes/Principal.zealscene");
+                if (std::filesystem::is_regular_file(principal)) {
+                    startupScene = "Assets/Scenes/Principal.zealscene";
+                } else {
+                    for (const AssetEntry& entry : scanAssets.Entries()) {
+                        if (entry.kind == AssetKind::Scene) {
+                            startupScene = entry.key;
+                            break;
+                        }
+                    }
+                }
+            }
+            const std::string fallbackName = activeProject.has_value() ? activeProject->Name() : projectRoot.filename().u8string();
+            Zeal::BuildSpec spec = GamePackager::LoadOrDefaultSpec(projectRoot, fallbackName, startupScene);
+            if (!requestedScene.empty()) spec.startupScene = requestedScene;
+            if (!buildPlatformCli.empty()) spec.platform = Zeal::BuildPlatformFromId(buildPlatformCli);
+            const BuildPackageResult res = GamePackager::Package(spec, projectRoot, root, !noOpenFolderCli);
+            if (!res.success) {
+                std::cerr << "Build Game failed: " << res.error << '\n';
+                return 1;
+            }
+            std::cout << "Build Game OK | Executable: " << res.executablePath.u8string()
+                      << " | Assets: " << res.assetsCopied
+                      << " | GameModule: " << (res.includedGameModule ? "yes" : "no") << '\n';
+            for (const std::string& w : res.warnings) {
+                std::cout << "Warning: " << w << '\n';
+            }
+            return 0;
+        }
 
         const std::string layout = (root / "editor-layout.ini").string();
         Runtime runtime;

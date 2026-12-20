@@ -65,6 +65,7 @@ ENGINE_API std::uint64_t MonotonicMilliseconds();
 
 // Desktop / OS integration helpers.
 ENGINE_API void HideConsoleWindow();
+ENGINE_API bool AttachParentConsoleIfAvailable();
 ENGINE_API void ShowErrorDialog(const std::string& title, const std::string& message);
 ENGINE_API bool OpenUrl(const std::string& url);
 ENGINE_API bool OpenFileWithApplication(const std::filesystem::path& file,

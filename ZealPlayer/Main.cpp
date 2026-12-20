@@ -8,6 +8,7 @@
 
 int main(int argc, char** argv) {
     PlayerLaunchOptions options;
+    bool attachConsole = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -19,9 +20,15 @@ int main(int argc, char** argv) {
             options.screenshotPath = std::filesystem::u8path(argv[++i]);
         } else if (arg == "--smoke-test") {
             options.smokeTest = true;
+        } else if (arg == "--console") {
+            attachConsole = true;
         } else if (arg == "--smoke-frames" && i + 1 < argc) {
             options.smokeFrames = std::atoi(argv[++i]);
         }
+    }
+
+    if (options.smokeTest || attachConsole) {
+        Zeal::Platform::AttachParentConsoleIfAvailable();
     }
 
     try {

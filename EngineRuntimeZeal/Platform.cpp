@@ -392,6 +392,34 @@ void HideConsoleWindow() {
 #endif
 }
 
+bool AttachParentConsoleIfAvailable() {
+#if defined(_WIN32)
+    const HANDLE stdOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    const HANDLE stdErr = GetStdHandle(STD_ERROR_HANDLE);
+    const bool outRedirected =
+        stdOut != nullptr && stdOut != INVALID_HANDLE_VALUE && GetFileType(stdOut) != FILE_TYPE_UNKNOWN;
+    const bool errRedirected =
+        stdErr != nullptr && stdErr != INVALID_HANDLE_VALUE && GetFileType(stdErr) != FILE_TYPE_UNKNOWN;
+    if (outRedirected && errRedirected) {
+        return true;
+    }
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
+        return false;
+    }
+    FILE* stream = nullptr;
+    if (!outRedirected) {
+        freopen_s(&stream, "CONOUT$", "w", stdout);
+    }
+    if (!errRedirected) {
+        freopen_s(&stream, "CONOUT$", "w", stderr);
+    }
+    std::ios::sync_with_stdio();
+    return true;
+#else
+    return true;
+#endif
+}
+
 void ShowErrorDialog(const std::string& title, const std::string& message) {
 #if defined(_WIN32)
     const std::wstring wTitle = Utf8ToWide(title);

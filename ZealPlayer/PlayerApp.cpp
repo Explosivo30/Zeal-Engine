@@ -401,6 +401,7 @@ void PlayerApp::SyncCursorLock() {
 }
 
 void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
+    (void)dt;
     (void)fbWidth;
     (void)fbHeight;
 
@@ -462,26 +463,6 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
             playerInput = PlayerInput{};
             prevJumpDown = false;
         }
-    } else if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS && !uiSystem.WantsMouseCapture()) {
-        // Free-camera fallback when no PlayerController or script drives the camera.
-        double mx = 0.0;
-        double my = 0.0;
-        glfwGetCursorPos(window, &mx, &my);
-        if (rawMouseReady) {
-            camera.yaw += static_cast<float>(mx - lastMouseX) * 0.16f;
-            camera.pitch = std::clamp(camera.pitch - static_cast<float>(my - lastMouseY) * 0.16f, -89.0f, 89.0f);
-        }
-        lastMouseX = mx;
-        lastMouseY = my;
-        rawMouseReady = true;
-
-        const glm::vec3 fwd = camera.Forward();
-        const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
-        float speed = camera.speed * (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? 2.2f : 1.0f);
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) camera.position += fwd * (speed * dt);
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) camera.position -= fwd * (speed * dt);
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) camera.position += right * (speed * dt);
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) camera.position -= right * (speed * dt);
     } else {
         rawMouseReady = false;
     }
@@ -606,17 +587,28 @@ void PlayerApp::TickSimulation(float dt) {
         playerController->Update(dt, playerInput);
         playerInput.jumpPressed = false;
         camera.position = playerController->Eye();
-    }
-
-    if (const GameObject* camObj = scene.Find(activeCameraId)) {
-        const glm::mat4 current = scene.WorldMatrix(camObj->id);
-        Transform world;
-        world.position = playerController ? playerController->Feet() : camera.position;
-        world.rotation = DirectionToRotation(
-            playerController ? glm::vec3(camera.Forward().x, 0.0f, camera.Forward().z) : camera.Forward());
-        world.scale = {glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])),
-                       glm::length(glm::vec3(current[2]))};
-        scene.SetWorldMatrix(camObj->id, world.Matrix());
+        if (const GameObject* camObj = scene.Find(activeCameraId)) {
+            const glm::mat4 current = scene.WorldMatrix(camObj->id);
+            Transform world;
+            world.position = playerController->Feet();
+            world.rotation = DirectionToRotation(glm::vec3(camera.Forward().x, 0.0f, camera.Forward().z));
+            world.scale = {glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])),
+                           glm::length(glm::vec3(current[2]))};
+            scene.SetWorldMatrix(camObj->id, world.Matrix());
+        }
+    } else if (const GameObject* camObj = scene.Find(activeCameraId)) {
+        // Sync render camera from the active scene Camera GameObject (e.g. driven by gameplay scripts).
+        const glm::mat4 world = scene.WorldMatrix(camObj->id);
+        camera.position = glm::vec3(world[3]);
+        const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+        if (glm::length(forward) > 1e-4f) {
+            camera.LookAt(camera.position + glm::normalize(forward));
+        }
+        if (camObj->camera) {
+            camera.fov = camObj->camera->fov;
+            camera.nearPlane = camObj->camera->nearPlane;
+            camera.farPlane = camObj->camera->farPlane;
+        }
     }
 
     UpdateParticles(dt);

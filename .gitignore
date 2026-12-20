@@ -433,6 +433,11 @@ FodyWeavers.xsd
 /ZealEditor/x64/
 /ZealEditor/editor-layout.ini
 
+# Zeal exported standalone game builds and platform templates
+**/Builds/
+/Templates/
+*.zbuild
+
 # Wavefront models stored as project assets
 !/ZealEditor/Assets/**/*.[oO][bB][jJ]
 !/Projects/**/Assets/**/*.[oO][bB][jJ]
