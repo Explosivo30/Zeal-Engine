@@ -3,10 +3,13 @@
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Assets.h"
 #include "../EngineRuntimeZeal/Audio.h"
+#include "../EngineRuntimeZeal/CrashHandler.h"
 #include "../EngineRuntimeZeal/InputState.h"
+#include "../EngineRuntimeZeal/Localization.h"
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
 #include "../EngineRuntimeZeal/Particles.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
+#include "../EngineRuntimeZeal/PlatformServices.h"
 #include "../EngineRuntimeZeal/SaveSystem.h"
 #include "../EngineRuntimeZeal/Scene.h"
 #include "../EngineRuntimeZeal/ScriptRunner.h"
@@ -58,12 +61,16 @@ private:
     void UpdateUI(int fbWidth, int fbHeight);
     void UpdateParticles(float dt);
     void ToggleFullscreen();
+    void ApplyVideoSettings(const GameSettings& settings);
+    std::vector<DisplayResolution> QueryAvailableResolutions() const;
     void ToggleFlashlight();
     void CapturePlayerMouse();
     void ReleasePlayerMouse();
     void SyncCursorLock();
 
     static void OnSceneLoaded(void* userData);
+    static void OnApplyVideoSettings(const GameSettings& settings, void* userData);
+    static std::vector<DisplayResolution> OnQueryResolutions(void* userData);
 
     PlayerLaunchOptions options;
     std::filesystem::path gameRoot;
@@ -75,6 +82,7 @@ private:
     GLFWwindow* window = nullptr;
     bool glfwInitialized = false;
     bool isFullscreen = false;
+    WindowMode currentWindowMode = WindowMode::Windowed;
     int windowedX = 100;
     int windowedY = 100;
     int windowedWidth = 1280;
@@ -95,6 +103,8 @@ private:
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;
+    LocalizationTable localizationTable;
+    PlatformServiceHost platformHost;
 
     std::unordered_map<std::uint32_t, AnimatorInstance> animators;
     std::unordered_map<std::uint32_t, std::vector<glm::mat4>> skinPalettes;

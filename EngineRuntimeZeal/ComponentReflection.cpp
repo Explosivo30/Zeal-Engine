@@ -63,7 +63,13 @@ void ReflectComponent(FieldVisual& fields, LightComponent& light) {
 
 void ReflectComponent(FieldVisual& fields, CameraComponent& camera) {
     fields.Bool("main", "Main Camera", camera.main);
-    fields.FloatRange("fov", "Field of View", camera.fov, 10.0f, 120.0f);
+    fields.Bool("usePhysicalLens", "Physical Lens (mm)", camera.usePhysicalLens);
+    if (camera.usePhysicalLens) {
+        fields.FloatRange("focalLengthMm", "Focal Length (mm)", camera.focalLengthMm, 12.0f, 200.0f);
+        fields.FloatRange("sensorHeightMm", "Sensor Height (mm)", camera.sensorHeightMm, 8.0f, 50.0f);
+    } else {
+        fields.FloatRange("fov", "Field of View", camera.fov, 10.0f, 120.0f);
+    }
     fields.FloatRange("moveSpeed", "Move Speed", camera.moveSpeed, 0.01f, 1000.0f);
 
     const float maxNear = std::max(0.02f, camera.farPlane - 0.1f);

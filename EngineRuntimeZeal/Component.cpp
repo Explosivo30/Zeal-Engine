@@ -5,6 +5,7 @@
 #include "EngineAPI.h"
 #include "Platform.h"
 #include "ScriptRunner.h"
+#include "ZealTime.h"
 
 std::map<std::string, ScriptFactory>& ScriptTypes() {
     static std::map<std::string, ScriptFactory> types;
@@ -263,6 +264,44 @@ bool ScriptGameObject::IsDontDestroyOnLoad() const
 {
     const GameObject* object = scene.Find(owner);
     return object != nullptr && object->dontDestroyOnLoad;
+}
+
+std::uint32_t ScriptGameObject::GetTimeChannel() const
+{
+    const GameObject* object = scene.Find(owner);
+    return (object != nullptr) ? object->timeChannel : TimeChannels::World;
+}
+
+void ScriptGameObject::SetTimeChannel(std::uint32_t channel)
+{
+    if (GameObject* object = scene.Find(owner))
+    {
+        object->timeChannel = channel;
+    }
+}
+
+float ScriptGameObject::GetTimeScale() const
+{
+    const GameObject* object = scene.Find(owner);
+    return (object != nullptr) ? object->timeScale : 1.0f;
+}
+
+void ScriptGameObject::SetTimeScale(float scale)
+{
+    if (GameObject* object = scene.Find(owner))
+    {
+        object->timeScale = (scale < 0.0f) ? 0.0f : scale;
+    }
+}
+
+float ScriptGameObject::DeltaTime() const
+{
+    const GameObject* object = scene.Find(owner);
+    if (object == nullptr)
+    {
+        return Time::DeltaTime();
+    }
+    return Time::DeltaTimeFor(object->timeChannel, object->timeScale);
 }
 
 std::vector<Component*> ScriptGameObject::GetRawComponents() const

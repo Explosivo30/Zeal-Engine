@@ -56,6 +56,7 @@ void RunImpostorTests(const std::filesystem::path& tempRoot);
 void RunGpuCullingTests();
 void RunRenderV2Tests(const std::filesystem::path& tempRoot);
 void RunPlayerBuildTests(const std::filesystem::path& tempRoot);
+void RunSurvivalTests(const std::filesystem::path& tempRoot);
 
 namespace {
 
@@ -2007,7 +2008,8 @@ int main() {
         {"Octahedral Impostors (Projection, 3-View Blend, Dilation, TGA & Metadata)", [&] { RunImpostorTests(tempRoot / "impostor"); }},
         {"GPU-Driven Culling (std430 Layouts, Frustum Planes & Hi-Z Projection)", [&] { RunGpuCullingTests(); }},
         {"Render v2 (Clustered Forward+, BC1/BC5/BC7 KTX2 & Atmospheric Fog)", [&] { RunRenderV2Tests(tempRoot / "render_v2"); }},
-        {"ZealPlayer & Build Game (ZealBoot/ZealApp/BuildSpec, Packager & Notices)", [&] { RunPlayerBuildTests(tempRoot / "player_build"); }}
+        {"ZealPlayer & Build Game (ZealBoot/ZealApp/BuildSpec, Packager & Notices)", [&] { RunPlayerBuildTests(tempRoot / "player_build"); }},
+        {"Steam Survival (CrashHandler/zeal.log, Video/Remap, Localization & PlatformServices)", [&] { RunSurvivalTests(tempRoot / "survival"); }}
     };
 
     int passed = 0;

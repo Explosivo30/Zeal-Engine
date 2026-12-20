@@ -109,12 +109,12 @@ bool IsOccludedByHiZ(vec3 worldCenter, float worldRadius) {
         minDepth = min(minDepth, depth);
     }
 
-    // Do not cull instances that were completely off-screen in the previous frame
-    if (maxUv.x < 0.0 || minUv.x > 1.0 || maxUv.y < 0.0 || minUv.y > 1.0)
+    // Never Hi-Z cull instances touching or crossing any viewport border in the previous frame
+    if (minUv.x <= 0.01 || maxUv.x >= 0.99 || minUv.y <= 0.01 || maxUv.y >= 0.99)
         return false;
 
-    minUv = clamp(minUv, vec2(0.0), vec2(1.0));
-    maxUv = clamp(maxUv, vec2(0.0), vec2(1.0));
+    minUv = clamp(minUv - vec2(0.005), vec2(0.0), vec2(1.0));
+    maxUv = clamp(maxUv + vec2(0.005), vec2(0.0), vec2(1.0));
 
     vec2 rectPx = (maxUv - minUv) * uHiZSize;
     float mip = clamp(ceil(log2(max(max(rectPx.x, rectPx.y), 1.0))), 0.0, float(uHiZMaxMip));
@@ -125,7 +125,7 @@ bool IsOccludedByHiZ(vec3 worldCenter, float worldRadius) {
     float d11 = textureLod(uHiZPyramid, vec2(maxUv.x, maxUv.y), mip).r;
     float hiZMax = max(max(d00, d10), max(d01, d11));
 
-    return (minDepth > hiZMax + 0.0005);
+    return (minDepth > hiZMax + 0.001);
 }
 
 void EmitGeometry(uint firstCmd, uint lodIndex, uint instIdx, float fade) {

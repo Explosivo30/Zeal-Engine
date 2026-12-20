@@ -13,6 +13,22 @@
 #include <vector>
 
 class AudioEngine;
+class InputState;
+
+enum class WindowMode : int {
+    Windowed = 0,
+    Borderless = 1,
+    Fullscreen = 2
+};
+
+struct DisplayResolution {
+    int width = 1280;
+    int height = 720;
+    int refreshRate = 60;
+};
+
+using VideoSettingsHandler = void (*)(const struct GameSettings& settings, void* userData);
+using ResolutionsQueryHandler = std::vector<DisplayResolution> (*)(void* userData);
 
 using SaveValue = std::variant<int, float, bool, std::string, Vector2, Vector3>;
 
@@ -20,6 +36,7 @@ using SaveValue = std::variant<int, float, bool, std::string, Vector2, Vector3>;
 struct GameSettings {
     int windowWidth = 1920;
     int windowHeight = 1080;
+    WindowMode windowMode = WindowMode::Windowed;
     bool fullscreen = false;
     bool vsync = true;
     float fov = 60.0f;
@@ -102,7 +119,10 @@ private:
 
 // Runtime script facade bound to the active game save store and audio engine
 namespace SaveSystem {
-    ENGINE_API void Bind(SaveStore* store, AudioEngine* audio = nullptr);
+    ENGINE_API void Bind(SaveStore* store, AudioEngine* audio = nullptr, InputState* input = nullptr);
+    ENGINE_API void SetVideoHandler(VideoSettingsHandler applyFn,
+                                    ResolutionsQueryHandler resolutionsFn,
+                                    void* userData = nullptr);
     ENGINE_API void Unbind();
 
     ENGINE_API bool SaveSlot(const std::string& slotName, const SaveData& data);
@@ -115,4 +135,5 @@ namespace SaveSystem {
     ENGINE_API bool SaveSettings(const GameSettings& settings);
     ENGINE_API const GameSettings& ActiveSettings();
     ENGINE_API void ApplySettings(const GameSettings& settings);
+    ENGINE_API std::vector<DisplayResolution> GetAvailableResolutions();
 }

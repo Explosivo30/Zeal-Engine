@@ -31,3 +31,4 @@ std::unique_ptr<EditorPanel> CreateProjectPanel();
 std::unique_ptr<EditorPanel> CreateConsolePanel();
 std::unique_ptr<EditorPanel> CreateViewportPanel();
 std::unique_ptr<EditorPanel> CreateHistoryPanel();
+std::unique_ptr<EditorPanel> CreateProfilerPanel();

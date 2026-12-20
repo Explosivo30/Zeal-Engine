@@ -85,6 +85,13 @@ public:
     ENGINE_API void DontDestroyOnLoad();
     ENGINE_API bool IsDontDestroyOnLoad() const;
 
+    // Selective time channel & per-object scale (prepares v1.2 Selective Time and Zeal Director)
+    ENGINE_API std::uint32_t GetTimeChannel() const;
+    ENGINE_API void SetTimeChannel(std::uint32_t channel);
+    ENGINE_API float GetTimeScale() const;
+    ENGINE_API void SetTimeScale(float scale);
+    ENGINE_API float DeltaTime() const;
+
     ENGINE_API std::vector<Component*> GetRawComponents() const;
 
 
@@ -132,6 +139,12 @@ public:
     virtual void OnTriggerEnter(ScriptGameObject) {}
     virtual void OnTriggerStay(ScriptGameObject) {}
     virtual void OnTriggerExit(ScriptGameObject) {}
+
+    // Extensible event hook for future systems (Destruction, Zeal Director, Animation cues) without vtable breaks
+    virtual void OnEvent(const char* eventName, const void* payload) {
+        (void)eventName;
+        (void)payload;
+    }
 
     bool IsEnabled() const { return enabled; }
     void SetEnabled(bool value) { enabled = value; }

@@ -394,6 +394,13 @@ void Editor::SceneSettings() {
             }
             ImGui::TextDisabled("Shadows: %.2f ms | PrePass: %.2f ms | SSAO: %.2f ms", st.shadowsMs, st.prepassMs, st.ssaoMs);
             ImGui::TextDisabled("Scene:   %.2f ms | PostFX:  %.2f ms", st.sceneMs, st.postFxMs);
+            if (RebelUI::Button(TR("Open Full Profiler Graph (F7)", "Abrir Profiler con gráficas (F7)"),
+                                ImVec2(-1.0f, 24.0f), RebelUI::Kind::Secondary)) {
+                if (EditorPanel* profPanel = FindPanel("Profiler")) {
+                    profPanel->open = true;
+                    ImGui::SetWindowFocus("###Profiler");
+                }
+            }
             RebelUI::EndComponentCard();
         }
     }

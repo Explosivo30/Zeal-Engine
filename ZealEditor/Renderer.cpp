@@ -1,12 +1,15 @@
 #include "Renderer.h"
 #include "../EngineRuntimeZeal/Debug.h"
+#include "../EngineRuntimeZeal/Platform.h"
 #include "../EngineRuntimeZeal/ZealTime.h"
 
 #include <gtc/matrix_transform.hpp>
 #include <gtc/type_ptr.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <random>
@@ -238,8 +241,23 @@ Renderer::Renderer(const std::filesystem::path& root) {
     impostorShader.Load(shadersRoot / "Impostor.vert", shadersRoot / "Impostor.frag");
     impostorShadowShader.Load(shadersRoot / "ImpostorShadow.vert", shadersRoot / "ImpostorShadow.frag");
     impostorBaker.Initialize(shadersRoot);
-    gpuCuller.Initialize(shadersRoot);
-    clusteredLights.Initialize(shadersRoot);
+    // Only enable GPU-driven MDI culling and Clustered Forward+ when the driver meets SSBO & compute limits
+    const bool supportsGpuCulling = capabilities.computeShaders &&
+                                    capabilities.maxShaderStorageBufferBindings >= 10 &&
+                                    glMultiDrawElementsIndirect != nullptr &&
+                                    glDrawArraysIndirect != nullptr;
+    if (supportsGpuCulling) {
+        gpuCuller.Initialize(shadersRoot);
+    } else {
+        gpuDrivenEnabled = false;
+    }
+    const bool supportsClustered = capabilities.computeShaders &&
+                                   capabilities.maxShaderStorageBufferBindings >= 14;
+    if (supportsClustered) {
+        clusteredLights.Initialize(shadersRoot);
+    } else {
+        clusteredForwardEnabled = false;
+    }
 
     // Instanced billboard VAO (binding 1 holds ParticleInstanceGpu with divisor = 1)
     particleInstanceVbo.Create(sizeof(ParticleInstanceGpu) * 2048, nullptr, Zeal::RHI::BufferUsage::Stream);
@@ -278,8 +296,10 @@ Renderer::Renderer(const std::filesystem::path& root) {
     spotShadowFbo.AttachDepth(spotShadowTex);
     spotShadowFbo.SetDrawBuffers(0);
 
-    glGenQueries(5, gpuQueries[0]);
-    glGenQueries(5, gpuQueries[1]);
+    for (int q = 0; q < kGpuQueryRingSize; ++q) {
+        glGenQueries(5, gpuQueries[q]);
+        queryReady[q] = false;
+    }
 
     uiRenderer.Initialize(shadersRoot);
 }
@@ -303,8 +323,9 @@ Renderer::~Renderer() {
     if (fullscreenVao) glDeleteVertexArrays(1, &fullscreenVao);
     if (particleVao) glDeleteVertexArrays(1, &particleVao);
 
-    glDeleteQueries(5, gpuQueries[0]);
-    glDeleteQueries(5, gpuQueries[1]);
+    for (int q = 0; q < kGpuQueryRingSize; ++q) {
+        glDeleteQueries(5, gpuQueries[q]);
+    }
 }
 
 void Renderer::UploadLightsSSBO(const Scene& scene, const CameraView& cameraView) {
@@ -465,8 +486,10 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     const std::vector<ParticleRenderBatch>* particleBatches) {
     if (!width || !height) return;
 
-    // Read previous frame's GPU profiler timings without stalling the CPU
-    const int readIdx = 1 - queryWriteIdx;
+    const std::chrono::steady_clock::time_point cpuSubmitStart = std::chrono::steady_clock::now();
+
+    // Read GPU profiler timings from 3 frames ago so results are ready every frame without stalling
+    const int readIdx = (queryWriteIdx + 1) % kGpuQueryRingSize;
     if (queryReady[readIdx]) {
         GLuint available = 0;
         glGetQueryObjectuiv(gpuQueries[readIdx][4], GL_QUERY_RESULT_AVAILABLE, &available);
@@ -555,14 +578,22 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         // Queue static mesh submeshes by material RenderQueue (Opaque / AlphaCutout / Transparent)
         if (!object.mesh.empty() && object.meshVisible) {
             if (const GpuMesh* gpuMesh = assets.GetGpuMesh(object.mesh)) {
-                const glm::vec3 worldCenter = glm::vec3(model * glm::vec4(gpuMesh->BoundsCenter(), 1.0f));
-                const float maxScale = std::max({
-                    glm::length(glm::vec3(model[0])),
-                    glm::length(glm::vec3(model[1])),
-                    glm::length(glm::vec3(model[2])),
-                    0.001f
-                    });
-                const float worldRadius = gpuMesh->BoundsRadius() * maxScale;
+                // Transform all 8 local AABB corners so world bounds stay conservative under any scale/rotation/shear
+                const glm::vec3 bMin = gpuMesh->BoundsMin();
+                const glm::vec3 bMax = gpuMesh->BoundsMax();
+                glm::vec3 worldMin(std::numeric_limits<float>::max());
+                glm::vec3 worldMax(std::numeric_limits<float>::lowest());
+                for (int cornerIdx = 0; cornerIdx < 8; ++cornerIdx) {
+                    const glm::vec3 localCorner(
+                        (cornerIdx & 1) ? bMax.x : bMin.x,
+                        (cornerIdx & 2) ? bMax.y : bMin.y,
+                        (cornerIdx & 4) ? bMax.z : bMin.z);
+                    const glm::vec3 worldCorner = glm::vec3(model * glm::vec4(localCorner, 1.0f));
+                    worldMin = glm::min(worldMin, worldCorner);
+                    worldMax = glm::max(worldMax, worldCorner);
+                }
+                const glm::vec3 worldCenter = (worldMin + worldMax) * 0.5f;
+                const float worldRadius = std::max(glm::length(worldMax - worldCenter) * 1.02f, 0.001f);
                 const glm::vec3 toCam = worldCenter - cameraView.position;
                 const float distSq = glm::dot(toCam, toCam);
                 const float dist = std::max(std::sqrt(distSq), 0.001f);
@@ -1639,9 +1670,61 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     glEndQuery(GL_TIME_ELAPSED);
 
     queryReady[queryWriteIdx] = true;
-    queryWriteIdx = 1 - queryWriteIdx;
+    queryWriteIdx = (queryWriteIdx + 1) % kGpuQueryRingSize;
 
     glBindTexture(GL_TEXTURE_2D,0); glUseProgram(0); glBindFramebuffer(GL_FRAMEBUFFER,0);
+
+    const std::chrono::steady_clock::time_point cpuSubmitEnd = std::chrono::steady_clock::now();
+    stats.cpuRenderSubmitMs = std::chrono::duration<float, std::milli>(cpuSubmitEnd - cpuSubmitStart).count();
+}
+
+VramStats Renderer::QueryVramStats() const {
+    VramStats result;
+    result.gpuName = capabilities.renderer;
+    if (result.gpuName.empty()) {
+        const GLubyte* rendererStr = glGetString(GL_RENDERER);
+        if (rendererStr != nullptr) {
+            result.gpuName = reinterpret_cast<const char*>(rendererStr);
+        }
+    }
+
+    // Query OpenGL vendor extensions first (NVIDIA / AMD)
+    if (GLEW_NVX_gpu_memory_info) {
+        GLint totalKb = 0;
+        GLint availKb = 0;
+        glGetIntegerv(0x9048, &totalKb);
+        glGetIntegerv(0x9049, &availKb);
+        if (totalKb > 0 && availKb >= 0) {
+            result.hardwareSupported = true;
+            result.totalBytes = static_cast<std::uint64_t>(totalKb) * 1024ull;
+            result.availableBytes = static_cast<std::uint64_t>(availKb) * 1024ull;
+            result.usedBytes = result.totalBytes > result.availableBytes ? (result.totalBytes - result.availableBytes) : 0ull;
+        }
+    } else if (GLEW_ATI_meminfo) {
+        GLint freeInfo[4]{};
+        glGetIntegerv(0x87FC, freeInfo);
+        if (freeInfo[0] > 0) {
+            result.hardwareSupported = true;
+            result.availableBytes = static_cast<std::uint64_t>(freeInfo[0]) * 1024ull;
+        }
+    }
+
+    // Complement with OS-level DXGI per-process VRAM telemetry (works on NVIDIA, AMD, and Intel on Windows)
+    const Zeal::Platform::GpuMemorySnapshot osGpu = Zeal::Platform::QueryGpuMemorySnapshot();
+    if (osGpu.supported) {
+        result.hardwareSupported = true;
+        result.processUsedBytes = osGpu.processUsedBytes;
+        if (result.totalBytes == 0) {
+            result.totalBytes = osGpu.dedicatedTotalBytes > 0 ? osGpu.dedicatedTotalBytes : osGpu.budgetBytes;
+        }
+        if (result.usedBytes == 0) {
+            result.usedBytes = osGpu.processUsedBytes;
+        }
+        if (result.availableBytes == 0 && result.totalBytes > result.usedBytes) {
+            result.availableBytes = result.totalBytes - result.usedBytes;
+        }
+    }
+    return result;
 }
 
 void Renderer::DrawGameUI(const std::vector<UIDrawCommand>& commands, AssetManager& assets) {

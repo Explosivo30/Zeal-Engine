@@ -1,4 +1,5 @@
 #include "Debug.h"
+#include "CrashHandler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,7 @@ namespace {
 
     void DispatchLog(LogSeverity severity, const char* message) {
         const char* safeMessage = message ? message : "";
+        CrashHandler::WriteLog(severity, safeMessage);
         if (g_logHandler) {
             g_logHandler(severity, safeMessage, g_logUserData);
             return;

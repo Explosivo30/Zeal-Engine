@@ -97,12 +97,12 @@ ProjectedSphereBounds ProjectSphereForHiZ(const glm::vec3& worldCenter,
         minDepth = std::min(minDepth, depth);
     }
 
-    // Skip Hi-Z if the object was entirely outside the previous frame's viewport
-    if (maxUv.x < 0.0f || minUv.x > 1.0f || maxUv.y < 0.0f || minUv.y > 1.0f)
+    // Skip Hi-Z if the object touched or crossed any edge of the previous frame's viewport
+    if (minUv.x <= 0.01f || maxUv.x >= 0.99f || minUv.y <= 0.01f || maxUv.y >= 0.99f)
         return result;
 
-    result.minUv = glm::clamp(minUv, glm::vec2(0.0f), glm::vec2(1.0f));
-    result.maxUv = glm::clamp(maxUv, glm::vec2(0.0f), glm::vec2(1.0f));
+    result.minUv = glm::clamp(minUv - glm::vec2(0.005f), glm::vec2(0.0f), glm::vec2(1.0f));
+    result.maxUv = glm::clamp(maxUv + glm::vec2(0.005f), glm::vec2(0.0f), glm::vec2(1.0f));
     result.nearestDepth = std::clamp(minDepth, 0.0f, 1.0f);
     result.validForHiZ = true;
     return result;

@@ -40,6 +40,9 @@ struct LightComponent {
 struct CameraComponent {
     bool enabled=true,main=true;
     float fov=60.f,nearPlane=.1f,farPlane=100.f,moveSpeed=3.f;
+    bool usePhysicalLens = false;
+    float focalLengthMm = 35.0f;
+    float sensorHeightMm = 24.0f;
 };
 
 enum class ColliderType { Box, Sphere, Capsule, ConvexHull, Mesh };
@@ -132,6 +135,8 @@ struct GameObject {
     bool meshVisible=true; // Rendering can be disabled while a collider remains active.
     bool doubleSided=true;
     bool dontDestroyOnLoad=false;
+    std::uint32_t timeChannel = 0;
+    float timeScale = 1.0f;
     float alphaCutoff=0.f; // Zero disables alpha testing; otherwise discard below this value.
     std::optional<LightComponent> light;
     std::optional<CameraComponent> camera;

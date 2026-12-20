@@ -73,7 +73,9 @@ void GpuCuller::ResizeHiZ(int width, int height)
     hiZPyramidTex.Create(w, h, Zeal::RHI::TextureFormat::R32F, true,
         Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
 
-    // Nearest mip sampling preserves conservative max depth without linear averaging
+    // Nearest mip sampling and explicit base/max levels guarantee completeness across NVIDIA, AMD, Intel, and Mesa
+    glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_BASE_LEVEL, 0);
+    glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_MAX_LEVEL, std::max(hiZMipLevels - 1, 0));
     glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
     glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     hiZValid = false;
@@ -105,27 +107,23 @@ void GpuCuller::BuildHiZPyramid(GLuint depthTexHandle)
         static_cast<std::uint32_t>((hiZHeight + 7) / 8), 1u);
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
 
-    // Downsample mip chain with conservative max reduction
-    hiZPyramidTex.BindUnit(0);
+    // Downsample mip chain via imageLoad -> imageStore (keeps all mip levels complete on NVIDIA/AMD/Intel)
     for (int mip = 1; mip < hiZMipLevels; ++mip)
     {
         const int srcMip = mip - 1;
         const glm::ivec2 srcSize = ComputeHiZMipSize(hiZWidth, hiZHeight, srcMip);
         const glm::ivec2 dstSize = ComputeHiZMipSize(hiZWidth, hiZHeight, mip);
 
-        glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_BASE_LEVEL, srcMip);
-        glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_MAX_LEVEL, srcMip);
+        hiZPyramidTex.BindImage(1, srcMip, true, false);
         hiZPyramidTex.BindImage(0, mip, false, true);
         hiZShader.SetIVec2("uSrcSize", srcSize);
         hiZShader.SetIVec2("uDstSize", dstSize);
-        hiZShader.SetInt("uSrcMip", 0);
+        hiZShader.SetInt("uSrcMip", srcMip);
         hiZShader.Dispatch(static_cast<std::uint32_t>((dstSize.x + 7) / 8),
             static_cast<std::uint32_t>((dstSize.y + 7) / 8), 1u);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     }
 
-    glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_BASE_LEVEL, 0);
-    glTextureParameteri(hiZPyramidTex.Handle(), GL_TEXTURE_MAX_LEVEL, std::max(hiZMipLevels - 1, 0));
     hiZValid = true;
 }
 
@@ -328,7 +326,9 @@ void GpuCuller::DispatchShadowCull(const glm::mat4& lightViewProjection, const C
 
     cullShader.Bind();
     cullShader.SetUInt("uInstanceCount", static_cast<std::uint32_t>(stagedInstances.size()));
-    const int planesLoc = glGetUniformLocation(cullShader.Handle(), "uFrustumPlanes");
+    int planesLoc = glGetUniformLocation(cullShader.Handle(), "uFrustumPlanes");
+    if (planesLoc < 0)
+        planesLoc = glGetUniformLocation(cullShader.Handle(), "uFrustumPlanes[0]");
     if (planesLoc >= 0)
         glProgramUniform4fv(cullShader.Handle(), planesLoc, 6, glm::value_ptr(lightFrustum.planes[0]));
     cullShader.SetVec3("uCullCameraPos", mainCamera.position);
@@ -370,12 +370,14 @@ void GpuCuller::DispatchCull(const CameraView& cameraView, const GpuCullConfig& 
     const glm::mat4 activePrevView = frozenActive ? frozenPrevView : (hasPrevCamera ? prevView : cameraView.view);
     const glm::mat4 activePrevProj = frozenActive ? frozenPrevProjection : (hasPrevCamera ? prevProjection : cameraView.projection);
 
-    // Auto-invalidate prev-frame Hi-Z on sudden camera cuts or large teleports
+    // Auto-invalidate prev-frame Hi-Z on fast camera turns, jumps, or projection changes to prevent peripheral pop-in
     if (!frozenActive && hasPrevCamera)
     {
         const float moved = glm::length(cameraView.position - prevCamPos);
         const float fwdDot = glm::dot(cameraView.forward, prevCamForward);
-        if (moved > 25.0f || fwdDot < 0.5f)
+        const bool projChanged = std::fabs(cameraView.projection[0][0] - prevProjection[0][0]) > 1e-4f ||
+                                 std::fabs(cameraView.projection[1][1] - prevProjection[1][1]) > 1e-4f;
+        if (moved > 2.0f || fwdDot < 0.996f || projChanged)
             hiZValid = false;
     }
 
@@ -414,7 +416,9 @@ void GpuCuller::DispatchCull(const CameraView& cameraView, const GpuCullConfig& 
 
     cullShader.Bind();
     cullShader.SetUInt("uInstanceCount", static_cast<std::uint32_t>(stagedInstances.size()));
-    const int planesLoc = glGetUniformLocation(cullShader.Handle(), "uFrustumPlanes");
+    int planesLoc = glGetUniformLocation(cullShader.Handle(), "uFrustumPlanes");
+    if (planesLoc < 0)
+        planesLoc = glGetUniformLocation(cullShader.Handle(), "uFrustumPlanes[0]");
     if (planesLoc >= 0)
         glProgramUniform4fv(cullShader.Handle(), planesLoc, 6, glm::value_ptr(frustum.planes[0]));
     cullShader.SetMat4("uPrevView", activePrevView);

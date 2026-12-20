@@ -348,6 +348,21 @@ BuildPackageResult GamePackager::Package(
         CopyDirectoryFiltered(shadersDir, outDir / "Shaders");
         result.assetsCopied = CopyDirectoryFiltered(projectRoot / "Assets", outDir / "Assets");
 
+        // Copy optional external platform service plugins (e.g. ZealPlatformSteam / ZealPlatformEOS) if present
+        const char* const pluginNames[2] = { "ZealPlatformSteam", "ZealPlatformEOS" };
+        for (int p = 0; p < 2; ++p) {
+            const std::string pluginFile = (spec.platform == Zeal::BuildPlatform::WindowsX64)
+                ? (std::string(pluginNames[p]) + ".dll")
+                : (std::string("lib") + pluginNames[p] + ".so");
+            const fs::path fromProject = projectRoot / "Plugins" / pluginFile;
+            const fs::path fromTemplate = tmpl.templateDirectory / pluginFile;
+            if (fs::is_regular_file(fromProject)) {
+                CopyFileOverwrite(fromProject, outDir / pluginFile);
+            } else if (fs::is_regular_file(fromTemplate)) {
+                CopyFileOverwrite(fromTemplate, outDir / pluginFile);
+            }
+        }
+
         spec.app.Save(outDir / "game.zapp");
         spec.ToBootManifest(packagedGameModule).Save(outDir / "game.zboot");
 

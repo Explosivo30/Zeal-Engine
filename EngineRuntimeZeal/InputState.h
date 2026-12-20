@@ -3,6 +3,8 @@
 #include "Input.h"
 #include <array>
 #include <cstddef>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -38,6 +40,12 @@ public:
 
     //Action Binding sotred per InputState 
     ENGINE_API void BindAction(const char* name, std::initializer_list<InputButton> bindings);
+    ENGINE_API void BindAction(const char* name, const std::vector<InputButton>& bindings);
+    ENGINE_API bool BindActionFromString(const char* name, const std::string& bindingSpec);
+    ENGINE_API std::string GetActionBindingString(const char* name) const;
+    ENGINE_API std::map<std::string, std::string> ExportBindings() const;
+    ENGINE_API void ApplyBindings(const std::map<std::string, std::string>& bindings);
+    ENGINE_API std::optional<InputButton> DetectAnyPressedButton() const;
     ENGINE_API void ClearAction(const char* name);
     ENGINE_API void ClearAllActions();
     ENGINE_API bool IsActionHeld(const InputSample& sample, const char* name) const;

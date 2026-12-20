@@ -6,6 +6,7 @@
 #include "Editor.h"
 #include "GamePackager.h"
 #include "Project.h"
+#include "../EngineRuntimeZeal/CrashHandler.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
 #include "../EngineRuntimeZeal/ZealTime.h"
@@ -19,6 +20,14 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+
+#if defined(_WIN32)
+// Prefer discrete GPU over integrated graphics on dual-GPU Windows laptops (Optimus / Switchable Graphics)
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
 
 namespace {
 
@@ -292,6 +301,30 @@ void main() {
             " vis=" + std::to_string(cullStats.visibleGeometry) + ").");
     }
 
+    // Verify unoccluded cubes in open view at non-POT resolution are NEVER falsely culled by Hi-Z mips
+    renderer.Resize(639, 357);
+    Scene openScene;
+    for (int i = 0; i < 6; ++i) {
+        GameObject visibleCube;
+        visibleCube.name = "VisibleOpenCube_" + std::to_string(i);
+        visibleCube.mesh = "builtin:cube";
+        visibleCube.transform.position = { (static_cast<float>(i) - 2.5f) * 2.2f, 0.0f, -10.0f };
+        openScene.Add(visibleCube);
+    }
+    for (int f = 0; f < 4; ++f) {
+        renderer.Draw(openScene, probeAssets, cullCam, 0, false);
+        glFinish();
+    }
+    const GpuCullStats openStats = renderer.Stats().cullStats;
+    renderer.Resize(256, 256);
+    if (openStats.submitted != 6 || openStats.hiZCulled != 0 || openStats.visibleGeometry != 6 ||
+        glGetError() != GL_NO_ERROR) {
+        throw std::runtime_error("GPU Hi-Z false-occlusion regression failed (sub=" + std::to_string(openStats.submitted) +
+            " frust=" + std::to_string(openStats.frustumCulled) +
+            " hiz=" + std::to_string(openStats.hiZCulled) +
+            " vis=" + std::to_string(openStats.visibleGeometry) + ").");
+    }
+
     // Verify GPU hardware decoding of our BC7 & BC5 KTX2 compressed textures + Clustered Forward+ (64 lights) + Atmospheric Fog
     {
         std::vector<std::uint8_t> solidColor(16 * 16 * 4, 0);
@@ -404,6 +437,15 @@ int main(int argc, char** argv) {
     if (uiPreview || attachConsoleFlag) {
         Zeal::Platform::AttachParentConsoleIfAvailable();
     }
+
+    CrashHandlerConfig editorCrashCfg;
+    editorCrashCfg.appName = "ZealEditor";
+    editorCrashCfg.appVersion = GetEngineVersionString();
+    editorCrashCfg.installSignalHandlers = !uiPreview;
+    CrashHandler::Initialize(editorCrashCfg);
+    struct CrashGuard {
+        ~CrashGuard() { CrashHandler::Shutdown(); }
+    } crashGuard;
 
     const int runtimeVersion = GetRuntimeApiVersion();
     std::cout << "Engine RuntimeZeal API v" << runtimeVersion << '\n';

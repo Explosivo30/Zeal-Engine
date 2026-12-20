@@ -36,9 +36,19 @@ struct RenderStats {
     float sceneMs = 0.0f;
     float postFxMs = 0.0f;
     float totalGpuMs = 0.0f;
+    float cpuRenderSubmitMs = 0.0f;
     std::uint32_t drawCalls = 0;
     std::uint32_t impostorDraws = 0;
     GpuCullStats cullStats;
+};
+
+struct VramStats {
+    bool hardwareSupported = false;
+    std::uint64_t processUsedBytes = 0;
+    std::uint64_t totalBytes = 0;
+    std::uint64_t availableBytes = 0;
+    std::uint64_t usedBytes = 0;
+    std::string gpuName;
 };
 
 struct EditorCamera {
@@ -108,6 +118,7 @@ public:
     float bloomThreshold = 1.0f;
     float bloomIntensity = 0.35f;
     const RenderStats& Stats() const { return stats; }
+    VramStats QueryVramStats() const;
 
     bool BakeImpostorForMesh(const std::string& meshKey,
                              AssetManager& assets,
@@ -178,9 +189,10 @@ private:
     Zeal::RHI::Framebuffer postFbo;
     UIRenderer uiRenderer;
 
-    GLuint gpuQueries[2][5]{};
+    static constexpr int kGpuQueryRingSize = 4;
+    GLuint gpuQueries[kGpuQueryRingSize][5]{};
     int queryWriteIdx = 0;
-    bool queryReady[2]{ false, false };
+    bool queryReady[kGpuQueryRingSize]{};
     RenderStats stats;
 
     void UploadLightsSSBO(const Scene& scene, const CameraView& cameraView);

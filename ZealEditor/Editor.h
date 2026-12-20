@@ -12,6 +12,7 @@
 #include "ScriptRunner.h"
 #include "ActionRegistry.h"
 #include "AssetField.h"
+#include "EditorProfiler.h"
 #include "EditorSelection.h"
 #include "EditCommand.h"
 #include "ToastManager.h"
@@ -20,10 +21,12 @@
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Audio.h"
+#include "../EngineRuntimeZeal/Platform.h"
 #include "../EngineRuntimeZeal/SaveSystem.h"
 #include "../EngineRuntimeZeal/UISystem.h"
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
 
+#include <chrono>
 #include <optional>
 #include <memory>
 #include <future>
@@ -133,6 +136,9 @@ public:
     void DrawConsolePanel(bool* pOpen);
     void DrawViewportPanel(float dt);
     void DrawHistoryPanel(bool* pOpen);
+    void DrawProfilerPanel(bool* pOpen);
+    EditorProfiler& Profiler() { return profiler; }
+    const EditorProfiler& Profiler() const { return profiler; }
 
     Scene scene;
     EditorCamera camera;
@@ -208,6 +214,12 @@ private:
     std::unordered_map<uint32_t, ParticleSystemRuntime> particleRuntimes;
     std::vector<ParticleRenderBatch> particleBatches;
     std::vector<std::unique_ptr<EditorPanel>> panels;
+    EditorProfiler profiler;
+    float lastSimCpuMs = 0.0f;
+    float vramPollTimer = 1.0f;
+    VramStats cachedVramStats{};
+    std::chrono::steady_clock::time_point lastFrameStartTime{};
+    bool hasLastFrameStartTime = false;
     float physicsAccumulator = 0.0f;
     InputState scriptInput;
     GlfwInputReader inputReader;

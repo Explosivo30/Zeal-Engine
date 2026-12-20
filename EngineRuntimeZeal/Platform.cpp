@@ -17,6 +17,8 @@
     #endif
     #include <windows.h>
     #include <commdlg.h>
+    #include <dxgi1_4.h>
+    #include <psapi.h>
     #include <shellapi.h>
     #include <shlobj.h>
 #else
@@ -570,6 +572,104 @@ std::optional<std::filesystem::path> ShowSaveFileDialog(
     if (outError) *outError = "Native file dialog is not yet implemented on this platform.";
     return std::nullopt;
 #endif
+}
+
+MemorySnapshot QueryMemorySnapshot() {
+    MemorySnapshot snap;
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+        snap.processWorkingSetBytes = static_cast<std::uint64_t>(pmc.WorkingSetSize);
+        snap.processPrivateBytes = static_cast<std::uint64_t>(pmc.PrivateUsage);
+    }
+    MEMORYSTATUSEX mem{};
+    mem.dwLength = sizeof(mem);
+    if (GlobalMemoryStatusEx(&mem)) {
+        snap.systemTotalBytes = static_cast<std::uint64_t>(mem.ullTotalPhys);
+        snap.systemAvailableBytes = static_cast<std::uint64_t>(mem.ullAvailPhys);
+    }
+#else
+    std::ifstream statusFile("/proc/self/status");
+    std::string line;
+    while (std::getline(statusFile, line)) {
+        unsigned long long kb = 0;
+        if (line.rfind("VmRSS:", 0) == 0 && std::sscanf(line.c_str() + 6, "%llu", &kb) == 1) {
+            snap.processWorkingSetBytes = static_cast<std::uint64_t>(kb) * 1024ull;
+        } else if (line.rfind("VmData:", 0) == 0 && std::sscanf(line.c_str() + 7, "%llu", &kb) == 1) {
+            snap.processPrivateBytes = static_cast<std::uint64_t>(kb) * 1024ull;
+        }
+    }
+    std::ifstream memFile("/proc/meminfo");
+    while (std::getline(memFile, line)) {
+        unsigned long long kb = 0;
+        if (line.rfind("MemTotal:", 0) == 0 && std::sscanf(line.c_str() + 9, "%llu", &kb) == 1) {
+            snap.systemTotalBytes = static_cast<std::uint64_t>(kb) * 1024ull;
+        } else if (line.rfind("MemAvailable:", 0) == 0 && std::sscanf(line.c_str() + 13, "%llu", &kb) == 1) {
+            snap.systemAvailableBytes = static_cast<std::uint64_t>(kb) * 1024ull;
+        }
+    }
+#endif
+    return snap;
+}
+
+GpuMemorySnapshot QueryGpuMemorySnapshot() {
+    GpuMemorySnapshot result;
+#if defined(_WIN32)
+    using CreateDXGIFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
+    static HMODULE dxgiModule = LoadLibraryW(L"dxgi.dll");
+    static CreateDXGIFactory1Fn createFactoryFn =
+        dxgiModule ? reinterpret_cast<CreateDXGIFactory1Fn>(GetProcAddress(dxgiModule, "CreateDXGIFactory1")) : nullptr;
+    if (!createFactoryFn) {
+        return result;
+    }
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(createFactoryFn(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) || !factory) {
+        return result;
+    }
+
+    IDXGIAdapter1* bestAdapter = nullptr;
+    std::uint64_t bestDedicated = 0;
+    for (UINT idx = 0;; ++idx) {
+        IDXGIAdapter1* adapter = nullptr;
+        if (factory->EnumAdapters1(idx, &adapter) == DXGI_ERROR_NOT_FOUND) {
+            break;
+        }
+        if (!adapter) {
+            continue;
+        }
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+            const std::uint64_t dedicated = static_cast<std::uint64_t>(desc.DedicatedVideoMemory);
+            if (!bestAdapter || dedicated > bestDedicated) {
+                if (bestAdapter) {
+                    bestAdapter->Release();
+                }
+                bestAdapter = adapter;
+                bestDedicated = dedicated;
+                continue;
+            }
+        }
+        adapter->Release();
+    }
+
+    if (bestAdapter) {
+        IDXGIAdapter3* adapter3 = nullptr;
+        if (SUCCEEDED(bestAdapter->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&adapter3))) && adapter3) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO memInfo{};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memInfo))) {
+                result.supported = true;
+                result.processUsedBytes = static_cast<std::uint64_t>(memInfo.CurrentUsage);
+                result.budgetBytes = static_cast<std::uint64_t>(memInfo.Budget);
+                result.dedicatedTotalBytes = bestDedicated > 0 ? bestDedicated : result.budgetBytes;
+            }
+            adapter3->Release();
+        }
+        bestAdapter->Release();
+    }
+    factory->Release();
+#endif
+    return result;
 }
 
 } // namespace Zeal::Platform

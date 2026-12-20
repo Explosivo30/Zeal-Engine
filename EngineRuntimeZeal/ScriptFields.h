@@ -84,6 +84,21 @@ public:
 	virtual void Object(const char* key, const char* label, GameObjectReference& value) = 0;
 	virtual void Asset(const char* key, const char* label, AssetReference& value) = 0;
 
+	// Optional UI grouping and bounded int slider (non-pure defaults preserve v1.x ABI compatibility)
+	virtual void IntRange(const char* key, const char* label, int& value, int minValue, int maxValue)
+	{
+		Int(key, label, value);
+		if (minValue <= maxValue)
+		{
+			if (value < minValue) value = minValue;
+			if (value > maxValue) value = maxValue;
+		}
+	}
+	virtual void Header(const char* title)
+	{
+		(void)title;
+	}
+
 	//backwards compatible helper for existing scripts and assets calling fields vector
 	void Vector(const std::string& key, const std::string& label, Vector3& value)
 	{

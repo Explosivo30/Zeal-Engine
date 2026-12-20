@@ -156,6 +156,7 @@ void Editor::DrawViewportPanel(float dt) {
         inputReader.ResetMouse();
     }
 
+    const std::chrono::steady_clock::time_point simStart = std::chrono::steady_clock::now();
     TickPlay(dt);
     SyncCursorLock();
     if (!playing) {
@@ -163,6 +164,8 @@ void Editor::DrawViewportPanel(float dt) {
     }
     const Scene& visibleScene = RenderScene();
     UpdateParticles(visibleScene, dt);
+    const std::chrono::steady_clock::time_point simEnd = std::chrono::steady_clock::now();
+    lastSimCpuMs = std::chrono::duration<float, std::milli>(simEnd - simStart).count();
     if (navMeshWorld.HasNavMesh()) {
         for (const GameObject& obj : visibleScene.objects) {
             if (obj.navMeshSurface && obj.navMeshSurface->enabled && obj.navMeshSurface->showDebugMesh &&

@@ -263,6 +263,7 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     RegisterPanel(CreateConsolePanel());
     RegisterPanel(CreateViewportPanel());
     RegisterPanel(CreateHistoryPanel());
+    RegisterPanel(CreateProfilerPanel());
     RegisterActions();
 
     // Initialize cross-platform audio backend (gracefully falls back to headless if no output device)
@@ -3626,14 +3627,29 @@ void Editor::Shell() {
                        TR("Objects", "Objetos"), TR("Selected", "Seleccionado"),
                        selObj ? selObj->name.c_str() : TR("None", "Ninguno"));
 
-    // Right status shortcuts: Accent preset + Language quick toggle
+    // Right status shortcuts: Profiler live toggle + Accent preset + Language quick toggle
+    const RenderStats& statusStats = renderer.Stats();
+    char profilerBtnBuf[64]{};
+    std::snprintf(profilerBtnBuf, sizeof(profilerBtnBuf), "Profiler  GPU %.1fms", statusStats.totalGpuMs);
+    EditorPanel* profilerPanel = FindPanel("Profiler");
+    const bool profilerOpen = (profilerPanel != nullptr && profilerPanel->open);
     const std::string accentText = std::string(TR("Accent: ", "Acento: ")) + PresetName(prefs.themePreset);
     const char* langText = prefs.language == EditorLanguage::Spanish ? "ES / EN" : "EN / ES";
-    const float rightStatusW = ImGui::CalcTextSize(accentText.c_str()).x + ImGui::CalcTextSize(langText).x + 48.0f;
+    const float rightStatusW = ImGui::CalcTextSize(profilerBtnBuf).x + ImGui::CalcTextSize(accentText.c_str()).x +
+                               ImGui::CalcTextSize(langText).x + 76.0f;
     ImGui::SameLine();
     const float targetX = ImGui::GetWindowWidth() - rightStatusW - 10.0f;
     if (targetX > ImGui::GetCursorPosX() + 12.0f) {
         ImGui::SetCursorPos({targetX, 2.0f});
+        if (RebelUI::Button(profilerBtnBuf, {0.0f, 20.0f}, RebelUI::Kind::Toggle, profilerOpen)) {
+            if (profilerPanel != nullptr) {
+                profilerPanel->open = !profilerPanel->open;
+                if (profilerPanel->open) {
+                    ImGui::SetWindowFocus("###Profiler");
+                }
+            }
+        }
+        ImGui::SameLine(0.0f, 4.0f);
         if (RebelUI::Button(accentText.c_str(), {0.0f, 20.0f}, RebelUI::Kind::Utility)) {
             showPreferences = true;
         }
@@ -3660,6 +3676,16 @@ void Editor::Shortcuts() {
         actions.Trigger("edit.command_palette");
         return;
     }
+    // Always allow F7 to toggle the live Profiler even during Play Mode
+    if (!io.WantTextInput && !commandPaletteOpen && ImGui::IsKeyPressed(ImGuiKey_F7, false)) {
+        if (EditorPanel* profPanel = FindPanel("Profiler")) {
+            profPanel->open = !profPanel->open;
+            if (profPanel->open) {
+                ImGui::SetWindowFocus("###Profiler");
+            }
+        }
+        return;
+    }
     // Always allow Ctrl+P / Ctrl+Shift+P / Ctrl+Alt+P even while playing
     if (io.KeyCtrl && !io.WantTextInput && !commandPaletteOpen && ImGui::IsKeyPressed(ImGuiKey_P, false)) {
         if (io.KeyAlt && !io.KeyShift) {
@@ -3681,6 +3707,15 @@ void Editor::Shortcuts() {
 }
 
 void Editor::Frame(float dt) {
+    const std::chrono::steady_clock::time_point frameStart = std::chrono::steady_clock::now();
+    float wallFrameMs = dt * 1000.0f;
+    if (hasLastFrameStartTime) {
+        wallFrameMs = std::chrono::duration<float, std::milli>(frameStart - lastFrameStartTime).count();
+    }
+    lastFrameStartTime = frameStart;
+    hasLastFrameStartTime = true;
+    lastSimCpuMs = 0.0f;
+
     if (pingHighlightTimer > 0.0f) {
         pingHighlightTimer = std::max(0.0f, pingHighlightTimer - dt);
     }
@@ -3737,6 +3772,58 @@ void Editor::Frame(float dt) {
         history.BreakMergeChain();
     }
     toasts.UpdateAndDraw(dt);
+
+    // Record per-frame CPU, GPU, RAM, and VRAM telemetry for the live Profiler panel
+    const std::chrono::steady_clock::time_point frameEnd = std::chrono::steady_clock::now();
+    const float cpuActiveMs = std::chrono::duration<float, std::milli>(frameEnd - frameStart).count();
+    const RenderStats& rStats = renderer.Stats();
+
+    const Zeal::Platform::MemorySnapshot memSnap = Zeal::Platform::QueryMemorySnapshot();
+    vramPollTimer += dt;
+    if (vramPollTimer >= 0.10f) {
+        vramPollTimer = 0.0f;
+        cachedVramStats = renderer.QueryVramStats();
+        if (!cachedVramStats.gpuName.empty()) {
+            profiler.SetGpuName(cachedVramStats.gpuName);
+        }
+    }
+
+    constexpr float kBytesToMb = 1.0f / (1024.0f * 1024.0f);
+    ProfilerFrameSample sample;
+    sample.frameTotalMs = std::max(0.01f, wallFrameMs);
+    sample.fps = 1000.0f / sample.frameTotalMs;
+    sample.cpuActiveMs = cpuActiveMs;
+    sample.simCpuMs = lastSimCpuMs;
+    sample.renderCpuMs = rStats.cpuRenderSubmitMs;
+    sample.uiCpuMs = std::max(0.0f, cpuActiveMs - sample.simCpuMs - sample.renderCpuMs);
+
+    sample.gpuTotalMs = rStats.totalGpuMs;
+    sample.gpuShadowsMs = rStats.shadowsMs;
+    sample.gpuPrepassMs = rStats.prepassMs;
+    sample.gpuSsaoMs = rStats.ssaoMs;
+    sample.gpuSceneMs = rStats.sceneMs;
+    sample.gpuPostFxMs = rStats.postFxMs;
+
+    sample.drawCalls = rStats.drawCalls;
+    sample.impostorDraws = rStats.impostorDraws;
+    sample.sceneObjects = static_cast<std::uint32_t>(RenderScene().objects.size());
+    sample.cullStats = rStats.cullStats;
+
+    sample.ramProcessMb = static_cast<float>(memSnap.processWorkingSetBytes) * kBytesToMb;
+    sample.ramPrivateMb = static_cast<float>(memSnap.processPrivateBytes) * kBytesToMb;
+    const std::uint64_t sysUsedBytes = memSnap.systemTotalBytes > memSnap.systemAvailableBytes
+        ? (memSnap.systemTotalBytes - memSnap.systemAvailableBytes) : 0ull;
+    sample.ramSystemUsedMb = static_cast<float>(sysUsedBytes) * kBytesToMb;
+    sample.ramSystemTotalMb = static_cast<float>(memSnap.systemTotalBytes) * kBytesToMb;
+
+    sample.vramSupported = cachedVramStats.hardwareSupported;
+    sample.vramProcessMb = static_cast<float>(cachedVramStats.processUsedBytes) * kBytesToMb;
+    sample.vramUsedMb = static_cast<float>(cachedVramStats.usedBytes) * kBytesToMb;
+    sample.vramTotalMb = static_cast<float>(cachedVramStats.totalBytes) * kBytesToMb;
+    sample.vramAvailableMb = static_cast<float>(cachedVramStats.availableBytes) * kBytesToMb;
+    sample.playMode = playing;
+
+    profiler.PushSample(sample);
 }
 
 void Editor::CapturePlayerInput() {

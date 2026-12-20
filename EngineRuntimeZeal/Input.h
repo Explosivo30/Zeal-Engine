@@ -3,6 +3,9 @@
 #include "Vector2.h"
 #include "EngineExport.h"
 #include <initializer_list>
+#include <map>
+#include <optional>
+#include <string>
 
 enum class Key {
     A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
@@ -27,8 +30,17 @@ public:
     InputButton(MouseButton button) : device(Device::Mouse), index(static_cast<int>(button)) {}
     InputButton(GamepadButton button) : device(Device::Gamepad), index(static_cast<int>(button)) {}
 
+    bool operator==(const InputButton& other) const {
+        return device == other.device && index == other.index;
+    }
+    bool operator!=(const InputButton& other) const {
+        return !(*this == other);
+    }
+
 private:
     friend struct InputSample;
+    friend class InputState;
+    friend class Input;
     enum class Device { Keyboard, Mouse, Gamepad };
     Device device;
     int index;
@@ -54,6 +66,16 @@ public:
     static ENGINE_API bool GetAction(const char* name);
     static ENGINE_API bool GetActionDown(const char* name);
     static ENGINE_API bool GetActionUp(const char* name);
+
+    // Persistent input remapping helpers (serialize to/from GameSettings::keyBindings)
+    static ENGINE_API std::string ButtonToString(InputButton button);
+    static ENGINE_API std::optional<InputButton> ParseButton(const std::string& token);
+    static ENGINE_API bool BindActionFromString(const char* name, const std::string& bindingSpec);
+    static ENGINE_API std::string GetActionBindingString(const char* name);
+    static ENGINE_API void RebindAction(const char* name, InputButton primaryButton);
+    static ENGINE_API std::optional<InputButton> DetectAnyPressedButton();
+    static ENGINE_API std::map<std::string, std::string> ExportBindings();
+    static ENGINE_API void ApplyBindings(const std::map<std::string, std::string>& bindings);
 
     static ENGINE_API Vector2 GetMousePosition();
     static ENGINE_API Vector2 GetMouseDelta();

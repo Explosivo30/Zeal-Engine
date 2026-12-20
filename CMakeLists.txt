@@ -222,6 +222,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ClusteredLighting.cpp
     EngineRuntimeZeal/Component.cpp
     EngineRuntimeZeal/ComponentReflection.cpp
+    EngineRuntimeZeal/CrashHandler.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/EngineAPI.cpp
     EngineRuntimeZeal/GpuCulling.cpp
@@ -229,6 +230,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ImpostorBaker.cpp
     EngineRuntimeZeal/Input.cpp
     EngineRuntimeZeal/LightProbes.cpp
+    EngineRuntimeZeal/Localization.cpp
     EngineRuntimeZeal/Material.cpp
     EngineRuntimeZeal/Mesh.cpp
     EngineRuntimeZeal/Model.cpp
@@ -236,6 +238,8 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/NavMeshWorld.cpp
     EngineRuntimeZeal/Particles.cpp
     EngineRuntimeZeal/Platform.cpp
+    EngineRuntimeZeal/PlatformServices.cpp
+    EngineRuntimeZeal/PlayerPrefs.cpp
     EngineRuntimeZeal/PhysicsWorld.cpp
     EngineRuntimeZeal/PrefabSystem.cpp
     EngineRuntimeZeal/RHI.cpp
@@ -264,6 +268,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/ClusteredLighting.h
     EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/ComponentReflection.h
+    EngineRuntimeZeal/CrashHandler.h
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
@@ -273,6 +278,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Input.h
     EngineRuntimeZeal/InputState.h
     EngineRuntimeZeal/LightProbes.h
+    EngineRuntimeZeal/Localization.h
     EngineRuntimeZeal/Material.h
     EngineRuntimeZeal/Mesh.h
     EngineRuntimeZeal/Model.h
@@ -281,6 +287,8 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/NavMeshWorld.h
     EngineRuntimeZeal/Particles.h
     EngineRuntimeZeal/Platform.h
+    EngineRuntimeZeal/PlatformServices.h
+    EngineRuntimeZeal/PlayerPrefs.h
     EngineRuntimeZeal/PhysicsWorld.h
     EngineRuntimeZeal/Polar.h
     EngineRuntimeZeal/PrefabData.h
@@ -509,6 +517,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Panels/InspectorPanel.cpp
     ZealEditor/Panels/MaterialsInspector.cpp
     ZealEditor/Panels/PrefabInspector.cpp
+    ZealEditor/Panels/ProfilerPanel.cpp
     ZealEditor/Panels/ProjectPanel.cpp
     ZealEditor/Panels/SceneSettingsPanel.cpp
     ZealEditor/Panels/ViewportPanel.cpp
@@ -535,6 +544,7 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/EditCommand.h
     ZealEditor/Editor.h
     ZealEditor/EditorPreferences.h
+    ZealEditor/EditorProfiler.h
     ZealEditor/EditorSelection.h
     ZealEditor/GamePackager.h
     ZealEditor/Panels/BuildGameDialog.h
@@ -691,6 +701,35 @@ endif()
 set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT ZealEditor)
 
 # ------------------------------------------------------------------------------
+# Optional External Platform Plugins (decoupled from LGPL EngineRuntimeZeal)
+# ------------------------------------------------------------------------------
+set(ZEAL_STEAMWORKS_SDK_DIR "" CACHE PATH "Optional path to Steamworks SDK (folder containing public/steam/steam_api.h)")
+
+add_library(ZealPlatformSteam SHARED
+    Plugins/ZealPlatformSteam/ZealPlatformSteam.cpp
+)
+target_link_libraries(ZealPlatformSteam PRIVATE EngineRuntimeZeal)
+if(ZEAL_STEAMWORKS_SDK_DIR AND EXISTS "${ZEAL_STEAMWORKS_SDK_DIR}/public/steam/steam_api.h")
+    target_compile_definitions(ZealPlatformSteam PRIVATE ZEAL_HAS_STEAMWORKS_SDK)
+    target_include_directories(ZealPlatformSteam PRIVATE "${ZEAL_STEAMWORKS_SDK_DIR}/public")
+    if(WIN32)
+        target_link_libraries(ZealPlatformSteam PRIVATE "${ZEAL_STEAMWORKS_SDK_DIR}/redistributable_bin/win64/steam_api64.lib")
+    else()
+        target_link_libraries(ZealPlatformSteam PRIVATE "${ZEAL_STEAMWORKS_SDK_DIR}/redistributable_bin/linux64/libsteam_api.so")
+    endif()
+endif()
+if(MSVC)
+    target_compile_options(ZealPlatformSteam PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(ZealPlatformSteam PRIVATE -Wall -Wextra)
+    set_target_properties(ZealPlatformSteam PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN"
+    )
+endif()
+set_target_properties(ZealPlatformSteam PROPERTIES FOLDER "Plugins")
+
+# ------------------------------------------------------------------------------
 # ZealTests (Independent Headless Unit & Physics Test Suite)
 # ------------------------------------------------------------------------------
 enable_testing()
@@ -706,6 +745,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/GpuCullingTests.cpp
     ZealTests/RenderV2Tests.cpp
     ZealTests/PlayerBuildTests.cpp
+    ZealTests/SurvivalTests.cpp
     ZealEditor/ActionRegistry.cpp
     ZealEditor/AssetOperations.cpp
     ZealEditor/CollabClient.cpp
@@ -774,5 +814,6 @@ set_target_properties(ZealTests PROPERTIES
     FOLDER "Tests"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ZealTests>"
 )
+add_dependencies(ZealTests ZealPlatformSteam)
 
 add_test(NAME ZealTests COMMAND ZealTests)

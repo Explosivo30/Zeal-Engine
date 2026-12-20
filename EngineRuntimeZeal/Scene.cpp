@@ -200,6 +200,15 @@ Json Encode(const GameObject& o)
         }}
     };
 
+    if (o.timeChannel != 0)
+    {
+        data["timeChannel"] = o.timeChannel;
+    }
+    if (std::fabs(o.timeScale - 1.0f) > 0.0001f)
+    {
+        data["timeScale"] = o.timeScale;
+    }
+
     if (!o.scripts.empty())
     {
         data["scripts"] = o.scripts;
@@ -270,7 +279,10 @@ Json Encode(const GameObject& o)
             { "fov", c.fov },
             { "near", c.nearPlane },
             { "far", c.farPlane },
-            { "moveSpeed", c.moveSpeed }
+            { "moveSpeed", c.moveSpeed },
+            { "usePhysicalLens", c.usePhysicalLens },
+            { "focalLengthMm", c.focalLengthMm },
+            { "sensorHeightMm", c.sensorHeightMm }
         };
     }
 
@@ -560,6 +572,8 @@ GameObject Decode(const Json& j)
     o.doubleSided = j.value("doubleSided", true);
     o.alphaCutoff = Number(j, "alphaCutoff", 0.0f, 0.0f, 1.0f);
     o.emission = Number(j, "emission", 0.0f, 0.0f, 100.0f);
+    o.timeChannel = j.value("timeChannel", std::uint32_t{0});
+    o.timeScale = Number(j, "timeScale", 1.0f, 0.0f, 100.0f);
 
     if (o.name.size() > 127 || o.tag.size() > 127 || o.mesh.size() > 1024 || o.texture.size() > 1024)
     {
@@ -646,6 +660,9 @@ GameObject Decode(const Json& j)
         camera.nearPlane = Number(data, "near", 0.1f, 0.00001f, 1000.0f);
         camera.farPlane = Number(data, "far", 100.0f, camera.nearPlane + 0.00001f, 100000.0f);
         camera.moveSpeed = Number(data, "moveSpeed", 3.0f, 0.01f, 1000.0f);
+        camera.usePhysicalLens = data.value("usePhysicalLens", false);
+        camera.focalLengthMm = Number(data, "focalLengthMm", 35.0f, 8.0f, 300.0f);
+        camera.sensorHeightMm = Number(data, "sensorHeightMm", 24.0f, 4.0f, 70.0f);
         o.camera = camera;
     }
 

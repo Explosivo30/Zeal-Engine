@@ -76,6 +76,8 @@ PlayerApp::~PlayerApp() {
         glfwTerminate();
         glfwInitialized = false;
     }
+    platformHost.Shutdown();
+    CrashHandler::Shutdown();
 }
 
 void PlayerApp::ResolvePathsAndManifests() {
@@ -199,7 +201,10 @@ void PlayerApp::SetupActiveScene() {
     Audio::Bind(&audioEngine, &scene, assets.get());
     uiSystem.Clear();
     GameUI::Bind(&uiSystem, &scene);
-    SaveSystem::Bind(saveStore.get(), &audioEngine);
+    Loc::Bind(&localizationTable);
+    PlatformServices::Bind(platformHost.Services());
+    SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
+    SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
 
     navMeshWorld.ResetAgents();
     for (const GameObject& obj : scene.objects) {
@@ -246,14 +251,14 @@ void PlayerApp::SetupActiveScene() {
 
     for (const GameObject& object : scene.objects) {
         for (const std::string& scriptName : object.scripts) {
-            const auto& types = liveScripts.Types();
-            const auto it = types.find(scriptName);
+            const std::map<std::string, ScriptFactory>& types = liveScripts.Types();
+            const std::map<std::string, ScriptFactory>::const_iterator it = types.find(scriptName);
             if (it == types.end()) {
                 Debug::LogWarning(("Script not found in GameModule: " + scriptName).c_str());
                 continue;
             }
             std::unique_ptr<Component> instance = it->second(ScriptGameObject(scene, object.id));
-            const auto fieldIt = object.scriptFields.find(scriptName);
+            const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(scriptName);
             const ScriptFieldMap* storedFields = (fieldIt != object.scriptFields.end()) ? &fieldIt->second : nullptr;
             ScriptFieldApplier applier(storedFields);
             instance->SerializeFields(applier);
@@ -300,10 +305,25 @@ void PlayerApp::SetupActiveScene() {
 }
 
 void PlayerApp::OnSceneLoaded(void* userData) {
-    auto* app = static_cast<PlayerApp*>(userData);
-    if (app) {
+    PlayerApp* app = static_cast<PlayerApp*>(userData);
+    if (app != nullptr) {
         app->SetupActiveScene();
     }
+}
+
+void PlayerApp::OnApplyVideoSettings(const GameSettings& settings, void* userData) {
+    PlayerApp* app = static_cast<PlayerApp*>(userData);
+    if (app != nullptr) {
+        app->ApplyVideoSettings(settings);
+    }
+}
+
+std::vector<DisplayResolution> PlayerApp::OnQueryResolutions(void* userData) {
+    const PlayerApp* app = static_cast<const PlayerApp*>(userData);
+    if (app != nullptr) {
+        return app->QueryAvailableResolutions();
+    }
+    return {};
 }
 
 void PlayerApp::TearDownRuntimeBindings() {
@@ -316,6 +336,8 @@ void PlayerApp::TearDownRuntimeBindings() {
     audioEngine.StopAll();
     GameUI::Unbind();
     uiSystem.Clear();
+    Loc::Unbind();
+    PlatformServices::Unbind();
     NavMesh::Unbind();
     navMeshWorld.ResetAgents();
     SaveSystem::Unbind();
@@ -323,25 +345,86 @@ void PlayerApp::TearDownRuntimeBindings() {
     ReleasePlayerMouse();
 }
 
-void PlayerApp::ToggleFullscreen() {
-    if (!window || options.smokeTest) return;
-    if (!isFullscreen) {
+void PlayerApp::ApplyVideoSettings(const GameSettings& settings) {
+    if (!window || options.smokeTest) {
+        return;
+    }
+
+    const int targetW = std::max(640, settings.windowWidth);
+    const int targetH = std::max(360, settings.windowHeight);
+    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode* desktopMode = (monitor != nullptr) ? glfwGetVideoMode(monitor) : nullptr;
+
+    if (currentWindowMode == WindowMode::Windowed && settings.windowMode != WindowMode::Windowed) {
         glfwGetWindowPos(window, &windowedX, &windowedY);
         glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
-        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-        if (!monitor) return;
-        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-        if (!mode) return;
-        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    }
+
+    if (settings.windowMode == WindowMode::Fullscreen && monitor != nullptr && desktopMode != nullptr) {
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+        glfwSetWindowMonitor(window, monitor, 0, 0, targetW, targetH, desktopMode->refreshRate);
+        isFullscreen = true;
+    } else if (settings.windowMode == WindowMode::Borderless && monitor != nullptr && desktopMode != nullptr) {
+        int monX = 0;
+        int monY = 0;
+        glfwGetMonitorPos(monitor, &monX, &monY);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowMonitor(window, nullptr, monX, monY, desktopMode->width, desktopMode->height, 0);
         isFullscreen = true;
     } else {
-        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY,
-                             std::max(320, windowedWidth), std::max(240, windowedHeight), 0);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, targetW, targetH, 0);
+        windowedWidth = targetW;
+        windowedHeight = targetH;
         isFullscreen = false;
     }
-    glfwSwapInterval(bootConfig.vsync ? 1 : 0);
+
+    currentWindowMode = settings.windowMode;
+    glfwSwapInterval(settings.vsync ? 1 : 0);
     inputReader.ResetMouse();
     rawMouseReady = false;
+}
+
+std::vector<DisplayResolution> PlayerApp::QueryAvailableResolutions() const {
+    std::vector<DisplayResolution> list;
+    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+    if (monitor != nullptr) {
+        int count = 0;
+        const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
+        for (int i = 0; i < count; ++i) {
+            if (modes[i].width < 640 || modes[i].height < 360) {
+                continue;
+            }
+            bool merged = false;
+            for (std::size_t k = 0; k < list.size(); ++k) {
+                if (list[k].width == modes[i].width && list[k].height == modes[i].height) {
+                    list[k].refreshRate = std::max(list[k].refreshRate, modes[i].refreshRate);
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                list.push_back({modes[i].width, modes[i].height, modes[i].refreshRate});
+            }
+        }
+    }
+    std::sort(list.begin(), list.end(), [](const DisplayResolution& a, const DisplayResolution& b) {
+        if (a.width != b.width) return a.width < b.width;
+        return a.height < b.height;
+    });
+    if (list.empty()) {
+        list.push_back({1280, 720, 60});
+        list.push_back({1920, 1080, 60});
+    }
+    return list;
+}
+
+void PlayerApp::ToggleFullscreen() {
+    if (!window || options.smokeTest) return;
+    GameSettings updated = SaveSystem::ActiveSettings();
+    updated.windowMode = (currentWindowMode == WindowMode::Windowed) ? WindowMode::Fullscreen : WindowMode::Windowed;
+    updated.fullscreen = (updated.windowMode == WindowMode::Fullscreen);
+    ApplyVideoSettings(updated);
 }
 
 void PlayerApp::ToggleFlashlight() {
@@ -618,11 +701,35 @@ void PlayerApp::TickSimulation(float dt) {
 int PlayerApp::Run() {
     Debug::SetLogHandler(PlayerDebugLogHandler, nullptr);
     ResolvePathsAndManifests();
+
+    const fs::path userDataDir = Zeal::Platform::UserDataDirectory(
+        appMeta.appName.empty() ? std::string("ZealGame") : appMeta.appName);
+
+    CrashHandlerConfig crashCfg;
+    crashCfg.appName = appMeta.appName.empty() ? std::string("ZealGame") : appMeta.appName;
+    crashCfg.appVersion = appMeta.version.empty() ? std::string("1.0.0") : appMeta.version;
+    crashCfg.logDirectory = userDataDir;
+    crashCfg.installSignalHandlers = !options.smokeTest;
+    CrashHandler::Initialize(crashCfg);
+
+    PlatformInitConfig platCfg;
+    platCfg.appName = crashCfg.appName;
+    platCfg.localDataDir = userDataDir;
+    platCfg.pluginDirectory = gameRoot;
+    platCfg.allowExternalPlugin = !options.smokeTest;
+    platformHost.Initialize(platCfg);
+
+    localizationTable.LoadDirectory(gameRoot / "Assets" / "Localization");
+    if (platformHost.Services() != nullptr) {
+        localizationTable.SetLanguage(platformHost.Services()->GetUserLanguage());
+    }
+
     InitWindowAndOpenGL();
+    currentWindowMode = isFullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
 
     assets = std::make_unique<AssetManager>(gameRoot);
     renderer = std::make_unique<Renderer>(shaderHostRoot);
-    saveStore = std::make_unique<SaveStore>(Zeal::Platform::UserDataDirectory(appMeta.appName));
+    saveStore = std::make_unique<SaveStore>(userDataDir);
 
     LoadOptionalGameModule();
     LoadInitialScene();
@@ -632,6 +739,7 @@ int PlayerApp::Run() {
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
+        platformHost.Tick();
 
         const double now = glfwGetTime();
         const float rawDt = options.smokeTest

@@ -84,6 +84,10 @@ void TestHiZPyramidAndProjection() {
 
     const ProjectedSphereBounds offScreen = ProjectSphereForHiZ(glm::vec3(100.0f, 0.0f, -10.0f), 1.0f, view, proj, 0.1f);
     Require(!offScreen.validForHiZ, "off-screen sphere bypasses Hi-Z");
+
+    // Peripheral sphere straddling the viewport edge must never be Hi-Z culled against border pixels
+    const ProjectedSphereBounds edgeStraddling = ProjectSphereForHiZ(glm::vec3(-10.0f, 0.0f, -10.0f), 1.5f, view, proj, 0.1f);
+    Require(!edgeStraddling.validForHiZ, "viewport-edge peripheral sphere bypasses Hi-Z");
 }
 
 } // namespace

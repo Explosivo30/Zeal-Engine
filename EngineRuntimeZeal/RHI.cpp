@@ -706,7 +706,7 @@ namespace Zeal::RHI
     void ComputeShader::MemoryBarrier(bool ssbo, bool image, bool indirect)
     {
         GLbitfield bits = 0;
-        if (ssbo)     bits |= GL_SHADER_STORAGE_BARRIER_BIT;
+        if (ssbo)     bits |= GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT;
         if (image)    bits |= GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
         if (indirect) bits |= GL_COMMAND_BARRIER_BIT;
         if (bits != 0)

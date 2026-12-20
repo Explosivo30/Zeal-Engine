@@ -1,7 +1,10 @@
 #include "SaveSystem.h"
 
 #include "Audio.h"
+#include "InputState.h"
+#include "Localization.h"
 #include "Platform.h"
+#include "PlayerPrefs.h"
 
 #include <json.hpp>
 
@@ -16,7 +19,47 @@ using Json = nlohmann::json;
 
 SaveStore* g_activeStore = nullptr;
 AudioEngine* g_activeAudio = nullptr;
+InputState* g_activeInput = nullptr;
+VideoSettingsHandler g_videoApplyFn = nullptr;
+ResolutionsQueryHandler g_resolutionsFn = nullptr;
+void* g_videoUserData = nullptr;
 GameSettings g_activeSettings{};
+
+const char* WindowModeToString(WindowMode mode) {
+    switch (mode) {
+    case WindowMode::Borderless: return "borderless";
+    case WindowMode::Fullscreen: return "fullscreen";
+    case WindowMode::Windowed:   return "windowed";
+    }
+    return "windowed";
+}
+
+WindowMode ParseWindowMode(const std::string& text, bool legacyFullscreen) {
+    if (text == "borderless") return WindowMode::Borderless;
+    if (text == "fullscreen") return WindowMode::Fullscreen;
+    if (text == "windowed") return WindowMode::Windowed;
+    return legacyFullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+}
+
+void ApplyRuntimeSideEffects(const GameSettings& settings) {
+    if (g_activeStore != nullptr) {
+        g_activeStore->ApplyAudioSettings(settings, g_activeAudio);
+    } else if (g_activeAudio != nullptr) {
+        g_activeAudio->SetBusVolume(AudioBus::Master, settings.masterVolume);
+        g_activeAudio->SetBusVolume(AudioBus::SFX, settings.sfxVolume);
+        g_activeAudio->SetBusVolume(AudioBus::Music, settings.musicVolume);
+        g_activeAudio->SetBusVolume(AudioBus::Voice, settings.voiceVolume);
+    }
+    if (g_activeInput != nullptr && !settings.keyBindings.empty()) {
+        g_activeInput->ApplyBindings(settings.keyBindings);
+    }
+    if (!settings.language.empty()) {
+        Loc::SetLanguage(settings.language);
+    }
+    if (g_videoApplyFn != nullptr) {
+        g_videoApplyFn(settings, g_videoUserData);
+    }
+}
 
 std::string SanitizeSlotName(const std::string& slotName) {
     std::string clean;
@@ -333,7 +376,8 @@ bool SaveStore::SaveSettings(const GameSettings& settings) const {
         {"video", {
             {"windowWidth", std::clamp(settings.windowWidth, 640, 7680)},
             {"windowHeight", std::clamp(settings.windowHeight, 360, 4320)},
-            {"fullscreen", settings.fullscreen},
+            {"windowMode", WindowModeToString(settings.windowMode)},
+            {"fullscreen", settings.windowMode == WindowMode::Fullscreen || settings.fullscreen},
             {"vsync", settings.vsync},
             {"fov", std::clamp(settings.fov, 40.0f, 120.0f)},
             {"qualityPreset", std::clamp(settings.qualityPreset, 0, 3)},
@@ -372,7 +416,10 @@ GameSettings SaveStore::LoadSettings() const {
         const Json& v = parsed->at("video");
         result.windowWidth = std::clamp(v.value("windowWidth", result.windowWidth), 640, 7680);
         result.windowHeight = std::clamp(v.value("windowHeight", result.windowHeight), 360, 4320);
-        result.fullscreen = v.value("fullscreen", result.fullscreen);
+        const bool legacyFs = v.value("fullscreen", result.fullscreen);
+        const std::string modeStr = v.value("windowMode", std::string{});
+        result.windowMode = ParseWindowMode(modeStr, legacyFs);
+        result.fullscreen = (result.windowMode == WindowMode::Fullscreen);
         result.vsync = v.value("vsync", result.vsync);
         result.fov = std::clamp(v.value("fov", result.fov), 40.0f, 120.0f);
         result.qualityPreset = std::clamp(v.value("qualityPreset", result.qualityPreset), 0, 3);
@@ -416,18 +463,33 @@ void SaveStore::ApplyAudioSettings(const GameSettings& settings, AudioEngine* au
 
 namespace SaveSystem {
 
-void Bind(SaveStore* store, AudioEngine* audio) {
+void Bind(SaveStore* store, AudioEngine* audio, InputState* input) {
     g_activeStore = store;
     g_activeAudio = audio;
+    g_activeInput = input;
     if (g_activeStore) {
         g_activeSettings = g_activeStore->LoadSettings();
-        g_activeStore->ApplyAudioSettings(g_activeSettings, g_activeAudio);
+        ApplyRuntimeSideEffects(g_activeSettings);
+        PlayerPrefs::Bind(g_activeStore->RootDirectory() / "playerprefs.json");
+    } else {
+        PlayerPrefs::Unbind();
     }
 }
 
+void SetVideoHandler(VideoSettingsHandler applyFn, ResolutionsQueryHandler resolutionsFn, void* userData) {
+    g_videoApplyFn = applyFn;
+    g_resolutionsFn = resolutionsFn;
+    g_videoUserData = userData;
+}
+
 void Unbind() {
+    PlayerPrefs::Unbind();
     g_activeStore = nullptr;
     g_activeAudio = nullptr;
+    g_activeInput = nullptr;
+    g_videoApplyFn = nullptr;
+    g_resolutionsFn = nullptr;
+    g_videoUserData = nullptr;
 }
 
 bool SaveSlot(const std::string& slotName, const SaveData& data) {
@@ -459,8 +521,12 @@ GameSettings LoadSettings() {
 
 bool SaveSettings(const GameSettings& settings) {
     g_activeSettings = settings;
+    if (g_activeSettings.fullscreen && g_activeSettings.windowMode == WindowMode::Windowed) {
+        g_activeSettings.windowMode = WindowMode::Fullscreen;
+    }
+    g_activeSettings.fullscreen = (g_activeSettings.windowMode == WindowMode::Fullscreen);
+    ApplyRuntimeSideEffects(g_activeSettings);
     if (g_activeStore) {
-        g_activeStore->ApplyAudioSettings(g_activeSettings, g_activeAudio);
         return g_activeStore->SaveSettings(g_activeSettings);
     }
     return false;
@@ -472,14 +538,22 @@ const GameSettings& ActiveSettings() {
 
 void ApplySettings(const GameSettings& settings) {
     g_activeSettings = settings;
-    if (g_activeStore) {
-        g_activeStore->ApplyAudioSettings(g_activeSettings, g_activeAudio);
-    } else if (g_activeAudio) {
-        g_activeAudio->SetBusVolume(AudioBus::Master, settings.masterVolume);
-        g_activeAudio->SetBusVolume(AudioBus::SFX, settings.sfxVolume);
-        g_activeAudio->SetBusVolume(AudioBus::Music, settings.musicVolume);
-        g_activeAudio->SetBusVolume(AudioBus::Voice, settings.voiceVolume);
+    if (g_activeSettings.fullscreen && g_activeSettings.windowMode == WindowMode::Windowed) {
+        g_activeSettings.windowMode = WindowMode::Fullscreen;
     }
+    g_activeSettings.fullscreen = (g_activeSettings.windowMode == WindowMode::Fullscreen);
+    ApplyRuntimeSideEffects(g_activeSettings);
+}
+
+std::vector<DisplayResolution> GetAvailableResolutions() {
+    if (g_resolutionsFn != nullptr) {
+        return g_resolutionsFn(g_videoUserData);
+    }
+    return {
+        {1280, 720, 60},
+        {1920, 1080, 60},
+        {2560, 1440, 60}
+    };
 }
 
 } // namespace SaveSystem

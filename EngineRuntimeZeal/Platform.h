@@ -63,6 +63,24 @@ ENGINE_API std::filesystem::path ExecutableDirectory();
 ENGINE_API std::uint64_t ProcessId();
 ENGINE_API std::uint64_t MonotonicMilliseconds();
 
+// Live OS process and physical RAM usage snapshot in bytes
+struct MemorySnapshot {
+    std::uint64_t processWorkingSetBytes = 0;
+    std::uint64_t processPrivateBytes = 0;
+    std::uint64_t systemTotalBytes = 0;
+    std::uint64_t systemAvailableBytes = 0;
+};
+ENGINE_API MemorySnapshot QueryMemorySnapshot();
+
+// Live per-process and dedicated GPU VRAM snapshot in bytes (DXGI on Windows)
+struct GpuMemorySnapshot {
+    bool supported = false;
+    std::uint64_t processUsedBytes = 0;
+    std::uint64_t budgetBytes = 0;
+    std::uint64_t dedicatedTotalBytes = 0;
+};
+ENGINE_API GpuMemorySnapshot QueryGpuMemorySnapshot();
+
 // Desktop / OS integration helpers.
 ENGINE_API void HideConsoleWindow();
 ENGINE_API bool AttachParentConsoleIfAvailable();
