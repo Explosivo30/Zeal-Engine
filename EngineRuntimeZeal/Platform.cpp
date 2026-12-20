@@ -447,6 +447,37 @@ bool RevealInFileManager(const std::filesystem::path& path) {
 #endif
 }
 
+bool OpenFolderInFileManager(const std::filesystem::path& folder) {
+    if (folder.empty()) return false;
+#if defined(_WIN32)
+    return reinterpret_cast<INT_PTR>(
+        ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+#else
+    return SpawnDetached({"xdg-open", folder.string()});
+#endif
+}
+
+bool LaunchDetachedProcess(const std::filesystem::path& executable,
+                           const std::filesystem::path& workingDirectory) {
+    if (executable.empty() || !std::filesystem::is_regular_file(executable)) return false;
+    const std::filesystem::path cwd = workingDirectory.empty() ? executable.parent_path() : workingDirectory;
+#if defined(_WIN32)
+    return reinterpret_cast<INT_PTR>(
+        ShellExecuteW(nullptr, L"open", executable.c_str(), nullptr, cwd.c_str(), SW_SHOWNORMAL)) > 32;
+#else
+    const pid_t pid = ::fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        if (!cwd.empty()) {
+            (void)::chdir(cwd.c_str());
+        }
+        ::execl(executable.c_str(), executable.c_str(), static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+    return true;
+#endif
+}
+
 std::optional<std::filesystem::path> ShowOpenFileDialog(
     const std::string& title,
     const FileDialogFilter& filter,

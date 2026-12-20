@@ -15,6 +15,7 @@ struct ImpostorBakeSettings
     int gridSize = 8;
     int atlasSize = 1024;
     bool hemiOctahedron = true;
+    bool compressKtx2 = false;
     int dilationPixels = 4;
     float screenSizeThreshold = 0.08f;
 };

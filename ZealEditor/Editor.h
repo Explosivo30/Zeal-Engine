@@ -15,6 +15,7 @@
 #include "EditorSelection.h"
 #include "EditCommand.h"
 #include "ToastManager.h"
+#include "Panels/BuildGameDialog.h"
 #include "Panels/EditorPanel.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
@@ -100,6 +101,7 @@ public:
     void PasteSelection();
     void SaveScene();
     void OpenScene(const std::filesystem::path& path);
+    void OpenBuildGameDialog();
     void SavePrefab();
     void RequestClose();
     void RequestProjectChange(const std::filesystem::path& file);
@@ -156,6 +158,7 @@ private:
     CommandHistory history;
     ActionRegistry actions;
     ToastManager toasts;
+    BuildGameDialog buildGameDialog;
     bool commandPaletteOpen = false;
     char commandPaletteFilter[128]{};
     bool inspectorLocked = false;

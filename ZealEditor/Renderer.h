@@ -6,6 +6,7 @@
 #include "UIRenderer.h"
 #include "ImpostorBaker.h"
 #include "GpuCuller.h"
+#include "ClusteredLightManager.h"
 
 #include <filesystem>
 #include <string>
@@ -72,6 +73,7 @@ public:
               const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr,
               const std::vector<ParticleRenderBatch>* particleBatches = nullptr);
     void DrawGameUI(const std::vector<UIDrawCommand>& commands, AssetManager& assets);
+    void PresentToBackbuffer(int dstW, int dstH) const;
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -100,6 +102,8 @@ public:
     bool gpuFrustumCulling = true;
     bool gpuHiZCulling = true;
     bool freezeCullingCamera = false;
+    bool clusteredForwardEnabled = true;
+    bool clusterHeatmap = false;
     float exposure = 1.0f;
     float bloomThreshold = 1.0f;
     float bloomIntensity = 0.35f;
@@ -155,9 +159,11 @@ private:
     Zeal::RHI::ShaderProgram impostorShadowShader;
     ImpostorBaker impostorBaker;
     GpuCuller gpuCuller;
+    ClusteredLightManager clusteredLights;
 
     Zeal::RHI::GpuBuffer shadowsUbo;
     Zeal::RHI::GpuBuffer probeUbo;
+    Zeal::RHI::GpuBuffer fogUbo;
     Zeal::RHI::GpuBuffer particleInstanceVbo;
     GLuint particleVao = 0;
 

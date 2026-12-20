@@ -247,6 +247,58 @@ void Editor::DrawAssetInspector(const std::string& assetKey) {
             ImGui::Dummy({previewW, previewW});
             ImGui::Spacing();
         }
+        if (const std::optional<Ktx2HeaderInfo> info = assets.GetTextureInfo(found->key)) {
+            const double vramKb = static_cast<double>(info->vramBytes) / 1024.0;
+            if (vramKb >= 1024.0) {
+                ImGui::TextDisabled("%dx%d | %s | %d mips | %.2f MB VRAM",
+                    info->width, info->height, CompressedFormatName(info->format), info->mipCount, vramKb / 1024.0);
+            } else {
+                ImGui::TextDisabled("%dx%d | %s | %d mips | %.1f KB VRAM",
+                    info->width, info->height, CompressedFormatName(info->format), info->mipCount, vramKb);
+            }
+            ImGui::Spacing();
+
+            // Offer one-click BC7 / BC5 / BC1 KTX2 compression for uncompressed source images
+            if (info->format == CompressedFormat::None) {
+                static int ktxFormatIdx = 0; // 0 = BC7, 1 = BC5, 2 = BC1
+                static bool ktxSrgb = true;
+                const char* fmtItems[] = { "BC7 (RGBA, 4x VRAM)", "BC5 (Normal Map RG, 4x)", "BC1 (Opaque/Cutout, 6x)" };
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::Combo("##Ktx2Fmt", &ktxFormatIdx, fmtItems, 3)) {
+                    ktxSrgb = (ktxFormatIdx != 1);
+                }
+                if (ktxFormatIdx != 1) {
+                    ImGui::Checkbox("sRGB Color Space", &ktxSrgb);
+                }
+                if (RebelUI::Button(TR("Compress to KTX2 (.ktx2)", "Comprimir a KTX2 (.ktx2)"),
+                                    {ImGui::GetContentRegionAvail().x, 24.0f}, RebelUI::Kind::Secondary)) {
+                    const CompressedFormat targetFmt = (ktxFormatIdx == 1) ? CompressedFormat::BC5
+                        : (ktxFormatIdx == 2) ? CompressedFormat::BC1
+                        : CompressedFormat::BC7;
+                    try {
+                        const std::filesystem::path srcPath = assets.Path(found->key);
+                        std::filesystem::path dstPath = srcPath;
+                        dstPath.replace_extension(".ktx2");
+                        if (CompressImageFileToKtx2(srcPath, dstPath, targetFmt, ktxSrgb, true)) {
+                            assets.Scan();
+                            const std::string relDst = std::filesystem::relative(dstPath, assets.Root()).generic_string();
+                            assets.ReloadTexture(relDst);
+                            const auto compressedInfo = assets.GetTextureInfo(relDst);
+                            const double savedMb = compressedInfo ? (static_cast<double>(compressedInfo->vramBytes) / (1024.0 * 1024.0)) : 0.0;
+                            const std::string msg = "Compressed " + dstPath.filename().string() + " (" +
+                                CompressedFormatName(targetFmt) + ", " + std::to_string(static_cast<int>(std::round(savedMb * 100.0)) / 100.0).substr(0, 4) + " MB)";
+                            Log(msg);
+                            Notify("KTX2 compressed successfully", ToastKind::Success, 2.5f);
+                        } else {
+                            Notify("KTX2 compression failed", ToastKind::Error, 2.5f);
+                        }
+                    } catch (const std::exception& e) {
+                        Log(e.what());
+                    }
+                }
+                ImGui::Spacing();
+            }
+        }
         if (selection.Active() != 0 &&
             RebelUI::Button(TR("Apply to Selected Object", "Aplicar al objeto seleccionado"),
                             {ImGui::GetContentRegionAvail().x, 26.0f}, RebelUI::Kind::Primary)) {

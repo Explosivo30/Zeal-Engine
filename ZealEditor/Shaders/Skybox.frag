@@ -1,4 +1,5 @@
 #version 460 core
+#include "ZealFog.glsl"
 
 in vec3 vRayDir;
 
@@ -24,6 +25,7 @@ void main() {
     float sunGlow = pow(sunDot, 24.0) * 0.45;
     float sunDisc = smoothstep(0.9985, 0.9995, sunDot) * 4.0;
     vec3 hdr = sky + uSunColor * (sunGlow + sunDisc);
+    hdr = ZealApplySkyFog(hdr, dir);
 
     color = vec4(hdr, 1.0);
     pickingId = 0u;

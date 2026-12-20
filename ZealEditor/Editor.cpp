@@ -29,8 +29,10 @@
 #include "Panels/EditorPanelHelpers.h"
 #include <ZealTime.h>
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "Comdlg32.lib")
 #pragma comment(lib, "Advapi32.lib")
+#endif
 
 using namespace ZealEditorUtil;
 void ConfigureEditorFonts() {
@@ -317,6 +319,8 @@ void Editor::RegisterActions() {
 
     actions.Register({"file.save", "Save Scene", "Guardar escena", "File", "Ctrl+S",
                       [this]() { return !playing; }, [this]() { SaveScene(); }});
+    actions.Register({"file.build_game", "Build Game...", "Compilar juego...", "File", "Ctrl+Shift+B",
+                      [this]() { return !playing && !IsLoading(); }, [this]() { OpenBuildGameDialog(); }});
     actions.Register({"edit.undo", "Undo", "Deshacer", "Edit", "Ctrl+Z",
                       [this]() { return !playing && CanUndo(); }, [this]() { Undo(); }});
     actions.Register({"edit.redo", "Redo", "Rehacer", "Edit", "Ctrl+Y",
@@ -2920,6 +2924,16 @@ void Editor::OpenScene(const std::filesystem::path& path) {
     ReplaceScene(path, false);
 }
 
+void Editor::OpenBuildGameDialog() {
+    std::string activeSceneKey;
+    std::error_code ec;
+    const std::filesystem::path rel = std::filesystem::relative(scenePath, assets.Root(), ec);
+    if (!ec && !rel.empty()) {
+        activeSceneKey = rel.generic_u8string();
+    }
+    buildGameDialog.Open(assets.Root(), engineRoot, activeSceneKey);
+}
+
 void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool starterTemplate) {
     try {
         auto loaded = empty ? (starterTemplate ? AssetOperations::CreateStarterScene() : Scene{}) : Scene::Load(path);
@@ -3226,6 +3240,8 @@ void Editor::Shell() {
                 }
                 ImGui::EndMenu();
             }
+            ImGui::Separator();
+            ActionRegistryUI::MenuItem(actions, "file.build_game");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(TR("Edit", "Editar"))) {
@@ -3659,8 +3675,8 @@ void Editor::Shortcuts() {
             return;
         }
     }
-    const bool blocked = commandPaletteOpen || playing || io.WantTextInput || ImGui::IsAnyItemActive() || navigating ||
-                         ImGuizmo::IsUsing();
+    const bool blocked = commandPaletteOpen || buildGameDialog.IsOpen() || playing || io.WantTextInput ||
+                         ImGui::IsAnyItemActive() || navigating || ImGuizmo::IsUsing();
     ActionRegistryUI::ProcessShortcuts(actions, blocked);
 }
 
@@ -3697,6 +3713,10 @@ void Editor::Frame(float dt) {
 
     ActionRegistryUI::DrawCommandPalette(actions, commandPaletteOpen, commandPaletteFilter,
                                          sizeof(commandPaletteFilter));
+    buildGameDialog.Draw(assets.Root(), engineRoot, assets, [this](const std::string& msg, bool ok) {
+        Log(msg);
+        Notify(msg, ok ? ToastKind::Success : ToastKind::Error, ok ? 3.5f : 5.0f);
+    });
 
     Shortcuts();
     for (const std::unique_ptr<EditorPanel>& panel : panels) {

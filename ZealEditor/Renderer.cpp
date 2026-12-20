@@ -92,6 +92,24 @@ struct alignas(16) GpuShadowsData {
     glm::vec4 shadowFlags{ 0.0f, 0.0f, -1.0f, 0.0f };
 };
 
+// layout(std140, binding = 4) uniform ZealFog in ZealFog.glsl
+struct alignas(16) GpuFogData {
+    glm::vec4 colorAndDensity{ 0.35f, 0.45f, 0.65f, 0.0f };
+    glm::vec4 scatterAndPower{ 1.0f, 0.85f, 0.55f, 0.45f };
+    glm::vec4 heightParams{ 12.0f, 0.08f, 0.0f, 0.92f };
+    glm::vec4 sunDirAndEnabled{ 0.5f, 0.85f, 0.35f, 0.0f };
+    glm::vec4 skyParams{ 0.65f, 0.0f, 0.0f, 0.0f };
+};
+
+glm::vec3 SrgbToLinearCpu(const glm::vec3& c) {
+    glm::vec3 out(0.0f);
+    for (int i = 0; i < 3; ++i) {
+        const float v = std::max(c[i], 0.0f);
+        out[i] = (v <= 0.04045f) ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f);
+    }
+    return out;
+}
+
 glm::mat4 EditorCamera::View() const { return glm::lookAt(position,position+Forward(),glm::vec3(0,1,0)); }
 glm::mat4 EditorCamera::Projection(float aspect) const { return glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane); }
 
@@ -221,6 +239,7 @@ Renderer::Renderer(const std::filesystem::path& root) {
     impostorShadowShader.Load(shadersRoot / "ImpostorShadow.vert", shadersRoot / "ImpostorShadow.frag");
     impostorBaker.Initialize(shadersRoot);
     gpuCuller.Initialize(shadersRoot);
+    clusteredLights.Initialize(shadersRoot);
 
     // Instanced billboard VAO (binding 1 holds ParticleInstanceGpu with divisor = 1)
     particleInstanceVbo.Create(sizeof(ParticleInstanceGpu) * 2048, nullptr, Zeal::RHI::BufferUsage::Stream);
@@ -244,6 +263,8 @@ Renderer::Renderer(const std::filesystem::path& root) {
     shadowsUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 2);
     probeUbo.Create(sizeof(ProbeUniformData), nullptr, Zeal::RHI::BufferUsage::Dynamic);
     probeUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 3);
+    fogUbo.Create(sizeof(GpuFogData), nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    fogUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 4);
 
     const int shadowRes = 2048;
     for (int c = 0; c < 3; ++c) {
@@ -263,6 +284,7 @@ Renderer::Renderer(const std::filesystem::path& root) {
     uiRenderer.Initialize(shadersRoot);
 }
 Renderer::~Renderer() {
+    clusteredLights.Shutdown();
     gpuCuller.Shutdown();
     impostorBaker.Shutdown();
     uiRenderer.Shutdown();
@@ -474,6 +496,9 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     cameraUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 0);
     prevViewProjection = cameraView.viewProjection;
     UploadLightsSSBO(scene, cameraView);
+    if (clusteredForwardEnabled && clusteredLights.IsInitialized()) {
+        clusteredLights.Update(cameraView);
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, width, height);
@@ -1096,6 +1121,21 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     probeUbo.Update(0, sizeof(probeData), &probeData);
     probeUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 3);
 
+    // Upload atmospheric distance + height fog UBO (binding = 4) for skybox, opaque, transparent & impostors
+    GpuFogData fogData;
+    const SceneFog& sf = scene.lighting.fog;
+    fogData.colorAndDensity = glm::vec4(SrgbToLinearCpu(sf.color), sf.density);
+    fogData.scatterAndPower = glm::vec4(SrgbToLinearCpu(sf.sunScatterColor), sf.sunScatterIntensity);
+    fogData.heightParams = glm::vec4(sf.startDistance, sf.heightFalloff, sf.baseHeight, sf.maxOpacity);
+    fogData.sunDirAndEnabled = glm::vec4(activeSunDir, sf.enabled ? 1.0f : 0.0f);
+    fogData.skyParams = glm::vec4(sf.skyFogBlend, 0.0f, 0.0f, 0.0f);
+    fogUbo.Update(0, sizeof(fogData), &fogData);
+    fogUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 4);
+
+    if (clusteredForwardEnabled && clusteredLights.IsInitialized()) {
+        clusteredLights.BindForShading();
+    }
+
     // Draw procedural HDR Skybox at far plane (z = 1.0)
     if (skyboxEnabled) {
         glDepthMask(GL_FALSE);
@@ -1147,6 +1187,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             shader->SetFloat("uEmissiveIntensity", mat.emissiveIntensity);
             shader->SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
             shader->SetInt("uHasNormalMap", mat.normalMap.empty() ? 0 : 1);
+            shader->SetInt("uNormalMapIsBC5", (!mat.normalMap.empty() && assets.IsTextureBC5(mat.normalMap)) ? 1 : 0);
+            clusteredLights.SetShaderUniforms(*shader, clusteredForwardEnabled, clusterHeatmap);
             shader->SetInt("uToonSteps", mat.toonSteps);
             shader->SetFloat("uToonSmoothness", mat.toonSmoothness);
             shader->SetVec3("uRimColor", mat.rimColor);
@@ -1230,6 +1272,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             shader->SetFloat("uEmissiveIntensity", mat.emissiveIntensity);
             shader->SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
             shader->SetInt("uHasNormalMap", mat.normalMap.empty() ? 0 : 1);
+            shader->SetInt("uNormalMapIsBC5", (!mat.normalMap.empty() && assets.IsTextureBC5(mat.normalMap)) ? 1 : 0);
+            clusteredLights.SetShaderUniforms(*shader, clusteredForwardEnabled, clusterHeatmap);
             shader->SetInt("uToonSteps", mat.toonSteps);
             shader->SetFloat("uToonSmoothness", mat.toonSmoothness);
             shader->SetVec3("uRimColor", mat.rimColor);
@@ -1305,6 +1349,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
         impostorShader.Bind();
         impostorShader.SetInt("uUseGpuInstancing", 1);
+        clusteredLights.SetShaderUniforms(impostorShader, clusteredForwardEnabled, clusterHeatmap);
         impostorShader.SetInt("uAlbedoAtlas", 0);
         impostorShader.SetInt("uNormalDepthAtlas", 1);
         impostorShader.SetInt("uSsaoMap", 5);
@@ -1357,6 +1402,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
         impostorShader.Bind();
         impostorShader.SetInt("uUseGpuInstancing", 0);
+        clusteredLights.SetShaderUniforms(impostorShader, clusteredForwardEnabled, clusterHeatmap);
         impostorShader.SetInt("uAlbedoAtlas", 0);
         impostorShader.SetInt("uNormalDepthAtlas", 1);
         impostorShader.SetInt("uSsaoMap", 5);
@@ -1610,6 +1656,18 @@ void Renderer::DrawGameUI(const std::vector<UIDrawCommand>& commands, AssetManag
     glViewport(0, 0, width, height);
     uiRenderer.Render(commands, assets, width, height);
     glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void Renderer::PresentToBackbuffer(int dstW, int dstH) const {
+    if (width <= 0 || height <= 0 || dstW <= 0 || dstH <= 0) {
+        return;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, postFbo.Valid() ? postFbo.Handle() : fbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glDrawBuffer(GL_BACK);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, dstW, dstH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 uint32_t Renderer::Pick(int x,int y) const {

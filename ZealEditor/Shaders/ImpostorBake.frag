@@ -12,6 +12,7 @@ uniform vec4 uAlbedoColor;
 uniform float uAlphaCutoff;
 uniform float uNormalScale;
 uniform int uHasNormalMap;
+uniform int uNormalMapIsBC5;
 uniform vec3 uBoundsCenter;
 uniform float uBoundsRadius;
 uniform vec3 uBakeDir;
@@ -29,8 +30,15 @@ void main() {
 
     vec3 N = normalize(vObjNormal);
     if (uHasNormalMap != 0) {
-        vec3 mapN = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
-        mapN.xy *= uNormalScale;
+        vec3 mapN;
+        if (uNormalMapIsBC5 != 0) {
+            vec2 xy = texture(uNormalMap, vUV).rg * 2.0 - 1.0;
+            xy *= uNormalScale;
+            mapN = normalize(vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0))));
+        } else {
+            mapN = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
+            mapN.xy *= uNormalScale;
+        }
         N = normalize(vObjTBN * mapN);
     }
     if (!gl_FrontFacing) N = -N;

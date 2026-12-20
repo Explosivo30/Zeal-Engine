@@ -3,6 +3,7 @@
 #include "ZealCamera.glsl"
 #include "ZealLighting.glsl"
 #include "ZealProbes.glsl"
+#include "ZealFog.glsl"
 #include "ImpostorCommon.glsl"
 
 in vec3 vLocalPos;
@@ -116,19 +117,41 @@ void main() {
     float metallic = clamp(uMetallic, 0.0, 1.0);
 
     vec3 direct = vec3(0.0);
-    for (int i = 0; i < uLightCount; ++i) {
-        vec3 L;
-        vec3 rad;
-        ZealComputeLightVector(uLights[i], worldPos, L, rad);
-        int lType = int(uLights[i].positionAndType.w + 0.5);
-        float shadow = ZealEvalShadowFactor(i, lType, worldPos, N, L, viewDepth);
-        direct += ZealEvalPbrLight(uLights[i], worldPos, N, V, albedo, metallic, roughness) * shadow;
+    uint activeClusterLights = 0u;
+    if (uClusteredEnabled != 0) {
+        uint cIdx = ZealComputeClusterIndex(gl_FragCoord.xy, uCamera.viewportAndJitter.xy, viewDepth, uCamera.positionAndNear.w);
+        uvec2 slice = uClusterGrid[cIdx];
+        activeClusterLights = slice.y;
+        for (uint k = 0u; k < slice.y; ++k) {
+            int i = int(uClusterLightIndices[slice.x + k]);
+            vec3 L;
+            vec3 rad;
+            ZealComputeLightVector(uLights[i], worldPos, L, rad);
+            int lType = int(uLights[i].positionAndType.w + 0.5);
+            float shadow = ZealEvalShadowFactor(i, lType, worldPos, N, L, viewDepth);
+            direct += ZealEvalPbrLight(uLights[i], worldPos, N, V, albedo, metallic, roughness) * shadow;
+        }
+    } else {
+        activeClusterLights = uint(max(uLightCount, 0));
+        for (int i = 0; i < uLightCount; ++i) {
+            vec3 L;
+            vec3 rad;
+            ZealComputeLightVector(uLights[i], worldPos, L, rad);
+            int lType = int(uLights[i].positionAndType.w + 0.5);
+            float shadow = ZealEvalShadowFactor(i, lType, worldPos, N, L, viewDepth);
+            direct += ZealEvalPbrLight(uLights[i], worldPos, N, V, albedo, metallic, roughness) * shadow;
+        }
     }
 
     vec2 screenUV = gl_FragCoord.xy / max(uCamera.viewportAndJitter.xy, vec2(1.0));
     float ssao = texture(uSsaoMap, screenUV).r;
     vec3 ambient = ZealEvaluationAmbient(N, albedo * (1.0 - metallic * 0.5), ssao, uAmbientSky, uAmbientGround);
 
-    color = vec4(direct + ambient, 1.0);
+    vec3 finalRgb = ZealApplyAtmosphericFog(direct + ambient, worldPos, uCamera.positionAndNear.xyz);
+    if (uClusterHeatmap != 0) {
+        finalRgb = mix(finalRgb, ZealClusterHeatmapColor(activeClusterLights), 0.60);
+    }
+
+    color = vec4(finalRgb, 1.0);
     pickingId = vObjectId;
 }

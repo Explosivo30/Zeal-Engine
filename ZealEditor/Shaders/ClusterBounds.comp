@@ -1,0 +1,54 @@
+#version 460 core
+
+layout(local_size_x = 16, local_size_y = 9, local_size_z = 1) in;
+
+struct ClusterAabb {
+    vec4 minPoint;
+    vec4 maxPoint;
+};
+
+layout(std430, binding = 10) writeonly buffer ZealClusterBoundsBuffer {
+    ClusterAabb uClusterBounds[];
+};
+
+uniform mat4 uInvProjection;
+uniform uvec3 uGridDims;
+uniform float uNearPlane;
+uniform float uFarPlane;
+
+vec3 ScreenNdcToView(vec2 ndc) {
+    vec4 view = uInvProjection * vec4(ndc, -1.0, 1.0);
+    return view.xyz / max(abs(view.w), 0.00001) * sign(view.w);
+}
+
+vec3 IntersectViewPlaneZ(vec3 p, float sliceDepth) {
+    float denom = max(-p.z, 0.00001);
+    return p * (sliceDepth / denom);
+}
+
+void main() {
+    uvec3 id = gl_GlobalInvocationID;
+    if (id.x >= uGridDims.x || id.y >= uGridDims.y || id.z >= uGridDims.z)
+        return;
+
+    vec2 ndcMin = (vec2(id.xy) / vec2(uGridDims.xy)) * 2.0 - 1.0;
+    vec2 ndcMax = (vec2(id.xy + uvec2(1u)) / vec2(uGridDims.xy)) * 2.0 - 1.0;
+
+    float zNear = max(uNearPlane, 0.001);
+    float zFar = max(uFarPlane, zNear + 0.01);
+    float ratio = zFar / zNear;
+    float tileNear = zNear * pow(ratio, float(id.z) / float(uGridDims.z));
+    float tileFar = zNear * pow(ratio, float(id.z + 1u) / float(uGridDims.z));
+
+    vec3 pMin = ScreenNdcToView(ndcMin);
+    vec3 pMax = ScreenNdcToView(ndcMax);
+
+    vec3 minNear = IntersectViewPlaneZ(pMin, tileNear);
+    vec3 minFar = IntersectViewPlaneZ(pMin, tileFar);
+    vec3 maxNear = IntersectViewPlaneZ(pMax, tileNear);
+    vec3 maxFar = IntersectViewPlaneZ(pMax, tileFar);
+
+    uint idx = id.x + id.y * uGridDims.x + id.z * (uGridDims.x * uGridDims.y);
+    uClusterBounds[idx].minPoint = vec4(min(min(minNear, minFar), min(maxNear, maxFar)), 0.0);
+    uClusterBounds[idx].maxPoint = vec4(max(max(minNear, minFar), max(maxNear, maxFar)), 0.0);
+}

@@ -218,6 +218,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/AssetRegistry.cpp
     EngineRuntimeZeal/Assets.cpp
     EngineRuntimeZeal/Audio.cpp
+    EngineRuntimeZeal/ClusteredLighting.cpp
     EngineRuntimeZeal/Component.cpp
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/Debug.cpp
@@ -243,11 +244,13 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ScriptFields.cpp
     EngineRuntimeZeal/ScriptRunner.cpp
     EngineRuntimeZeal/Stb.cpp
+    EngineRuntimeZeal/TextureCompression.cpp
     EngineRuntimeZeal/Transform.cpp
     EngineRuntimeZeal/UIFont.cpp
     EngineRuntimeZeal/UIRenderer.cpp
     EngineRuntimeZeal/UISerialization.cpp
     EngineRuntimeZeal/UISystem.cpp
+    EngineRuntimeZeal/ZealBoot.cpp
     EngineRuntimeZeal/ZealTime.cpp
     EngineRuntimeZeal/ComponentRegistry.cpp
 )
@@ -257,6 +260,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Assets.h
     EngineRuntimeZeal/Audio.h
     EngineRuntimeZeal/CameraView.h
+    EngineRuntimeZeal/ClusteredLighting.h
     EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/ComponentReflection.h
     EngineRuntimeZeal/Debug.h
@@ -288,6 +292,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/SceneManager.h
     EngineRuntimeZeal/ScriptFields.h
     EngineRuntimeZeal/ScriptRunner.h
+    EngineRuntimeZeal/TextureCompression.h
     EngineRuntimeZeal/Transform.h
     EngineRuntimeZeal/UIComponents.h
     EngineRuntimeZeal/UIFont.h
@@ -296,6 +301,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/UISystem.h
     EngineRuntimeZeal/Vector2.h
     EngineRuntimeZeal/Vector3.h
+    EngineRuntimeZeal/ZealBoot.h
     EngineRuntimeZeal/ZealTime.h
     EngineRuntimeZeal/ComponentRegistry.h
 )
@@ -329,7 +335,7 @@ if(WIN32)
     )
     target_link_libraries(EngineRuntimeZeal PRIVATE Shell32 Comdlg32 Ole32 User32)
 else()
-    target_link_libraries(EngineRuntimeZeal PRIVATE ${CMAKE_DL_LIBS})
+    target_link_libraries(EngineRuntimeZeal PRIVATE ${CMAKE_DL_LIBS} m)
 endif()
 
 if(MSVC)
@@ -346,6 +352,127 @@ endif()
 source_group("Source Files" FILES ${ZEAL_RUNTIME_SOURCES})
 source_group("Header Files" FILES ${ZEAL_RUNTIME_HEADERS})
 
+
+# ------------------------------------------------------------------------------
+# zeal_player_core (ImGui-free shared rendering, input, physics, and script host)
+# ------------------------------------------------------------------------------
+set(ZEAL_PLAYER_CORE_SOURCES
+    ZealEditor/ClusteredLightManager.cpp
+    ZealEditor/GpuCuller.cpp
+    ZealEditor/LiveScripts.cpp
+    ZealEditor/Physics.cpp
+    ZealEditor/Renderer.cpp
+    ZealEditor/ViewportInput.cpp
+)
+set(ZEAL_PLAYER_CORE_HEADERS
+    ZealEditor/ClusteredLightManager.h
+    ZealEditor/GpuCuller.h
+    ZealEditor/LiveScripts.h
+    ZealEditor/Physics.h
+    ZealEditor/Renderer.h
+    ZealEditor/ViewportInput.h
+)
+
+add_library(zeal_player_core STATIC
+    ${ZEAL_PLAYER_CORE_SOURCES}
+    ${ZEAL_PLAYER_CORE_HEADERS}
+)
+target_include_directories(zeal_player_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor"
+    "${ZEAL_DEPS_DIR}/GLM/include"
+    "${ZEAL_DEPS_DIR}/JSON"
+    "${ZEAL_DEPS_DIR}/STB/include"
+)
+target_compile_definitions(zeal_player_core PUBLIC
+    JPH_CROSS_PLATFORM_DETERMINISTIC
+)
+target_link_libraries(zeal_player_core PUBLIC
+    EngineRuntimeZeal
+    zeal_jolt
+    zeal_glfw
+    zeal_glew
+    OpenGL::GL
+    Threads::Threads
+)
+if(WIN32)
+    target_compile_definitions(zeal_player_core PRIVATE
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(zeal_player_core PRIVATE Shell32)
+else()
+    target_link_libraries(zeal_player_core PRIVATE ${CMAKE_DL_LIBS})
+endif()
+if(MSVC)
+    target_compile_options(zeal_player_core PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(zeal_player_core PRIVATE -Wall -Wextra)
+endif()
+set_target_properties(zeal_player_core PROPERTIES FOLDER "Runtime")
+source_group("Source Files" FILES ${ZEAL_PLAYER_CORE_SOURCES})
+source_group("Header Files" FILES ${ZEAL_PLAYER_CORE_HEADERS})
+
+# ------------------------------------------------------------------------------
+# ZealPlayer (Standalone Game Executable — Zero ImGui / Zero Editor Code)
+# ------------------------------------------------------------------------------
+set(ZEAL_PLAYER_SOURCES
+    ZealPlayer/Main.cpp
+    ZealPlayer/PlayerApp.cpp
+)
+set(ZEAL_PLAYER_HEADERS
+    ZealPlayer/PlayerApp.h
+)
+
+add_executable(ZealPlayer
+    ${ZEAL_PLAYER_SOURCES}
+    ${ZEAL_PLAYER_HEADERS}
+)
+target_link_libraries(ZealPlayer PRIVATE
+    zeal_player_core
+    EngineRuntimeZeal
+)
+if(WIN32)
+    target_compile_definitions(ZealPlayer PRIVATE
+        _WIN32_WINNT=0x0A00
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _CONSOLE
+    )
+    target_link_libraries(ZealPlayer PRIVATE User32 Gdi32 Shell32)
+else()
+    target_link_libraries(ZealPlayer PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(ZealPlayer PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN"
+    )
+endif()
+if(MSVC)
+    target_compile_options(ZealPlayer PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(ZealPlayer PRIVATE -Wall -Wextra)
+endif()
+set_target_properties(ZealPlayer PROPERTIES
+    FOLDER "Runtime"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ZealPlayer>"
+)
+source_group("Source Files" FILES ${ZEAL_PLAYER_SOURCES})
+source_group("Header Files" FILES ${ZEAL_PLAYER_HEADERS})
+
+add_custom_command(TARGET ZealPlayer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Shaders"
+        "$<TARGET_FILE_DIR:ZealPlayer>/Shaders"
+    COMMENT "Copying shaders for ZealPlayer..."
+)
+if(WIN32)
+    add_custom_command(TARGET ZealPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/glew32.dll"
+            "$<TARGET_FILE_DIR:ZealPlayer>/glew32.dll"
+        COMMENT "Copying glew32.dll for ZealPlayer..."
+    )
+endif()
 
 # ------------------------------------------------------------------------------
 # ZealEditor (Main 3D Editor Application)
@@ -368,7 +495,8 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/EditCommand.cpp
     ZealEditor/Editor.cpp
     ZealEditor/EditorSelection.cpp
-    ZealEditor/GpuCuller.cpp
+    ZealEditor/GamePackager.cpp
+    ZealEditor/Panels/BuildGameDialog.cpp
     ZealEditor/Panels/ConsolePanel.cpp
     ZealEditor/Panels/HierarchyPanel.cpp
     ZealEditor/Panels/HistoryPanel.cpp
@@ -381,14 +509,10 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Panels/SceneSettingsPanel.cpp
     ZealEditor/Panels/ViewportPanel.cpp
     ZealEditor/LightManager.cpp
-    ZealEditor/LiveScripts.cpp
-    ZealEditor/Physics.cpp
     ZealEditor/Project.cpp
-    ZealEditor/Renderer.cpp
     ZealEditor/ScriptInspector.cpp
     ZealEditor/Source.cpp
     ZealEditor/UIEditorActions.cpp
-    ZealEditor/ViewportInput.cpp
     ${ZEAL_EDITOR_SCRIPTS}
 )
 
@@ -408,23 +532,22 @@ set(ZEAL_EDITOR_HEADERS
     ZealEditor/Editor.h
     ZealEditor/EditorPreferences.h
     ZealEditor/EditorSelection.h
-    ZealEditor/GpuCuller.h
+    ZealEditor/GamePackager.h
+    ZealEditor/Panels/BuildGameDialog.h
     ZealEditor/Panels/EditorPanel.h
     ZealEditor/Panels/EditorPanelHelpers.h
     ZealEditor/LightManager.h
-    ZealEditor/LiveScripts.h
-    ZealEditor/Physics.h
     ZealEditor/Project.h
     ZealEditor/RebelUI.h
-    ZealEditor/Renderer.h
     ZealEditor/ScriptInspector.h
     ZealEditor/UIEditorActions.h
-    ZealEditor/ViewportInput.h
 )
 
 set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/BloomBlur.frag
     ZealEditor/Shaders/BloomExtract.frag
+    ZealEditor/Shaders/ClusterBounds.comp
+    ZealEditor/Shaders/ClusterCullLights.comp
     ZealEditor/Shaders/Color.glsl
     ZealEditor/Shaders/Decal.frag
     ZealEditor/Shaders/Decal.vert
@@ -461,6 +584,7 @@ set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/StylizedToon.frag
     ZealEditor/Shaders/Unlit.frag
     ZealEditor/Shaders/ZealCamera.glsl
+    ZealEditor/Shaders/ZealFog.glsl
     ZealEditor/Shaders/ZealLighting.glsl
     ZealEditor/Shaders/ZealProbes.glsl
 )
@@ -488,6 +612,7 @@ target_compile_definitions(ZealEditor PRIVATE
 )
 
 target_link_libraries(ZealEditor PRIVATE
+    zeal_player_core
     EngineRuntimeZeal
     zeal_imgui
     zeal_jolt
@@ -507,6 +632,10 @@ if(WIN32)
     target_link_libraries(ZealEditor PRIVATE Ws2_32 User32 Gdi32 Shell32)
 else()
     target_link_libraries(ZealEditor PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(ZealEditor PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN"
+    )
 endif()
 
 if(MSVC)
@@ -568,6 +697,8 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/NavMeshTests.cpp
     ZealTests/ImpostorTests.cpp
     ZealTests/GpuCullingTests.cpp
+    ZealTests/RenderV2Tests.cpp
+    ZealTests/PlayerBuildTests.cpp
     ZealEditor/ActionRegistry.cpp
     ZealEditor/AssetOperations.cpp
     ZealEditor/CollabClient.cpp
@@ -577,6 +708,7 @@ set(ZEAL_TESTS_SOURCES
     ZealEditor/CollabServer.cpp
     ZealEditor/EditCommand.cpp
     ZealEditor/EditorSelection.cpp
+    ZealEditor/GamePackager.cpp
     ZealEditor/LiveScripts.cpp
     ZealEditor/Physics.cpp
     ZealEditor/Project.cpp
@@ -619,6 +751,10 @@ if(WIN32)
     )
 else()
     target_link_libraries(ZealTests PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(ZealTests PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN"
+    )
 endif()
 
 if(MSVC)

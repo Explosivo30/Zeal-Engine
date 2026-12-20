@@ -1,8 +1,11 @@
 #version 460 core
 #include "Color.glsl"
+#include "ZealCamera.glsl"
 #include "ZealProbes.glsl"
+#include "ZealFog.glsl"
 
 in vec2 vUV;
+in vec3 vWorldPos;
 flat in vec4 vTint;
 flat in float vLodFade;
 flat in uint vObjectId;
@@ -28,6 +31,7 @@ void main() {
 
     vec3 base = albedoSample.rgb * SRGBToLinear(vTint.rgb);
     vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
-    color = vec4(base + emissive, alpha);
+    vec3 finalRgb = ZealApplyAtmosphericFog(base + emissive, vWorldPos, uCamera.positionAndNear.xyz);
+    color = vec4(finalRgb, alpha);
     pickingId = vObjectId;
 }

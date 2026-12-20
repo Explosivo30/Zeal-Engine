@@ -47,6 +47,32 @@ GLuint UploadTexture(int w, int h, const unsigned char* pixels,bool sRGB) {
     glTexImage2D(GL_TEXTURE_2D,0,sRGB?GL_SRGB8_ALPHA8:GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
     glGenerateMipmap(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D,0); return id;
 }
+GLuint UploadCompressedKtx2(const Ktx2Texture& ktx, bool sRGB) {
+    GLenum glFmt = GL_COMPRESSED_RGBA_BPTC_UNORM;
+    if (ktx.format == CompressedFormat::BC1)
+        glFmt = (sRGB && ktx.sRGB) ? GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT : GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+    else if (ktx.format == CompressedFormat::BC5)
+        glFmt = GL_COMPRESSED_RG_RGTC2;
+    else
+        glFmt = (sRGB && ktx.sRGB) ? GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM : GL_COMPRESSED_RGBA_BPTC_UNORM;
+
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, ktx.mips.size() > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(std::max<std::size_t>(ktx.mips.size(), 1u) - 1u));
+    for (std::size_t m = 0; m < ktx.mips.size(); ++m) {
+        const Ktx2MipLevel& mip = ktx.mips[m];
+        glCompressedTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(m), glFmt,
+            mip.width, mip.height, 0, static_cast<GLsizei>(mip.data.size()), mip.data.data());
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return id;
+}
 }
 std::vector<Vertex> ReadOBJ(const std::filesystem::path& path,NormalsMode mode,const std::atomic_bool* cancel) {
     std::ifstream in(path);
@@ -478,6 +504,61 @@ void AssetManager::ReloadTexture(const std::string& key)
         }
         failedTextures.erase(cacheKey);
     }
+    textureInfo.erase(resolved);
+}
+
+bool AssetManager::IsTextureBC5(const std::string& key)
+{
+    if (key.empty())
+        return false;
+    const std::optional<Ktx2HeaderInfo> info = GetTextureInfo(key);
+    return info.has_value() && info->format == CompressedFormat::BC5;
+}
+
+std::optional<Ktx2HeaderInfo> AssetManager::GetTextureInfo(const std::string& key)
+{
+    if (key.empty())
+        return std::nullopt;
+    const std::string resolved = ResolveKey(key);
+    if (resolved.empty())
+        return std::nullopt;
+    const std::unordered_map<std::string, Ktx2HeaderInfo>::const_iterator it = textureInfo.find(resolved);
+    if (it != textureInfo.end())
+        return it->second;
+
+    try
+    {
+        const std::filesystem::path fullPath = Path(resolved);
+        const std::string ext = Lower(fullPath.extension().string());
+        if (ext == ".ktx2")
+        {
+            const std::optional<Ktx2HeaderInfo> probed = ProbeKtx2Header(fullPath);
+            if (probed)
+            {
+                textureInfo.emplace(resolved, *probed);
+                return probed;
+            }
+            return std::nullopt;
+        }
+        int w = 0, h = 0, ch = 0;
+        if (stbi_info(fullPath.string().c_str(), &w, &h, &ch) && w > 0 && h > 0)
+        {
+            Ktx2HeaderInfo info;
+            info.format = CompressedFormat::None;
+            info.sRGB = true;
+            info.width = w;
+            info.height = h;
+            info.mipCount = 1 + static_cast<int>(std::floor(std::log2(static_cast<double>(std::max(w, h)))));
+            // Full RGBA8 mip chain consumes ~4/3 of mip 0 size
+            info.vramBytes = static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u * 4u / 3u;
+            textureInfo.emplace(resolved, info);
+            return info;
+        }
+    }
+    catch (...)
+    {
+    }
+    return std::nullopt;
 }
 
 GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
@@ -489,8 +570,24 @@ GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     if (found != textures.end()) return found->second;
     if (!failedTextures.count(cacheKey)) {
         try {
+            const std::filesystem::path fullPath = Path(resolved);
+            if (Lower(fullPath.extension().string()) == ".ktx2") {
+                const std::optional<Ktx2Texture> ktx = LoadKtx2(fullPath);
+                if (!ktx) throw std::runtime_error("Could not load KTX2 texture: " + resolved);
+                const GLuint id = UploadCompressedKtx2(*ktx, sRGB);
+                Ktx2HeaderInfo info;
+                info.format = ktx->format;
+                info.sRGB = ktx->sRGB;
+                info.width = ktx->width;
+                info.height = ktx->height;
+                info.mipCount = static_cast<int>(ktx->mips.size());
+                info.vramBytes = ktx->TotalByteSize();
+                textureInfo[resolved] = info;
+                textures.emplace(cacheKey, id);
+                return id;
+            }
             int w=0,h=0,channels=0;
-            const std::string path = Path(resolved).string();
+            const std::string path = fullPath.string();
             unsigned char* pixels=stbi_load(path.c_str(),&w,&h,&channels,STBI_rgb_alpha);
             if (!pixels) throw std::runtime_error("Could not load texture: "+resolved);
             const GLuint id=UploadTexture(w,h,pixels,sRGB); stbi_image_free(pixels);
@@ -559,7 +656,7 @@ void AssetManager::Scan() {
         const std::string ext=Lower(entry.path().extension().string());
         AssetKind kind;
         if (ext == ".obj" || ext == ".glb" || ext == ".gltf") kind = AssetKind::Mesh;
-        else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp") kind = AssetKind::Texture;
+        else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".ktx2") kind = AssetKind::Texture;
         else if (ext == ".zealmat") kind = AssetKind::Material;
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;

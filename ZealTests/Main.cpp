@@ -54,6 +54,8 @@ void RunPrefabTests(const std::filesystem::path& tempRoot);
 void RunNavMeshTests(const std::filesystem::path& tempRoot);
 void RunImpostorTests(const std::filesystem::path& tempRoot);
 void RunGpuCullingTests();
+void RunRenderV2Tests(const std::filesystem::path& tempRoot);
+void RunPlayerBuildTests(const std::filesystem::path& tempRoot);
 
 namespace {
 
@@ -2003,7 +2005,9 @@ int main() {
         {"Linked Prefabs (GUID, Overrides, Apply/Revert/Unpack & Nested)", [&] { RunPrefabTests(tempRoot / "linked_prefabs"); }},
         {"3D Navigation (Recast/Detour Bake, Paths, Crowd Avoidance & TimeChannels)", [&] { RunNavMeshTests(tempRoot / "navmesh"); }},
         {"Octahedral Impostors (Projection, 3-View Blend, Dilation, TGA & Metadata)", [&] { RunImpostorTests(tempRoot / "impostor"); }},
-        {"GPU-Driven Culling (std430 Layouts, Frustum Planes & Hi-Z Projection)", [&] { RunGpuCullingTests(); }}
+        {"GPU-Driven Culling (std430 Layouts, Frustum Planes & Hi-Z Projection)", [&] { RunGpuCullingTests(); }},
+        {"Render v2 (Clustered Forward+, BC1/BC5/BC7 KTX2 & Atmospheric Fog)", [&] { RunRenderV2Tests(tempRoot / "render_v2"); }},
+        {"ZealPlayer & Build Game (ZealBoot/ZealApp/BuildSpec, Packager & Notices)", [&] { RunPlayerBuildTests(tempRoot / "player_build"); }}
     };
 
     int passed = 0;

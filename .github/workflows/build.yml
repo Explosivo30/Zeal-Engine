@@ -1,0 +1,80 @@
+name: Zeal Engine Build & Test (Win64 + Linux64)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Visual Studio 2022 x64)
+        run: cmake -S . -B build/win64 -G "Visual Studio 17 2022" -A x64
+
+      - name: Build EngineRuntimeZeal, ZealEditor, ZealPlayer, ZealTests
+        run: cmake --build build/win64 --config Release --target EngineRuntimeZeal ZealEditor ZealPlayer ZealTests --parallel
+
+      - name: Run ZealTests
+        run: ctest --test-dir build/win64 -C Release --output-on-failure
+
+      - name: Stage Windows x64 Player Template
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path Templates/win-x64 | Out-Null
+          Copy-Item build/win64/bin/Release/ZealPlayer.exe Templates/win-x64/
+          Copy-Item build/win64/bin/Release/EngineRuntimeZeal.dll Templates/win-x64/
+          Copy-Item build/win64/bin/Release/glew32.dll Templates/win-x64/
+
+      - name: Upload Windows x64 Template
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZealPlayer-win-x64
+          path: Templates/win-x64/
+
+  linux-x64:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Graphics, Windowing & Audio Dev Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build g++ \
+            libgl1-mesa-dev libglew-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libasound2-dev binutils
+
+      - name: Configure CMake (Linux x64 Release)
+        run: cmake -S . -B build/linux64 -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build EngineRuntimeZeal, ZealPlayer, ZealTests
+        run: cmake --build build/linux64 --target EngineRuntimeZeal ZealPlayer ZealTests --parallel
+
+      - name: Verify Steam Runtime RPATH ($ORIGIN) and Zero-ImGui Linkage
+        run: |
+          readelf -d build/linux64/bin/ZealPlayer | grep -E "RUNPATH|RPATH" | grep '\$ORIGIN'
+          ! nm -C build/linux64/bin/ZealPlayer 2>/dev/null | grep -i "ImGui::"
+
+      - name: Run ZealTests
+        run: ctest --test-dir build/linux64 --output-on-failure
+
+      - name: Stage Linux x64 Player Template
+        run: |
+          mkdir -p Templates/linux-x64
+          cp build/linux64/bin/ZealPlayer Templates/linux-x64/
+          cp build/linux64/bin/libEngineRuntimeZeal.so Templates/linux-x64/
+          chmod +x Templates/linux-x64/ZealPlayer
+
+      - name: Upload Linux x64 Template
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZealPlayer-linux-x64
+          path: Templates/linux-x64/

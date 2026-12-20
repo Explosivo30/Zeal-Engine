@@ -1,0 +1,124 @@
+#pragma once
+
+#include "../EngineRuntimeZeal/Animation.h"
+#include "../EngineRuntimeZeal/Assets.h"
+#include "../EngineRuntimeZeal/Audio.h"
+#include "../EngineRuntimeZeal/InputState.h"
+#include "../EngineRuntimeZeal/NavMeshWorld.h"
+#include "../EngineRuntimeZeal/Particles.h"
+#include "../EngineRuntimeZeal/PhysicsWorld.h"
+#include "../EngineRuntimeZeal/SaveSystem.h"
+#include "../EngineRuntimeZeal/Scene.h"
+#include "../EngineRuntimeZeal/ScriptRunner.h"
+#include "../EngineRuntimeZeal/UISystem.h"
+#include "../EngineRuntimeZeal/ZealBoot.h"
+
+#include "LiveScripts.h"
+#include "Physics.h"
+#include "Renderer.h"
+#include "ViewportInput.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+struct GLFWwindow;
+
+struct PlayerLaunchOptions {
+    std::filesystem::path gameRoot;
+    std::filesystem::path overrideScene;
+    std::filesystem::path screenshotPath;
+    bool smokeTest = false;
+    int smokeFrames = 3;
+};
+
+// Standalone game host linking only EngineRuntimeZeal and core subsystems (zero ImGui/Editor).
+class PlayerApp {
+public:
+    explicit PlayerApp(PlayerLaunchOptions options);
+    ~PlayerApp();
+
+    PlayerApp(const PlayerApp&) = delete;
+    PlayerApp& operator=(const PlayerApp&) = delete;
+
+    int Run();
+
+private:
+    void ResolvePathsAndManifests();
+    void InitWindowAndOpenGL();
+    void LoadOptionalGameModule();
+    void LoadInitialScene();
+    void SetupActiveScene();
+    void TearDownRuntimeBindings();
+
+    void TickSimulation(float dt);
+    void UpdateInputAndCamera(float dt, int fbWidth, int fbHeight);
+    void UpdateUI(int fbWidth, int fbHeight);
+    void UpdateParticles(float dt);
+    void ToggleFullscreen();
+    void ToggleFlashlight();
+    void CapturePlayerMouse();
+    void ReleasePlayerMouse();
+    void SyncCursorLock();
+
+    static void OnSceneLoaded(void* userData);
+
+    PlayerLaunchOptions options;
+    std::filesystem::path gameRoot;
+    std::filesystem::path shaderHostRoot;
+
+    Zeal::ZealApp appMeta;
+    Zeal::ZealBoot bootConfig;
+
+    GLFWwindow* window = nullptr;
+    bool glfwInitialized = false;
+    bool isFullscreen = false;
+    int windowedX = 100;
+    int windowedY = 100;
+    int windowedWidth = 1280;
+    int windowedHeight = 720;
+
+    std::unique_ptr<AssetManager> assets;
+    std::unique_ptr<Renderer> renderer;
+    std::unique_ptr<SaveStore> saveStore;
+    std::unique_ptr<PlayerController> playerController;
+
+    Scene scene;
+    EditorCamera camera;
+    std::uint32_t activeCameraId = 0;
+
+    LiveScripts liveScripts;
+    ScriptRunner scriptRunner;
+    PhysicsWorld physicsWorld;
+    AudioEngine audioEngine;
+    NavMeshWorld navMeshWorld;
+    UISystem uiSystem;
+
+    std::unordered_map<std::uint32_t, AnimatorInstance> animators;
+    std::unordered_map<std::uint32_t, std::vector<glm::mat4>> skinPalettes;
+    std::unordered_map<std::uint32_t, ParticleSystemRuntime> particleRuntimes;
+    std::vector<ParticleRenderBatch> particleBatches;
+
+    GlfwInputReader inputReader;
+    InputState scriptInput;
+    PlayerInput playerInput;
+    float physicsAccumulator = 0.0f;
+
+    bool playerMouseCaptured = false;
+    bool rawMouseReady = false;
+    bool scriptCursorLocked = false;
+    double lastMouseX = 0.0;
+    double lastMouseY = 0.0;
+
+    bool prevLeftMouseDown = false;
+    bool prevAltEnterDown = false;
+    bool prevFlashlightDown = false;
+    bool prevJumpDown = false;
+    bool prevNavUp = false;
+    bool prevNavDown = false;
+    bool prevNavLeft = false;
+    bool prevNavRight = false;
+    bool prevNavSubmit = false;
+};

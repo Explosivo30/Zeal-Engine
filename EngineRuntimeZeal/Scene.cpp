@@ -1017,7 +1017,19 @@ Json EncodeSceneData(const Scene& scene)
             { "position", Vec(scene.lighting.position) },
             { "background", Vec(scene.lighting.background) },
             { "ambientColor", Vec(scene.lighting.ambientColor) },
-            { "ambientIntensity", scene.lighting.ambientIntensity }
+            { "ambientIntensity", scene.lighting.ambientIntensity },
+            { "fog", {
+                { "enabled", scene.lighting.fog.enabled },
+                { "color", Vec(scene.lighting.fog.color) },
+                { "sunScatterColor", Vec(scene.lighting.fog.sunScatterColor) },
+                { "density", scene.lighting.fog.density },
+                { "startDistance", scene.lighting.fog.startDistance },
+                { "heightFalloff", scene.lighting.fog.heightFalloff },
+                { "baseHeight", scene.lighting.fog.baseHeight },
+                { "maxOpacity", scene.lighting.fog.maxOpacity },
+                { "sunScatterIntensity", scene.lighting.fog.sunScatterIntensity },
+                { "skyFogBlend", scene.lighting.fog.skyFogBlend }
+            }}
         }},
         { "editorView", {
             { "showGrid", scene.view.showGrid },
@@ -1661,6 +1673,21 @@ Scene Scene::FromJsonString(const std::string& text)
             0.0f,
             1000.0f
         );
+
+        if (l.contains("fog") && l.at("fog").is_object())
+        {
+            const Json& f = l.at("fog");
+            scene.lighting.fog.enabled = f.value("enabled", scene.lighting.fog.enabled);
+            if (f.contains("color")) scene.lighting.fog.color = ReadVec(f.at("color"));
+            if (f.contains("sunScatterColor")) scene.lighting.fog.sunScatterColor = ReadVec(f.at("sunScatterColor"));
+            scene.lighting.fog.density = Number(f, "density", scene.lighting.fog.density, 0.0f, 2.0f);
+            scene.lighting.fog.startDistance = Number(f, "startDistance", scene.lighting.fog.startDistance, 0.0f, 1000.0f);
+            scene.lighting.fog.heightFalloff = Number(f, "heightFalloff", scene.lighting.fog.heightFalloff, 0.0f, 4.0f);
+            scene.lighting.fog.baseHeight = Number(f, "baseHeight", scene.lighting.fog.baseHeight, -1000.0f, 1000.0f);
+            scene.lighting.fog.maxOpacity = Number(f, "maxOpacity", scene.lighting.fog.maxOpacity, 0.0f, 1.0f);
+            scene.lighting.fog.sunScatterIntensity = Number(f, "sunScatterIntensity", scene.lighting.fog.sunScatterIntensity, 0.0f, 4.0f);
+            scene.lighting.fog.skyFogBlend = Number(f, "skyFogBlend", scene.lighting.fog.skyFogBlend, 0.0f, 1.0f);
+        }
 
         for (int i = 0; i < 3; ++i)
         {

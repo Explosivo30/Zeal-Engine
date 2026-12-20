@@ -291,10 +291,73 @@ void main() {
             " vis=" + std::to_string(cullStats.visibleGeometry) + ").");
     }
 
+    // Verify GPU hardware decoding of our BC7 & BC5 KTX2 compressed textures + Clustered Forward+ (64 lights) + Atmospheric Fog
+    {
+        std::vector<std::uint8_t> solidColor(16 * 16 * 4, 0);
+        for (int i = 0; i < 16 * 16; ++i) {
+            solidColor[i * 4 + 0] = 200;
+            solidColor[i * 4 + 1] = 100;
+            solidColor[i * 4 + 2] = 50;
+            solidColor[i * 4 + 3] = 220;
+        }
+        const Ktx2Texture bc7Tex = CompressRgbaToKtx2(solidColor.data(), 16, 16, CompressedFormat::BC7, false, true);
+        const Ktx2Texture bc5Tex = CompressRgbaToKtx2(solidColor.data(), 16, 16, CompressedFormat::BC5, false, true);
+        if (!SaveKtx2(bc7Tex, impTempDir / "Assets/probe_bc7.ktx2") ||
+            !SaveKtx2(bc5Tex, impTempDir / "Assets/probe_bc5.ktx2")) {
+            throw std::runtime_error("Failed to write KTX2 probe files.");
+        }
+        probeAssets.Scan();
+        const GLuint glBc7 = probeAssets.GetTexture("Assets/probe_bc7.ktx2", false);
+        const GLuint glBc5 = probeAssets.GetTexture("Assets/probe_bc5.ktx2", false);
+        if (glBc7 == 0 || glBc5 == 0 || !probeAssets.IsTextureBC5("Assets/probe_bc5.ktx2")) {
+            throw std::runtime_error("Failed to upload compressed BC7/BC5 KTX2 textures to GPU.");
+        }
+        std::vector<std::uint8_t> gpuDecoded(16 * 16 * 4, 0);
+        glGetTextureImage(glBc7, 0, GL_RGBA, GL_UNSIGNED_BYTE, static_cast<GLsizei>(gpuDecoded.size()), gpuDecoded.data());
+        if (std::abs(static_cast<int>(gpuDecoded[0]) - 200) > 6 ||
+            std::abs(static_cast<int>(gpuDecoded[1]) - 100) > 6 ||
+            std::abs(static_cast<int>(gpuDecoded[2]) - 50) > 6 ||
+            std::abs(static_cast<int>(gpuDecoded[3]) - 220) > 6) {
+            throw std::runtime_error("GPU hardware BC7 Mode 6 decode mismatch.");
+        }
+
+        Scene clusterFogScene;
+        clusterFogScene.lighting.fog.enabled = true;
+        clusterFogScene.lighting.fog.density = 0.025f;
+        clusterFogScene.lighting.fog.heightFalloff = 0.10f;
+        GameObject floorObj;
+        floorObj.name = "ClusterFloor";
+        floorObj.mesh = "builtin:cube";
+        floorObj.texture = "Assets/probe_bc7.ktx2";
+        floorObj.transform.scale = { 40.0f, 0.2f, 40.0f };
+        clusterFogScene.Add(floorObj);
+        for (int i = 0; i < 64; ++i) {
+            GameObject lightObj;
+            lightObj.name = "PointLight_" + std::to_string(i);
+            lightObj.mesh.clear();
+            lightObj.transform.position = { (i % 8 - 3.5f) * 4.0f, 1.5f, (i / 8 - 3.5f) * 4.0f };
+            LightComponent l;
+            l.type = LightType::Point;
+            l.color = { 0.8f, 0.5f, 0.9f };
+            l.intensity = 3.0f;
+            l.range = 8.0f;
+            lightObj.light = l;
+            clusterFogScene.Add(lightObj);
+        }
+        const bool prevClustered = renderer.clusteredForwardEnabled;
+        renderer.clusteredForwardEnabled = true;
+        renderer.Draw(clusterFogScene, probeAssets, probeCam, 0, false);
+        glFinish();
+        renderer.clusteredForwardEnabled = prevClustered;
+        if (glGetError() != GL_NO_ERROR) {
+            throw std::runtime_error("Clustered Forward+ (64 lights) / Atmospheric Fog GPU probe failed.");
+        }
+    }
+
     std::cout << "PASS: OpenGL " << caps.majorVersion << "." << caps.minorVersion
-              << " Core, DSA, SSBO, Compute Shader GLSL 460, Octahedral Impostor & GPU-Driven Culling (sub="
+              << " Core, DSA, SSBO, Compute Shader GLSL 460, Impostors, GPU Culling (sub="
               << cullStats.submitted << ", frust=" << cullStats.frustumCulled << ", Hi-Z=" << cullStats.hiZCulled
-              << ", vis=" << cullStats.visibleGeometry << ") (" << caps.renderer << ").\n";
+              << ", vis=" << cullStats.visibleGeometry << "), Clustered F+ (64 lights), BC7/BC5 KTX2 & Fog (" << caps.renderer << ").\n";
 }
 
 } // namespace

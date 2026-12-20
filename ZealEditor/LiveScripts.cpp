@@ -193,19 +193,23 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
     }
 }
 
-void LiveScripts::Load(const fs::path& libraryPath) {
+void LiveScripts::Load(const fs::path& libraryPath, bool deleteParentOnUnload) {
     struct LoadedModule {
         Zeal::Platform::DynamicLibrary library;
         fs::path tempFolder;
+        bool ownTempFolder = true;
         ~LoadedModule() {
             library.Unload();
-            std::error_code ignored;
-            fs::remove_all(tempFolder, ignored);
+            if (ownTempFolder && !tempFolder.empty()) {
+                std::error_code ignored;
+                fs::remove_all(tempFolder, ignored);
+            }
         }
     };
 
     std::shared_ptr<LoadedModule> loaded = std::make_shared<LoadedModule>();
-    loaded->tempFolder = libraryPath.parent_path();
+    loaded->tempFolder = deleteParentOnUnload ? libraryPath.parent_path() : fs::path{};
+    loaded->ownTempFolder = deleteParentOnUnload;
 
     std::string error;
     if (!loaded->library.Load(libraryPath, &error)) {

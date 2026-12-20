@@ -1,5 +1,6 @@
 #include "ImpostorBaker.h"
 #include "Assets.h"
+#include "TextureCompression.h"
 
 #include <GL/glew.h>
 #include <gtc/matrix_transform.hpp>
@@ -198,6 +199,7 @@ bool ImpostorBaker::Bake(const GpuMesh& gpuMesh,
                 bakeShader.SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
                 bakeShader.SetFloat("uNormalScale", mat.normalScale);
                 bakeShader.SetInt("uHasNormalMap", mat.normalMap.empty() ? 0 : 1);
+                bakeShader.SetInt("uNormalMapIsBC5", (!mat.normalMap.empty() && assets.IsTextureBC5(mat.normalMap)) ? 1 : 0);
 
                 glActiveTexture(GL_TEXTURE0);
                 glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
@@ -238,14 +240,27 @@ bool ImpostorBaker::Bake(const GpuMesh& gpuMesh,
 
     const std::string resolvedMeshKey = (meshKey == "builtin:cube") ? meshKey : assets.ResolveKey(meshKey);
     const std::string stem = ImpostorStemForMesh(resolvedMeshKey);
-    const std::string albedoRelKey = "Assets/Impostors/" + stem + "_albedo.tga";
-    const std::string normalDepthRelKey = "Assets/Impostors/" + stem + "_normaldepth.tga";
+    const std::string ext = settings.compressKtx2 ? ".ktx2" : ".tga";
+    const std::string albedoRelKey = "Assets/Impostors/" + stem + "_albedo" + ext;
+    const std::string normalDepthRelKey = "Assets/Impostors/" + stem + "_normaldepth" + ext;
     const std::filesystem::path metaPath = ImpostorMetadataPathForMesh(assets.Root(), resolvedMeshKey);
 
-    if (!WriteRgbaTga(assets.Root() / albedoRelKey, atlasSize, atlasSize, albedoPixels))
-        return false;
-    if (!WriteRgbaTga(assets.Root() / normalDepthRelKey, atlasSize, atlasSize, normalDepthPixels))
-        return false;
+    if (settings.compressKtx2)
+    {
+        const Ktx2Texture albedoKtx = CompressRgbaToKtx2(albedoPixels.data(), atlasSize, atlasSize, CompressedFormat::BC7, true, true);
+        const Ktx2Texture normalKtx = CompressRgbaToKtx2(normalDepthPixels.data(), atlasSize, atlasSize, CompressedFormat::BC7, false, true);
+        if (!SaveKtx2(albedoKtx, assets.Root() / albedoRelKey))
+            return false;
+        if (!SaveKtx2(normalKtx, assets.Root() / normalDepthRelKey))
+            return false;
+    }
+    else
+    {
+        if (!WriteRgbaTga(assets.Root() / albedoRelKey, atlasSize, atlasSize, albedoPixels))
+            return false;
+        if (!WriteRgbaTga(assets.Root() / normalDepthRelKey, atlasSize, atlasSize, normalDepthPixels))
+            return false;
+    }
 
     ImpostorAsset result;
     result.sourceMeshKey = resolvedMeshKey;

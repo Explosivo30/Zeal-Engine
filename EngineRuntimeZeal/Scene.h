@@ -157,11 +157,33 @@ struct GameObject {
     std::optional<PrefabInstanceData> prefab;
 };
 
+struct SceneFog {
+    bool enabled = false;
+    glm::vec3 color{ 0.60f, 0.70f, 0.84f };
+    glm::vec3 sunScatterColor{ 1.0f, 0.88f, 0.68f };
+    float density = 0.014f;
+    float startDistance = 12.0f;
+    float heightFalloff = 0.08f;
+    float baseHeight = 0.0f;
+    float maxOpacity = 0.92f;
+    float sunScatterIntensity = 0.45f;
+    float skyFogBlend = 0.65f;
+
+    bool operator==(const SceneFog& o) const {
+        return enabled == o.enabled && color == o.color && sunScatterColor == o.sunScatterColor &&
+               density == o.density && startDistance == o.startDistance && heightFalloff == o.heightFalloff &&
+               baseHeight == o.baseHeight && maxOpacity == o.maxOpacity &&
+               sunScatterIntensity == o.sunScatterIntensity && skyFogBlend == o.skyFogBlend;
+    }
+    bool operator!=(const SceneFog& o) const { return !(*this == o); }
+};
+
 struct SceneLighting {
     glm::vec3 position{0.f,0.f,1.f};
     glm::vec3 background{.055f,.075f,.105f};
     glm::vec3 ambientColor{.93f,.97f,1.f};
     float ambientIntensity=.18f;
+    SceneFog fog;
 };
 
 struct DayNightCycle {

@@ -3,6 +3,7 @@
 #include "ZealCamera.glsl"
 #include "ZealLighting.glsl"
 #include "ZealProbes.glsl"
+#include "ZealFog.glsl"
 
 in vec2 vUV;
 in vec3 vNormal;
@@ -22,6 +23,7 @@ uniform float uEmissiveIntensity;
 uniform float uNormalScale;
 uniform float uAlphaCutoff;
 uniform int uHasNormalMap;
+uniform int uNormalMapIsBC5;
 uniform int uToonSteps;
 uniform float uToonSmoothness;
 uniform vec3 uRimColor;
@@ -45,21 +47,36 @@ void main() {
 
     vec3 N = normalize(vNormal);
     if (uHasNormalMap != 0) {
-        vec3 mapN = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
-        mapN.xy *= uNormalScale;
+        vec3 mapN = ZealDecodeNormal(uNormalMap, vUV, uNormalMapIsBC5, uNormalScale);
         N = normalize(vTBN * mapN);
     }
     if (!gl_FrontFacing) N = -N;
 
     vec3 direct = vec3(0.0);
     float viewDepth = -(uCamera.view * vec4(vWorldPos, 1.0)).z;
+    uint activeClusterLights = 0u;
 
-    for (int i = 0; i < uLightCount; ++i) {
-        vec3 L; vec3 rad;
-        ZealComputeLightVector(uLights[i], vWorldPos, L, rad);
-        int lType = int(uLights[i].positionAndType.w + 0.5);
-        float shadow = ZealEvalShadowFactor(i, lType, vWorldPos, N, L, viewDepth);
-        direct += ZealEvalToonLight(uLights[i], vWorldPos, N, albedo, uToonSteps, uToonSmoothness) * shadow;
+    if (uClusteredEnabled != 0) {
+        uint cIdx = ZealComputeClusterIndex(gl_FragCoord.xy, uCamera.viewportAndJitter.xy, viewDepth, uCamera.positionAndNear.w);
+        uvec2 slice = uClusterGrid[cIdx];
+        activeClusterLights = slice.y;
+        for (uint k = 0u; k < slice.y; ++k) {
+            int i = int(uClusterLightIndices[slice.x + k]);
+            vec3 L; vec3 rad;
+            ZealComputeLightVector(uLights[i], vWorldPos, L, rad);
+            int lType = int(uLights[i].positionAndType.w + 0.5);
+            float shadow = ZealEvalShadowFactor(i, lType, vWorldPos, N, L, viewDepth);
+            direct += ZealEvalToonLight(uLights[i], vWorldPos, N, albedo, uToonSteps, uToonSmoothness) * shadow;
+        }
+    } else {
+        activeClusterLights = uint(max(uLightCount, 0));
+        for (int i = 0; i < uLightCount; ++i) {
+            vec3 L; vec3 rad;
+            ZealComputeLightVector(uLights[i], vWorldPos, L, rad);
+            int lType = int(uLights[i].positionAndType.w + 0.5);
+            float shadow = ZealEvalShadowFactor(i, lType, vWorldPos, N, L, viewDepth);
+            direct += ZealEvalToonLight(uLights[i], vWorldPos, N, albedo, uToonSteps, uToonSmoothness) * shadow;
+        }
     }
 
     vec3 V = normalize(uCamera.positionAndNear.xyz - vWorldPos);
@@ -70,6 +87,11 @@ void main() {
     vec3 ambient = ZealEvaluationAmbient(N, albedo, ssao, uAmbientSky, uAmbientGround);
     vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
 
-    color = vec4(direct + ambient + rimLight + emissive, alpha);
+    vec3 finalRgb = ZealApplyAtmosphericFog(direct + ambient + rimLight + emissive, vWorldPos, uCamera.positionAndNear.xyz);
+    if (uClusterHeatmap != 0) {
+        finalRgb = mix(finalRgb, ZealClusterHeatmapColor(activeClusterLights), 0.60);
+    }
+
+    color = vec4(finalRgb, alpha);
     pickingId = vObjectId;
 }

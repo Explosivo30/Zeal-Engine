@@ -18,6 +18,49 @@ layout(std430, binding = 1) readonly buffer ZealLightsBuffer {
     ZealLight uLights[];
 };
 
+layout(std430, binding = 11) readonly buffer ZealClusterGridBuffer {
+    uvec2 uClusterGrid[];
+};
+
+layout(std430, binding = 12) readonly buffer ZealClusterIndicesBuffer {
+    uint uClusterLightIndices[];
+};
+
+uniform int uClusteredEnabled;
+uniform int uClusterHeatmap;
+uniform uvec3 uClusterDims;
+uniform vec2 uClusterZParams;
+
+uint ZealComputeClusterIndex(vec2 fragCoord, vec2 viewportSize, float viewDepth, float nearPlane) {
+    uvec2 tile = clamp(uvec2(floor((fragCoord / max(viewportSize, vec2(1.0))) * vec2(uClusterDims.xy))),
+                       uvec2(0u), max(uClusterDims.xy, uvec2(1u)) - uvec2(1u));
+    float zNear = max(nearPlane, 0.001);
+    float rawSlice = floor(log(max(viewDepth, zNear)) * uClusterZParams.x + uClusterZParams.y);
+    uint slice = clamp(uint(max(rawSlice, 0.0)), 0u, max(uClusterDims.z, 1u) - 1u);
+    return tile.x + tile.y * uClusterDims.x + slice * (uClusterDims.x * uClusterDims.y);
+}
+
+vec3 ZealClusterHeatmapColor(uint lightCount) {
+    float t = clamp(float(lightCount) / 16.0, 0.0, 1.0);
+    vec3 cold = vec3(0.05, 0.25, 0.85);
+    vec3 mid = vec3(0.10, 0.85, 0.25);
+    vec3 hot = vec3(1.0, 0.20, 0.05);
+    return (t < 0.5) ? mix(cold, mid, t * 2.0) : mix(mid, hot, (t - 0.5) * 2.0);
+}
+
+// Reconstructs tangent-space normal from either RGB8/BC7 or two-channel BC5 (RG -> Z)
+vec3 ZealDecodeNormal(sampler2D normalMap, vec2 uv, int isBC5, float normalScale) {
+    if (isBC5 != 0) {
+        vec2 xy = texture(normalMap, uv).rg * 2.0 - 1.0;
+        xy *= normalScale;
+        float z = sqrt(max(1.0 - dot(xy, xy), 0.0));
+        return normalize(vec3(xy, z));
+    }
+    vec3 mapN = texture(normalMap, uv).xyz * 2.0 - 1.0;
+    mapN.xy *= normalScale;
+    return normalize(mapN);
+}
+
 layout(std140, binding = 2) uniform ZealShadows {
     mat4 csmLightVP[3];
     mat4 spotLightVP;

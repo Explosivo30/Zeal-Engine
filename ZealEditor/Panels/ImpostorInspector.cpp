@@ -26,6 +26,8 @@ void Editor::DrawMeshImpostorInspector(const std::string& meshKey) {
             settings.atlasSize = existing->atlasSize;
             settings.hemiOctahedron = existing->hemiOctahedron;
             settings.screenSizeThreshold = existing->screenSizeThreshold;
+            settings.compressKtx2 = (existing->albedoAtlasKey.size() >= 5 &&
+                existing->albedoAtlasKey.compare(existing->albedoAtlasKey.size() - 5, 5, ".ktx2") == 0);
         }
     }
 
@@ -67,6 +69,13 @@ void Editor::DrawMeshImpostorInspector(const std::string& meshKey) {
         RebelUI::PropertyLabel(TR("LOD Threshold", "Umbral LOD"));
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::SliderFloat("##ImpThreshold", &settings.screenSizeThreshold, 0.01f, 0.40f, "%.3f");
+
+        RebelUI::PropertyLabel("KTX2 (BC7)");
+        RebelUI::ToggleSwitch("##ImpKtx2", &settings.compressKtx2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", TR("Compress baked atlases to GPU BC7 KTX2 (~4x less VRAM).",
+                                       "Comprime los atlas horneados a KTX2 BC7 (~4x menos VRAM)."));
+        }
 
         ImGui::EndTable();
     }

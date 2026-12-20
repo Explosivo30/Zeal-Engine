@@ -1,0 +1,84 @@
+#version 460 core
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct ZealLight {
+    vec4 positionAndType;
+    vec4 directionAndRange;
+    vec4 colorAndIntensity;
+    vec4 spotParams;
+};
+
+struct ClusterAabb {
+    vec4 minPoint;
+    vec4 maxPoint;
+};
+
+layout(std430, binding = 1) readonly buffer ZealLightsBuffer {
+    int uLightCount;
+    int _lightPad0;
+    int _lightPad1;
+    int _lightPad2;
+    ZealLight uLights[];
+};
+
+layout(std430, binding = 10) readonly buffer ZealClusterBoundsBuffer {
+    ClusterAabb uClusterBounds[];
+};
+
+layout(std430, binding = 11) writeonly buffer ZealClusterGridBuffer {
+    uvec2 uClusterGrid[]; // x = offset, y = count
+};
+
+layout(std430, binding = 12) writeonly buffer ZealClusterIndicesBuffer {
+    uint uClusterLightIndices[];
+};
+
+layout(std430, binding = 13) buffer ZealClusterCounterBuffer {
+    uint uGlobalLightIndexCount;
+};
+
+uniform mat4 uViewMatrix;
+uniform uint uClusterCount;
+uniform uint uMaxClusterIndices;
+
+const uint MAX_LIGHTS_PER_CLUSTER = 64u;
+
+bool SphereIntersectsAabb(vec3 center, float radius, vec3 boxMin, vec3 boxMax) {
+    vec3 closest = clamp(center, boxMin, boxMax);
+    vec3 d = closest - center;
+    return dot(d, d) <= (radius * radius);
+}
+
+void main() {
+    uint clusterIdx = gl_GlobalInvocationID.x;
+    if (clusterIdx >= uClusterCount)
+        return;
+
+    ClusterAabb box = uClusterBounds[clusterIdx];
+    uint visible[MAX_LIGHTS_PER_CLUSTER];
+    uint count = 0u;
+
+    for (int i = 0; i < uLightCount && count < MAX_LIGHTS_PER_CLUSTER; ++i) {
+        int lType = int(uLights[i].positionAndType.w + 0.5);
+        if (lType == 0) {
+            // Directional lights always affect every cluster
+            visible[count++] = uint(i);
+            continue;
+        }
+
+        vec3 viewPos = (uViewMatrix * vec4(uLights[i].positionAndType.xyz, 1.0)).xyz;
+        float range = max(uLights[i].directionAndRange.w, 0.001);
+        if (SphereIntersectsAabb(viewPos, range, box.minPoint.xyz, box.maxPoint.xyz)) {
+            visible[count++] = uint(i);
+        }
+    }
+
+    uint offset = atomicAdd(uGlobalLightIndexCount, count);
+    uint writeCount = (offset < uMaxClusterIndices) ? min(count, uMaxClusterIndices - offset) : 0u;
+    for (uint k = 0u; k < writeCount; ++k) {
+        uClusterLightIndices[offset + k] = visible[k];
+    }
+
+    uClusterGrid[clusterIdx] = uvec2(offset, writeCount);
+}

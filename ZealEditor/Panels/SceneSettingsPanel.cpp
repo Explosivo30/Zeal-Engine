@@ -92,6 +92,119 @@ void Editor::SceneSettings() {
         }
     }
 
+    // Atmospheric Fog Card (distance + exponential height + Mie sun scattering)
+    {
+        bool fogEnabled = settings.lighting.fog.enabled;
+        const auto card = RebelUI::BeginComponentCard("AtmosphericFogCard",
+            TR("Atmospheric Fog", "Niebla Atmosférica"),
+            RebelUI::Icon::World, &fogEnabled, true, false, false);
+        if (card.toggledEnabled) {
+            const SceneLighting prev = settings.lighting;
+            settings.lighting.fog.enabled = fogEnabled;
+            if (!playing) {
+                PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                    "Toggle Atmospheric Fog", prev, settings.lighting, std::nullopt, std::nullopt, 0ULL));
+            }
+        }
+        if (card.open) {
+            if (settings.lighting.fog.enabled) {
+                auto applyFogEdit = [&](const char* label, uint64_t mergeId, const SceneFog& nextFog) {
+                    const SceneLighting prev = settings.lighting;
+                    settings.lighting.fog = nextFog;
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            label, prev, settings.lighting, std::nullopt, std::nullopt, mergeId));
+                    }
+                };
+
+                // Quick atmospheric presets
+                const float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
+                if (RebelUI::Button(TR("Mist", "Bruma"), {btnW, 22.0f}, RebelUI::Kind::Secondary)) {
+                    SceneFog f = settings.lighting.fog;
+                    f.color = { 0.66f, 0.76f, 0.88f };
+                    f.sunScatterColor = { 1.0f, 0.92f, 0.76f };
+                    f.density = 0.012f; f.startDistance = 14.0f; f.heightFalloff = 0.12f;
+                    f.baseHeight = 0.0f; f.maxOpacity = 0.88f; f.sunScatterIntensity = 0.45f; f.skyFogBlend = 0.65f;
+                    applyFogEdit("Fog Preset: Mist", 0ULL, f);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (RebelUI::Button(TR("Heavy", "Densa"), {btnW, 22.0f}, RebelUI::Kind::Secondary)) {
+                    SceneFog f = settings.lighting.fog;
+                    f.color = { 0.56f, 0.60f, 0.66f };
+                    f.sunScatterColor = { 0.82f, 0.84f, 0.88f };
+                    f.density = 0.045f; f.startDistance = 4.0f; f.heightFalloff = 0.05f;
+                    f.baseHeight = 0.0f; f.maxOpacity = 0.96f; f.sunScatterIntensity = 0.25f; f.skyFogBlend = 0.90f;
+                    applyFogEdit("Fog Preset: Heavy", 0ULL, f);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (RebelUI::Button(TR("Sunset", "Atardecer"), {btnW, 22.0f}, RebelUI::Kind::Secondary)) {
+                    SceneFog f = settings.lighting.fog;
+                    f.color = { 0.78f, 0.52f, 0.44f };
+                    f.sunScatterColor = { 1.0f, 0.72f, 0.35f };
+                    f.density = 0.018f; f.startDistance = 10.0f; f.heightFalloff = 0.10f;
+                    f.baseHeight = 0.0f; f.maxOpacity = 0.90f; f.sunScatterIntensity = 0.85f; f.skyFogBlend = 0.75f;
+                    applyFogEdit("Fog Preset: Sunset", 0ULL, f);
+                }
+                ImGui::Spacing();
+
+                if (ImGui::BeginTable("##FogProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                    ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                    SceneFog edited = settings.lighting.fog;
+                    RebelUI::PropertyLabel(TR("Fog Color", "Color niebla"));
+                    if (ImGui::ColorEdit3("##FogCol", glm::value_ptr(edited.color), ImGuiColorEditFlags_NoInputs))
+                        applyFogEdit("Edit Fog Color", CommandHistory::MakeMergeKey(0u, 9101u), edited);
+
+                    RebelUI::PropertyLabel(TR("Sun Scatter", "Dispersión sol"));
+                    if (ImGui::ColorEdit3("##FogSunCol", glm::value_ptr(edited.sunScatterColor), ImGuiColorEditFlags_NoInputs))
+                        applyFogEdit("Edit Fog Scatter Color", CommandHistory::MakeMergeKey(0u, 9102u), edited);
+
+                    RebelUI::PropertyLabel(TR("Density", "Densidad"));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##FogDensity", &edited.density, 0.0f, 0.12f, "%.4f"))
+                        applyFogEdit("Edit Fog Density", CommandHistory::MakeMergeKey(0u, 9103u), edited);
+
+                    RebelUI::PropertyLabel(TR("Start Dist.", "Inicio dist."));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##FogStart", &edited.startDistance, 0.5f, 0.0f, 250.0f, "%.1f m"))
+                        applyFogEdit("Edit Fog Start", CommandHistory::MakeMergeKey(0u, 9104u), edited);
+
+                    RebelUI::PropertyLabel(TR("Height Falloff", "Caída altura"));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##FogFalloff", &edited.heightFalloff, 0.0f, 0.6f, "%.3f"))
+                        applyFogEdit("Edit Fog Height Falloff", CommandHistory::MakeMergeKey(0u, 9105u), edited);
+
+                    RebelUI::PropertyLabel(TR("Base Height", "Altura base"));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##FogBaseH", &edited.baseHeight, 0.25f, -200.0f, 200.0f, "%.1f m"))
+                        applyFogEdit("Edit Fog Base Height", CommandHistory::MakeMergeKey(0u, 9106u), edited);
+
+                    RebelUI::PropertyLabel(TR("Max Opacity", "Opacidad máx."));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##FogMaxOp", &edited.maxOpacity, 0.0f, 1.0f, "%.2f"))
+                        applyFogEdit("Edit Fog Max Opacity", CommandHistory::MakeMergeKey(0u, 9107u), edited);
+
+                    RebelUI::PropertyLabel(TR("Sun Glow", "Brillo solar"));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##FogSunGlow", &edited.sunScatterIntensity, 0.0f, 2.0f, "%.2f"))
+                        applyFogEdit("Edit Fog Sun Glow", CommandHistory::MakeMergeKey(0u, 9108u), edited);
+
+                    RebelUI::PropertyLabel(TR("Sky Blend", "Mezcla cielo"));
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##FogSkyBlend", &edited.skyFogBlend, 0.0f, 1.0f, "%.2f"))
+                        applyFogEdit("Edit Fog Sky Blend", CommandHistory::MakeMergeKey(0u, 9109u), edited);
+
+                    ImGui::EndTable();
+                }
+            } else {
+                ImGui::TextDisabled("%s", TR("Enable the checkbox above for distance & height fog.",
+                                             "Activa la casilla superior para niebla de distancia y altura."));
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
     // Day/Night Cycle Card
     {
         bool cycle = settings.dayNight.enabled;
@@ -249,6 +362,12 @@ void Editor::SceneSettings() {
                     RebelUI::PropertyLabel(TR("Freeze Cull Cam", "Congelar Culling"));
                     RebelUI::ToggleSwitch("##PipeFreezeCull", &renderer.freezeCullingCamera);
                 }
+                RebelUI::PropertyLabel("Clustered F+");
+                RebelUI::ToggleSwitch("##PipeClustered", &renderer.clusteredForwardEnabled);
+                if (renderer.clusteredForwardEnabled) {
+                    RebelUI::PropertyLabel("Light Heatmap");
+                    RebelUI::ToggleSwitch("##PipeHeatmap", &renderer.clusterHeatmap);
+                }
 
                 RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
                 ImGui::SetNextItemWidth(-1.0f);
@@ -322,6 +441,7 @@ void Editor::SceneSettings() {
                                      beforeLighting.background != settings.lighting.background ||
                                      beforeLighting.ambientColor != settings.lighting.ambientColor ||
                                      beforeLighting.ambientIntensity != settings.lighting.ambientIntensity ||
+                                     beforeLighting.fog != settings.lighting.fog ||
                                      beforeDayNight.enabled != settings.dayNight.enabled ||
                                      beforeDayNight.angle != settings.dayNight.angle ||
                                      beforeDayNight.duration != settings.dayNight.duration;

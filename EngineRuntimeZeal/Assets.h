@@ -4,6 +4,7 @@
 #include "Mesh.h"
 #include "Material.h"
 #include "Impostor.h"
+#include "TextureCompression.h"
 
 #include <filesystem>
 #include <atomic>
@@ -44,6 +45,8 @@ public:
     ENGINE_API bool DeleteImpostor(const std::string& meshKey);
     ENGINE_API GLuint GetTexture(const std::string& key,bool sRGB=true);
     ENGINE_API void ReloadTexture(const std::string& key);
+    ENGINE_API bool IsTextureBC5(const std::string& key);
+    ENGINE_API std::optional<Ktx2HeaderInfo> GetTextureInfo(const std::string& key);
     // Decode on a worker; PumpLoading uploads at most one resource on the GL thread
     ENGINE_API void Preload(const std::vector<std::string>& meshes,const std::vector<std::string>& textures,bool sRGB);
     ENGINE_API void PumpLoading();
@@ -78,6 +81,7 @@ private:
     std::unordered_map<std::string, std::unique_ptr<MaterialAsset>> materials;
     std::unordered_map<std::string, std::optional<ImpostorAsset>> impostors;
     std::unordered_map<std::string,GLuint> textures;
+    std::unordered_map<std::string, Ktx2HeaderInfo> textureInfo;
     std::unordered_map<std::string,NormalsMode> normalsModes;
     std::unordered_set<std::string> failedMeshes, failedGpuMeshes, failedSkinned, failedTextures, failedMaterials;
 
