@@ -42,10 +42,18 @@ void main()
 	vUV = vec2(aUV.x, 1.0 - aUV.y);
 
 	mat3 normalMat = transpose(inverse(mat3(modelMat)));
-	vec3 N = normalize(normalMat * aNormal);
-	vec3 T = normalize(mat3(modelMat) * aTangent.xyz);
-	T = normalize(T - dot(T, N) * N);
-	vec3 B = cross(N, T) * aTangent.w;
+	vec3 rawN = normalMat * aNormal;
+	vec3 N = (dot(rawN, rawN) > 1e-8) ? normalize(rawN) : vec3(0.0, 1.0, 0.0);
+	vec3 rawT = mat3(modelMat) * aTangent.xyz;
+	vec3 orthoT = rawT - dot(rawT, N) * N;
+	vec3 T;
+	if (dot(orthoT, orthoT) > 1e-8) {
+		T = normalize(orthoT);
+	} else {
+		vec3 fallbackAxis = (abs(N.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+		T = normalize(cross(fallbackAxis, N));
+	}
+	vec3 B = cross(N, T) * (aTangent.w < 0.0 ? -1.0 : 1.0);
 
 	vNormal = N;
 	vTBN = mat3(T, B, N);

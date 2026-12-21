@@ -316,6 +316,9 @@ PlatformServiceHost::~PlatformServiceHost() {
 
 void PlatformServiceHost::UnloadExternalPlugin() {
     if (pluginInstance != nullptr) {
+        if (activeServices == pluginInstance) {
+            activeServices = localFallback.get();
+        }
         pluginInstance->Shutdown();
         if (pluginDestroyFn != nullptr) {
             pluginDestroyFn(pluginInstance);

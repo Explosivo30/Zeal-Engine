@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -83,15 +84,20 @@ std::string ShellQuote(const std::string& text) {
 } // namespace
 
 fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
+    static std::mutex buildMutex;
+    std::lock_guard<std::mutex> buildLock(buildMutex);
+
     static std::atomic<unsigned> revision{ 0 };
-    const std::size_t projectHash = std::hash<std::string>{}(scripts.u8string());
+    const fs::path cleanScripts = scripts.lexically_normal();
+    const std::size_t projectHash = std::hash<std::string>{}(cleanScripts.u8string());
 #ifdef _DEBUG
     const std::string configTag = "Debug";
 #else
     const std::string configTag = "Release";
 #endif
     const fs::path cacheFolder = fs::temp_directory_path() /
-        ("ZealScriptsCache-" + configTag + "-" + std::to_string(projectHash));
+        ("ZealScriptsCache-" + configTag + "-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
+            std::to_string(projectHash));
     const fs::path loadFolder = fs::temp_directory_path() /
         ("ZealScripts-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
             std::to_string(Zeal::Platform::MonotonicMilliseconds()) + "-" +
@@ -107,6 +113,12 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
             throw std::runtime_error("Missing EngineRuntimeZeal headers directory: " + runtimeIncludeDir.u8string());
         }
 #if defined(_WIN32)
+        auto stripTrailingSlash = [](std::wstring s) {
+            while (s.size() > 3 && (s.back() == L'\\' || s.back() == L'/')) {
+                s.pop_back();
+            }
+            return s;
+        };
         const fs::path runtimeLib = Zeal::Platform::ExecutableDirectory() / L"EngineRuntimeZeal.lib";
         const fs::path builder = FindScriptBuilder();
         if (!fs::is_regular_file(runtimeLib)) {
@@ -119,10 +131,10 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
 #else
             L" /p:Configuration=Release"
 #endif
-            L" \"/p:RuntimeLibrary=" + runtimeLib.wstring() +
-            L"\" \"/p:RuntimeIncludeDir=" + runtimeIncludeDir.wstring() +
-            L"\" \"/p:ScriptsFolder=" + scripts.wstring() +
-            L"\" \"/p:BuildFolder=" + cacheFolder.wstring() +
+            L" \"/p:RuntimeLibrary=" + stripTrailingSlash(runtimeLib.wstring()) +
+            L"\" \"/p:RuntimeIncludeDir=" + stripTrailingSlash(runtimeIncludeDir.wstring()) +
+            L"\" \"/p:ScriptsFolder=" + stripTrailingSlash(cleanScripts.wstring()) +
+            L"\" \"/p:BuildFolder=" + stripTrailingSlash(cacheFolder.wstring()) +
             L"\" \"/flp:logfile=" + log.wstring() + L";verbosity=minimal;encoding=UTF-8\"";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -173,7 +185,7 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
         }
         cmd << " -L" << ShellQuote(exeDir.string())
             << " -lEngineRuntimeZeal"
-            << " -Wl,-rpath," << ShellQuote(exeDir.string())
+            << " -Wl,-rpath,'$ORIGIN' -Wl,-rpath," << ShellQuote(exeDir.string())
             << " -Wl,--no-undefined"
             << " -o " << ShellQuote(output.string())
             << " > " << ShellQuote(log.string()) << " 2>&1";

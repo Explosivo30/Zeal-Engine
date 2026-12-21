@@ -1,8 +1,11 @@
 #version 460 core
+#include "ZealCamera.glsl"
+#include "ZealFog.glsl"
 
 in vec2 vUV;
 in vec2 vLocalUV;
 in vec4 vColor;
+in vec3 vWorldPos;
 
 uniform sampler2D uParticleTex;
 uniform int uHasTexture;
@@ -24,6 +27,7 @@ void main() {
     float alpha = tex.a * vColor.a;
     if (alpha <= 0.002) discard;
 
-    color = vec4(tex.rgb * vColor.rgb, alpha);
+    vec3 rgb = ZealApplyAtmosphericFog(tex.rgb * vColor.rgb, vWorldPos, uCamera.positionAndNear.xyz);
+    color = vec4(rgb, alpha);
     pickingId = 0u;
 }

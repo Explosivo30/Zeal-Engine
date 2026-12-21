@@ -329,6 +329,17 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                                                "Oculta la malla manteniendo activo su collider."));
                 }
 
+                RebelUI::PropertyLabel(TR("NavMesh Static", "NavMesh estático"));
+                bool navStatic = object->includeInNavMesh;
+                if (RebelUI::ToggleSwitch("##IncludeInNavMeshToggle", &navStatic)) {
+                    object->includeInNavMesh = navStatic;
+                    commitObjectEdit("Toggle Include in NavMesh");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", TR("Include this object and its children when baking NavMesh.",
+                                               "Incluye este objeto y sus hijos al hornear el NavMesh."));
+                }
+
                 RebelUI::PropertyLabel(TR("Double-Sided", "Doble cara"));
                 bool ds = object->doubleSided;
                 if (RebelUI::ToggleSwitch("##DoubleSidedToggle", &ds)) {

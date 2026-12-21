@@ -5,6 +5,7 @@
 #include "Scene.h"
 
 #include <filesystem>
+#include <unordered_map>
 
 using SceneLoadedCallback = void (*)(void* userData);
 
@@ -35,4 +36,7 @@ public:
     ENGINE_API static bool IsLoading();
     ENGINE_API static float GetProgress();
     ENGINE_API static bool Pump();
+
+    // Old-to-new ID map for DontDestroyOnLoad objects from the most recent scene transition.
+    ENGINE_API static const std::unordered_map<uint32_t, uint32_t>& LastPersistentIdMap();
 };

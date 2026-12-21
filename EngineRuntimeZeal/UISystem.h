@@ -56,6 +56,14 @@ struct UIDrawCommand {
     bool wordWrap = false;
 };
 
+struct UILayoutEntry {
+    std::uint32_t objectId = 0;
+    std::uint32_t canvasId = 0;
+    UIRect rect;
+    UIRect parentRect;
+    float canvasScale = 1.0f;
+};
+
 // Evaluates Canvas hierarchies, RectTransform layout, pointer/keyboard interaction, and draw commands
 class UISystem {
 public:
@@ -67,17 +75,22 @@ public:
     ENGINE_API void Clear();
 
     const std::vector<UIDrawCommand>& DrawList() const { return drawCommands; }
+    const std::vector<UILayoutEntry>& LayoutOrder() const { return layoutOrder; }
     ENGINE_API std::optional<UIRect> GetScreenRect(std::uint32_t objectId) const;
+    ENGINE_API std::optional<UILayoutEntry> GetLayoutEntry(std::uint32_t objectId) const;
+    ENGINE_API std::uint32_t PickTopmost(float px, float py) const;
 
     ENGINE_API bool WasClicked(std::uint32_t objectId) const;
     ENGINE_API bool ValueChanged(std::uint32_t objectId) const;
     ENGINE_API bool IsHovered(std::uint32_t objectId) const;
     ENGINE_API bool WantsMouseCapture() const { return wantsMouseCapture; }
     ENGINE_API std::uint32_t FocusedId() const { return focusedId; }
+    ENGINE_API void SetFocused(std::uint32_t objectId);
     const std::vector<std::string>& TriggeredActions() const { return triggeredActions; }
 
 private:
     std::vector<UIDrawCommand> drawCommands;
+    std::vector<UILayoutEntry> layoutOrder;
     std::unordered_map<std::uint32_t, UIRect> screenRects;
     std::unordered_set<std::uint32_t> clickedIds;
     std::unordered_set<std::uint32_t> changedIds;
@@ -98,6 +111,7 @@ namespace GameUI {
     ENGINE_API bool ValueChanged(std::uint32_t objectId);
     ENGINE_API bool IsHovered(std::uint32_t objectId);
     ENGINE_API bool WantsMouseCapture();
+    ENGINE_API bool WasActionTriggered(const std::string& actionId);
 
     ENGINE_API void SetText(std::uint32_t objectId, const std::string& text);
     ENGINE_API std::string GetText(std::uint32_t objectId);
@@ -112,4 +126,18 @@ namespace GameUI {
     ENGINE_API void SetToggleValue(std::uint32_t objectId, bool isOn);
 
     ENGINE_API void SetCanvasVisible(std::uint32_t canvasId, bool visible);
+    ENGINE_API void SetVisible(std::uint32_t objectId, bool visible);
+    ENGINE_API bool IsVisible(std::uint32_t objectId);
+
+    ENGINE_API void SetPosition(std::uint32_t objectId, const glm::vec2& anchoredPosition);
+    ENGINE_API glm::vec2 GetPosition(std::uint32_t objectId);
+    ENGINE_API void SetSize(std::uint32_t objectId, const glm::vec2& sizeDelta);
+    ENGINE_API glm::vec2 GetSize(std::uint32_t objectId);
+    ENGINE_API void SetAnchors(std::uint32_t objectId, const glm::vec2& anchorMin, const glm::vec2& anchorMax);
+    ENGINE_API void SetPivot(std::uint32_t objectId, const glm::vec2& pivot);
+
+    ENGINE_API void SetInteractable(std::uint32_t objectId, bool interactable);
+    ENGINE_API bool IsInteractable(std::uint32_t objectId);
+    ENGINE_API void SetFocused(std::uint32_t objectId);
+    ENGINE_API std::uint32_t GetFocused();
 }

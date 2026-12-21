@@ -152,6 +152,7 @@ public:
     const std::vector<glm::mat4>& GetSkinMatrices() const { return skinMatrices; }
     const std::string& CurrentClip() const { return currentClip; }
     float CurrentTime() const { return currentTime; }
+    void SetCurrentTime(float timeSeconds) { currentTime = (timeSeconds > 0.0f) ? timeSeconds : 0.0f; }
     bool IsPlaying() const { return playing; }
     bool IsCrossFading() const { return fadeDuration > 0.0f && fadeElapsed < fadeDuration; }
 

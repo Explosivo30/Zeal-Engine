@@ -84,6 +84,7 @@ public:
               const std::vector<ParticleRenderBatch>* particleBatches = nullptr);
     void DrawGameUI(const std::vector<UIDrawCommand>& commands, AssetManager& assets);
     void PresentToBackbuffer(int dstW, int dstH) const;
+    void InvalidateHiZ() { gpuCuller.InvalidateHiZ(); }
     uint32_t Pick(int x,int y) const; // Coordinates in texture space, origin at bottom left.
     GLuint ColorTexture() const { return color; }
     std::optional<glm::vec3> SurfacePoint(int x,int y,const EditorCamera& camera) const;
@@ -129,7 +130,7 @@ public:
 private:
     struct Pipeline {
         GLuint program=0;
-        GLint model=-1,view=-1,projection=-1,tint=-1,id=-1,unlit=-1,rotation=-1,light=-1,emission=-1,alphaCutoff=-1;
+        GLint model=-1,view=-1,projection=-1,tint=-1,id=-1,unlit=-1,linearOutput=-1,rotation=-1,light=-1,emission=-1,alphaCutoff=-1;
         GLint skinned=-1,joints=-1, lodFade = -1;
     };
     GraphicsCapabilities capabilities;

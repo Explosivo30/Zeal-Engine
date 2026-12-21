@@ -179,6 +179,12 @@ struct AudioEngine::Impl {
                 oneShots.erase(oneShots.begin() + static_cast<std::ptrdiff_t>(idx));
             }
         }
+        // In noDevice/headless mode miniaudio does not pull audio frames, so bound the pool to prevent unbounded growth.
+        constexpr std::size_t kMaxHeadlessOneShots = 64;
+        if (headless && oneShots.size() > kMaxHeadlessOneShots) {
+            const std::size_t excess = oneShots.size() - kMaxHeadlessOneShots;
+            oneShots.erase(oneShots.begin(), oneShots.begin() + static_cast<std::ptrdiff_t>(excess));
+        }
     }
 };
 
@@ -338,6 +344,7 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
             const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it =
                 impl->sourceVoices.find(obj.id);
             if (it != impl->sourceVoices.end() && it->second != nullptr && it->second->initialized) {
+                it->second->wasPlayingBeforePause = false;
                 ma_sound_stop(&it->second->sound);
             }
             continue;
@@ -348,8 +355,8 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
         // Trigger playOnAwake once per Play session
         if (!paused && src.playOnAwake && !src.clip.empty() &&
             impl->awakeTriggered.find(obj.id) == impl->awakeTriggered.end()) {
-            impl->awakeTriggered.insert(obj.id);
             if (Impl::ActiveVoice* voice = impl->EnsureVoice(obj.id, src, worldPos, assets)) {
+                impl->awakeTriggered.insert(obj.id);
                 ma_sound_seek_to_pcm_frame(&voice->sound, 0);
                 ma_sound_start(&voice->sound);
             }
@@ -358,7 +365,23 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
             const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it =
                 impl->sourceVoices.find(obj.id);
             if (it != impl->sourceVoices.end() && it->second != nullptr) {
-                impl->ApplySourceSettings(it->second->sound, src, worldPos);
+                const std::string resolvedKey = src.clip.empty() ? std::string() : assets.ResolveKey(src.clip);
+                const bool needsRebuild = (it->second->resolvedKey != resolvedKey) ||
+                                          (it->second->bus != src.bus) ||
+                                          (it->second->loadMode != src.loadMode);
+                if (needsRebuild) {
+                    const bool wasPlaying = it->second->initialized &&
+                                            (ma_sound_is_playing(&it->second->sound) == MA_TRUE);
+                    if (resolvedKey.empty()) {
+                        impl->sourceVoices.erase(it);
+                    } else if (Impl::ActiveVoice* rebuilt = impl->EnsureVoice(obj.id, src, worldPos, assets)) {
+                        if (wasPlaying && !paused) {
+                            ma_sound_start(&rebuilt->sound);
+                        }
+                    }
+                } else {
+                    impl->ApplySourceSettings(it->second->sound, src, worldPos);
+                }
             }
         }
     }
@@ -570,6 +593,10 @@ void AudioEngine::StopAll() {
     impl->oneShots.clear();
     impl->awakeTriggered.clear();
     impl->pausedAll = false;
+    impl->listenerGain = 1.0f;
+    if (impl->initialized) {
+        impl->ApplyMasterGain();
+    }
 }
 
 float AudioEngine::ProbeDurationSeconds(const std::filesystem::path& filePath) {

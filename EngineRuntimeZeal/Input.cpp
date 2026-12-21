@@ -11,7 +11,10 @@ const char* const kKeyNames[] = {
     "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
     "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
     "Up", "Down", "Left", "Right", "Space", "Enter", "Escape", "Tab", "Backspace",
-    "LeftShift", "RightShift", "LeftControl", "RightControl", "LeftAlt", "RightAlt"
+    "LeftShift", "RightShift", "LeftControl", "RightControl", "LeftAlt", "RightAlt",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Insert", "Delete", "Home", "End", "PageUp", "PageDown",
+    "Minus", "Equal", "LeftBracket", "RightBracket", "Backslash", "Semicolon", "Apostrophe", "GraveAccent", "Comma", "Period", "Slash", "CapsLock"
 };
 static_assert(sizeof(kKeyNames) / sizeof(kKeyNames[0]) == static_cast<std::size_t>(Key::Count),
               "kKeyNames must match Key enum");
@@ -236,6 +239,16 @@ void InputState::ClearAction(const char* name)
 void InputState::ClearAllActions()
 {
     actions.clear();
+}
+
+bool InputState::HasAction(const char* name) const
+{
+    if (name == nullptr)
+    {
+        return false;
+    }
+    const auto it = actions.find(name);
+    return it != actions.end() && !it->second.empty();
 }
 
 bool InputState::IsActionHeld(const InputSample& sample, const char* name) const

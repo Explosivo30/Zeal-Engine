@@ -146,6 +146,7 @@ Renderer::Renderer(const std::filesystem::path& root) {
         result.projection=glGetUniformLocation(program,"projection");result.tint=glGetUniformLocation(program,"tint");
         result.emission=glGetUniformLocation(program,"emission");
         result.id=glGetUniformLocation(program,"objectId");result.unlit=glGetUniformLocation(program,"unlit");
+        result.linearOutput=glGetUniformLocation(program,"linearOutput");
         result.rotation=glGetUniformLocation(program,"rotationMatrix");result.light=glGetUniformLocation(program,"sourceLight");
         result.alphaCutoff=glGetUniformLocation(program,"alphaCutoff");
         result.skinned=glGetUniformLocation(program,"uSkinned");
@@ -337,7 +338,8 @@ void Renderer::UploadLightsSSBO(const Scene& scene, const CameraView& cameraView
         const LightComponent& light = *object.light;
         const glm::mat4 world = scene.WorldMatrix(object.id);
         glm::vec3 pos = glm::vec3(world[3]);
-        glm::vec3 dir = glm::normalize(glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f));
+        const glm::vec3 rawDir = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+        glm::vec3 dir = (glm::length(rawDir) > 1e-5f) ? glm::normalize(rawDir) : glm::vec3(0.0f, 0.0f, -1.0f);
         if (light.followCamera) {
             pos = cameraView.position;
             dir = cameraView.forward;
@@ -346,7 +348,7 @@ void Renderer::UploadLightsSSBO(const Scene& scene, const CameraView& cameraView
         GpuLight g;
         g.positionAndType = glm::vec4(pos, static_cast<float>(light.type));
         g.directionAndRange = glm::vec4(dir, light.range);
-        g.colorAndIntensity = glm::vec4(light.color, light.intensity);
+        g.colorAndIntensity = glm::vec4(SrgbToLinearCpu(light.color), light.intensity);
         g.spotParams = glm::vec4(
             std::cos(glm::radians(light.innerAngle)),
             std::cos(glm::radians(light.outerAngle)),
@@ -606,7 +608,11 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     [](const std::string& key) { return !key.empty(); });
                 const glm::vec4 impostorTint = hasAnyAssignedMaterial ? glm::vec4(1.0f) : glm::vec4(glm::vec3(object.color), 1.0f);
 
-                if (useGpuDriven) {
+                const bool isDynamicObject =
+                    object.player.has_value() || object.navMeshAgent.has_value() ||
+                    (object.rigidBody && object.rigidBody->enabled && object.rigidBody->bodyType != BodyType::Static);
+
+                if (useGpuDriven && !isDynamicObject) {
                     const glm::mat4 invModel = impostor ? glm::inverse(model) : glm::mat4(1.0f);
                     const std::vector<SubMesh>& lod0Subs = gpuMesh->Lods()[0].submeshes;
                     bool emittedImpostor = false;
@@ -653,9 +659,12 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                         if (mat.queue == RenderQueue::Transparent || mat.shader == MaterialShader::Custom) {
                             const LodSelection lodSel = SelectLodForCamera(
                                 gpuMesh->Lods(), worldCenter, worldRadius, cameraView.position, cameraView.fovDegrees);
+                            const std::size_t safeLod = (lodSel.primaryLod < gpuMesh->Lods().size() &&
+                                                         s < gpuMesh->Lods()[lodSel.primaryLod].submeshes.size())
+                                ? lodSel.primaryLod : 0;
                             RenderItem item;
                             item.mesh = gpuMesh;
-                            item.lodIndex = lodSel.primaryLod;
+                            item.lodIndex = safeLod;
                             item.subMeshIndex = s;
                             item.model = model;
                             item.objectId = object.id;
@@ -799,6 +808,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     }
                 }
                 if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,1);
+                if(pipeline.linearOutput>=0) glUniform1i(pipeline.linearOutput,1);
                 if(pipeline.joints>=0) glUniformMatrix4fv(pipeline.joints,static_cast<GLsizei>(kMaxSkinJoints),GL_FALSE,glm::value_ptr(jointBuffer[0]));
                 glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
                 glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
@@ -813,6 +823,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
                 }
                 if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,0);
+                if(pipeline.linearOutput>=0) glUniform1i(pipeline.linearOutput,0);
             }
         }
     }
@@ -835,37 +846,49 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     GpuShadowsData shadowsData;
     glm::vec3 activeSunDir = glm::normalize(glm::vec3(0.5f, 0.85f, 0.35f));
     glm::vec3 activeSunColor(1.0f, 0.96f, 0.90f);
+
+    // Resolve primary directional sun and first spot light unconditionally so skybox/fog/probes stay accurate even with shadows off.
+    int dirIndex = -1;
+    int spotIndex = -1;
+    glm::vec3 spotPos(0.0f), spotDir(0.0f, 0.0f, -1.0f);
+    float spotRange = 15.0f, spotOuter = 25.0f;
+    int lightIdx = 0;
+    bool foundDir = false;
+    for (const GameObject& object : scene.objects) {
+        if (!object.light || !object.light->enabled || !scene.IsVisible(object.id)) continue;
+        const LightComponent& l = *object.light;
+        const glm::mat4 wMat = scene.WorldMatrix(object.id);
+        glm::vec3 pos = glm::vec3(wMat[3]);
+        glm::vec3 rawDir = glm::mat3(wMat) * glm::vec3(0.0f, 0.0f, -1.0f);
+        glm::vec3 dir = (glm::length(rawDir) > 1e-5f) ? glm::normalize(rawDir) : glm::vec3(0.0f, 0.0f, -1.0f);
+        if (l.followCamera) { pos = cameraView.position; dir = cameraView.forward; }
+        if (l.type == LightType::Directional && !foundDir) {
+            activeSunDir = -dir;
+            activeSunColor = SrgbToLinearCpu(l.color);
+            dirIndex = lightIdx;
+            foundDir = true;
+        }
+        else if (l.type == LightType::Spot && spotIndex < 0) {
+            spotIndex = lightIdx;
+            spotPos = pos;
+            spotDir = dir;
+            spotRange = std::max(l.range, 1.0f);
+            spotOuter = std::clamp(l.outerAngle, 5.0f, 80.0f);
+        }
+        ++lightIdx;
+    }
+    if (lightIdx == 0) {
+        // Matches UploadLightsSSBO's fallback directional sun at light index 0
+        const glm::vec3 fallbackDir = glm::length(scene.lighting.position) > 0.001f
+            ? glm::normalize(-scene.lighting.position)
+            : glm::normalize(glm::vec3(0.5f, -1.0f, -0.35f));
+        activeSunDir = -fallbackDir;
+        dirIndex = 0;
+    }
+
     const bool hasShadowCasters = !opaqueQueue.empty() || !cutoutQueue.empty() || !impostorQueue.empty()
         || (useGpuDriven && gpuCuller.HasStagedInstances());
     if (shadowsEnabled && hasShadowCasters) {
-        // Find primary directional light and first spot light
-        int spotIndex = -1;
-        glm::vec3 spotPos(0.0f), spotDir(0.0f, 0.0f, -1.0f);
-        float spotRange = 15.0f, spotOuter = 25.0f;
-        int lightIdx = 0;
-        bool foundDir = false;
-        for (const GameObject& object : scene.objects) {
-            if (!object.light || !object.light->enabled || !scene.IsVisible(object.id)) continue;
-            const LightComponent& l = *object.light;
-            const glm::mat4 wMat = scene.WorldMatrix(object.id);
-            glm::vec3 pos = glm::vec3(wMat[3]);
-            glm::vec3 dir = glm::normalize(glm::mat3(wMat) * glm::vec3(0.0f, 0.0f, -1.0f));
-            if (l.followCamera) { pos = cameraView.position; dir = cameraView.forward; }
-            if (l.type == LightType::Directional && !foundDir) {
-                activeSunDir = -dir;
-                activeSunColor = l.color;
-                foundDir = true;
-            }
-            else if (l.type == LightType::Spot && spotIndex < 0) {
-                spotIndex = lightIdx;
-                spotPos = pos;
-                spotDir = dir;
-                spotRange = std::max(l.range, 1.0f);
-                spotOuter = std::clamp(l.outerAngle, 5.0f, 80.0f);
-            }
-            ++lightIdx;
-        }
-
         const std::function<void(const Zeal::RHI::Framebuffer&, const glm::mat4&, const glm::vec4&)> renderShadowMap =
             [&](const Zeal::RHI::Framebuffer& targetFbo, const glm::mat4& lightVP, const glm::vec4& lightDirOrPos) {
                 targetFbo.Bind();
@@ -890,6 +913,12 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                 gpuCuller.BindGeometryBuffers();
                 for (const GpuGeometryBatch& batch : gpuCuller.GeometryBatches()) {
                     const MaterialAsset& mat = batch.material;
+                    if (mat.doubleSided) {
+                        glDisable(GL_CULL_FACE);
+                    } else {
+                        glEnable(GL_CULL_FACE);
+                        glCullFace(GL_FRONT);
+                    }
                     shadowShader.SetVec4("uAlbedoColor", mat.albedoColor);
                     const bool isCutout = (mat.queue == RenderQueue::AlphaCutout);
                     shadowShader.SetFloat("uAlphaCutoff", isCutout ? mat.alphaCutoff : 0.0f);
@@ -942,6 +971,12 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             const std::vector<RenderItem>* lists[2] = { &opaqueQueue, &cutoutQueue };
             for (int li = 0; li < 2; ++li) {
                 for (const RenderItem& item : *lists[li]) {
+                    if (item.material.doubleSided) {
+                        glDisable(GL_CULL_FACE);
+                    } else {
+                        glEnable(GL_CULL_FACE);
+                        glCullFace(GL_FRONT);
+                    }
                     shadowShader.SetMat4("uModel", item.model);
                     shadowShader.SetVec4("uAlbedoColor", item.material.albedoColor);
                     shadowShader.SetFloat("uAlphaCutoff", item.material.queue == RenderQueue::AlphaCutout ? item.material.alphaCutoff : 0.0f);
@@ -978,25 +1013,30 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             }
             };
 
-        const float radii[3] = { 12.0f, 40.0f, 120.0f };
-        const glm::vec3 lightUp = std::fabs(activeSunDir.y) > 0.98f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-        for (int c = 0; c < 3; ++c) {
-            const float r = radii[c];
-            glm::vec3 center = cameraView.position + cameraView.forward * (r * 0.45f);
-            // Texel-snap cascade center in light space to eliminate shimmering sawtooth edges
-            const glm::mat4 snapView = glm::lookAt(glm::vec3(0.0f) + activeSunDir, glm::vec3(0.0f), lightUp);
-            const float texelWorldSize = (r * 2.0f) / 2048.0f;
-            glm::vec4 centerLS = snapView * glm::vec4(center, 1.0f);
-            centerLS.x = std::floor(centerLS.x / texelWorldSize) * texelWorldSize;
-            centerLS.y = std::floor(centerLS.y / texelWorldSize) * texelWorldSize;
-            center = glm::vec3(glm::inverse(snapView) * centerLS);
+        if (dirIndex >= 0) {
+            const float radii[3] = { 18.0f, 52.0f, 145.0f };
+            const glm::vec3 lightUp = std::fabs(activeSunDir.y) > 0.98f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            for (int c = 0; c < 3; ++c) {
+                const float r = radii[c];
+                glm::vec3 center = cameraView.position + cameraView.forward * (r * 0.45f);
+                // Texel-snap cascade center in light space to eliminate shimmering sawtooth edges
+                const glm::mat4 snapView = glm::lookAt(glm::vec3(0.0f) + activeSunDir, glm::vec3(0.0f), lightUp);
+                const float texelWorldSize = (r * 2.0f) / 2048.0f;
+                glm::vec4 centerLS = snapView * glm::vec4(center, 1.0f);
+                centerLS.x = std::floor(centerLS.x / texelWorldSize) * texelWorldSize;
+                centerLS.y = std::floor(centerLS.y / texelWorldSize) * texelWorldSize;
+                center = glm::vec3(glm::inverse(snapView) * centerLS);
 
-            const glm::mat4 lightView = glm::lookAt(center + activeSunDir * (r * 2.0f), center, lightUp);
-            const glm::mat4 lightProj = glm::ortho(-r, r, -r, r, 0.5f, r * 5.0f);
-            shadowsData.csmLightVP[c] = lightProj * lightView;
-            renderShadowMap(csmFbo[c], shadowsData.csmLightVP[c], glm::vec4(activeSunDir, 0.0f));
+                const glm::mat4 lightView = glm::lookAt(center + activeSunDir * (r * 2.5f), center, lightUp);
+                const glm::mat4 lightProj = glm::ortho(-r, r, -r, r, 0.5f, r * 6.0f);
+                shadowsData.csmLightVP[c] = lightProj * lightView;
+                renderShadowMap(csmFbo[c], shadowsData.csmLightVP[c], glm::vec4(activeSunDir, 0.0f));
+            }
+            shadowsData.shadowFlags.x = 1.0f;
+            shadowsData.shadowFlags.w = static_cast<float>(dirIndex);
+        } else {
+            shadowsData.shadowFlags.w = -1.0f;
         }
-        shadowsData.shadowFlags.x = 1.0f;
 
         if (spotIndex >= 0) {
             const glm::vec3 spotUp = std::fabs(spotDir.y) > 0.98f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -1539,6 +1579,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         glDepthMask(GL_FALSE);
         glDisable(GL_CULL_FACE);
         glDepthFunc(GL_LEQUAL);
+        // Preserve underlying 3D object picking IDs in integer attachment 1
+        glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         particleShader.Bind();
         particleShader.SetInt("uParticleTex", 0);
         glBindVertexArray(particleVao);
@@ -1564,6 +1606,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             ++stats.drawCalls;
         }
         glBindVertexArray(0);
+        glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
 
     glDepthFunc(GL_LESS);
@@ -1592,6 +1635,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         }
 
         const glm::mat4 vp = projection * view;
+        glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         glUseProgram(gridProgram);
         glUniformMatrix4fv(glGetUniformLocation(gridProgram, "viewProjection"), 1, GL_FALSE, glm::value_ptr(vp));
         glBindVertexArray(debugLineVao);
@@ -1612,6 +1656,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         }
 
         glBindVertexArray(0);
+        glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
 
     glEndQuery(GL_TIME_ELAPSED);
@@ -1854,7 +1899,10 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
 
     const GpuMesh* gpuMesh = assets.GetGpuMesh(meshKey);
     if (!gpuMesh) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
         glDeleteTextures(1, &tex);
         return 0;
     }
@@ -1885,6 +1933,7 @@ GLuint Renderer::RenderMeshThumbnail(const std::string& meshKey, const std::stri
 
     glUseProgram(modern.program);
     if (modern.skinned >= 0) glUniform1i(modern.skinned, 0);
+    if (modern.linearOutput >= 0) glUniform1i(modern.linearOutput, 0);
     if (modern.lodFade >= 0) glUniform1f(modern.lodFade, 0.0f);
     glUniformMatrix4fv(modern.model, 1, GL_FALSE, glm::value_ptr(model));
     glUniform4fv(modern.tint, 1, glm::value_ptr(tint));

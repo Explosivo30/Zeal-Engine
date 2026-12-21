@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class AssetManager;
@@ -66,6 +67,7 @@ private:
 
     UIFont defaultFont;
     std::unordered_map<std::string, std::unique_ptr<UIFont>> loadedFonts;
+    std::unordered_set<std::string> failedFonts;
     std::vector<UIVertex> vertices;
     std::vector<DrawBatch> batches;
 };

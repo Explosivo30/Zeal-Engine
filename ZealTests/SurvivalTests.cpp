@@ -269,7 +269,28 @@ void TestPlatformServicesAndSteamPlugin(const std::filesystem::path& dir) {
     Require(pluginHost.Services()->BackendKind() == PlatformBackendKind::Steam, "Loaded plugin reports Steam backend");
     Require(pluginHost.Services()->UnlockAchievement("STEAM_PLUGIN_OK"), "External plugin unlocked achievement");
     Require(pluginHost.Services()->IsAchievementUnlocked("STEAM_PLUGIN_OK"), "External plugin verified achievement");
+    // Failing to reload a missing plugin must NOT leave a dangling activeServices pointer
+    Require(!pluginHost.LoadPluginFromPath(dir / "missing_plugin.dll", pluginCfg),
+            "Failed plugin reload returns false");
+    pluginHost.Tick();
     pluginHost.Shutdown();
+
+    // Extended key enum coverage (F5, F9, Delete)
+    Require(Input::ButtonToString(Key::F5) == "Key.F5" && Input::ParseButton("Key.F5") == InputButton(Key::F5),
+            "Key::F5 roundtrip");
+    Require(Input::ButtonToString(Key::F9) == "Key.F9" && Input::ParseButton("Key.F9") == InputButton(Key::F9),
+            "Key::F9 roundtrip");
+
+    // Localization CSV must ignore _notes / empty header columns and Format() must not chain-expand placeholders
+    {
+        LocalizationTable csvLoc;
+        Require(csvLoc.LoadCsvString("key,en,es,_notes,\nhello,Hello,Hola,translator note,extra\nfmt,{0} vs {1},{0} contra {1},,\n"),
+                "CSV with comment/blank columns loads");
+        csvLoc.SetLanguage("en");
+        Require(csvLoc.Get("hello") == "Hello", "Comment/empty CSV columns do not overwrite English");
+        Require(csvLoc.Format("fmt", {"{1}", "Safe"}) == "{1} vs Safe",
+                "LocalizationTable::Format performs single-pass substitution without re-expanding args");
+    }
 }
 
 void TestPlayerPrefsAndTelemetry(const std::filesystem::path& tempRoot) {
@@ -294,10 +315,16 @@ void TestPlayerPrefsAndTelemetry(const std::filesystem::path& tempRoot) {
     Require(PlayerPrefs::Save(), "PlayerPrefs::Save writes atomic JSON file");
     Require(std::filesystem::is_regular_file(dir / "playerprefs.json"), "playerprefs.json exists on disk");
 
+    // Re-binding SaveSystem to the same store must preserve unsaved dirty PlayerPrefs
+    PlayerPrefs::SetInt("unsavedKey", 123);
+    SaveSystem::Bind(&store, nullptr, nullptr);
+    Require(PlayerPrefs::GetInt("unsavedKey", 0) == 123, "Re-binding same path preserves unsaved PlayerPrefs");
+
     // Rebind fresh from disk to confirm full round-trip persistence
     SaveSystem::Unbind();
     SaveSystem::Bind(&store, nullptr, nullptr);
     Require(PlayerPrefs::GetInt("highScore", 0) == 4200, "Persisted int survives Unbind/Bind");
+    Require(PlayerPrefs::GetInt("unsavedKey", 0) == 123, "Dirty PlayerPrefs flushed on Unbind");
     Require(PlayerPrefs::GetString("playerName", "") == "Edgar", "Persisted string survives Unbind/Bind");
     Require(PlayerPrefs::GetBool("tutorialDone", false), "Persisted bool survives Unbind/Bind");
 

@@ -19,6 +19,7 @@ std::string g_activeSceneName;
 
 std::future<Scene> g_pendingLoad;
 std::string g_pendingSceneName;
+std::unordered_map<uint32_t, uint32_t> g_lastPersistentIdMap;
 std::atomic<float> g_progress{ 0.0f };
 std::atomic<bool> g_loading{ false };
 
@@ -30,7 +31,7 @@ std::filesystem::path ResolveScenePath(const char* sceneKeyOrPath)
         return {};
     }
 
-    const std::filesystem::path raw(sceneKeyOrPath);
+    const std::filesystem::path raw = std::filesystem::u8path(sceneKeyOrPath);
     if (raw.is_absolute() && std::filesystem::is_regular_file(raw))
     {
         return raw;
@@ -66,19 +67,37 @@ void ApplyLoadedScene(Scene&& loadedScene, const std::string& sceneName)
         return;
     }
 
-    // 1. Collect all DontDestroyOnLoad objects and their descendants from the current scene.
+    // 1. Collect all DontDestroyOnLoad root objects and their descendants in parent-before-child order.
+    std::unordered_set<uint32_t> markedIds;
+    for (const GameObject& obj : g_activeScene->objects)
+    {
+        if (obj.dontDestroyOnLoad)
+        {
+            markedIds.insert(obj.id);
+        }
+    }
+
     std::vector<GameObject> persistent;
     std::unordered_set<uint32_t> collected;
 
-    for (std::size_t i = 0; i < g_activeScene->objects.size(); i++)
+    // Add persistent roots first (those whose parent is not also marked persistent)
+    for (const GameObject& obj : g_activeScene->objects)
     {
-        const GameObject& obj = g_activeScene->objects[i];
+        if (obj.dontDestroyOnLoad && markedIds.find(obj.parent) == markedIds.end() &&
+            collected.insert(obj.id).second)
+        {
+            persistent.push_back(obj);
+        }
+    }
+    // Fallback in case of cycles or orphan marked nodes
+    for (const GameObject& obj : g_activeScene->objects)
+    {
         if (obj.dontDestroyOnLoad && collected.insert(obj.id).second)
         {
             persistent.push_back(obj);
         }
     }
-
+    // BFS collect all descendants of persistent objects
     for (std::size_t i = 0; i < persistent.size(); i++)
     {
         for (std::size_t c = 0; c < g_activeScene->objects.size(); c++)
@@ -96,6 +115,8 @@ void ApplyLoadedScene(Scene&& loadedScene, const std::string& sceneName)
 
     // 3. Re-attach persistent objects with fresh IDs and remapped internal parent links.
     std::unordered_map<uint32_t, uint32_t> idMap;
+    std::vector<uint32_t> newPersistentIds;
+    newPersistentIds.reserve(persistent.size());
     for (std::size_t i = 0; i < persistent.size(); i++)
     {
         GameObject copy = std::move(persistent[i]);
@@ -107,8 +128,42 @@ void ApplyLoadedScene(Scene&& loadedScene, const std::string& sceneName)
 
         const uint32_t newId = g_activeScene->Add(std::move(copy));
         idMap[oldId] = newId;
+        newPersistentIds.push_back(newId);
     }
 
+    // 4. Remap internal GameObjectReferences on persistent objects.
+    for (uint32_t newId : newPersistentIds)
+    {
+        GameObject* obj = g_activeScene->Find(newId);
+        if (!obj) continue;
+        for (auto& [scriptName, fields] : obj->scriptFields)
+        {
+            for (auto& [fieldName, value] : fields)
+            {
+                if (auto* ref = std::get_if<GameObjectReference>(&value))
+                {
+                    if (ref->id != 0)
+                    {
+                        const auto it = idMap.find(ref->id);
+                        ref->id = (it != idMap.end()) ? it->second : 0;
+                    }
+                }
+            }
+        }
+        for (auto& [scriptName, refs] : obj->scriptObjects)
+        {
+            for (auto& [fieldName, refId] : refs)
+            {
+                if (refId != 0)
+                {
+                    const auto it = idMap.find(refId);
+                    refId = (it != idMap.end()) ? it->second : 0;
+                }
+            }
+        }
+    }
+
+    g_lastPersistentIdMap = std::move(idMap);
     g_activeSceneName = sceneName;
     g_progress.store(1.0f);
     g_loading.store(false);
@@ -117,6 +172,7 @@ void ApplyLoadedScene(Scene&& loadedScene, const std::string& sceneName)
     {
         g_onSceneLoaded(g_callbackUserData);
     }
+    g_lastPersistentIdMap.clear();
 }
 
 } // namespace
@@ -152,6 +208,7 @@ void SceneManager::Unbind()
     g_callbackUserData = nullptr;
     g_activeSceneName.clear();
     g_pendingSceneName.clear();
+    g_lastPersistentIdMap.clear();
     g_progress.store(0.0f);
     g_loading.store(false);
 }
@@ -182,8 +239,21 @@ bool SceneManager::LoadScene(const char* sceneKeyOrPath)
     const std::filesystem::path resolved = ResolveScenePath(sceneKeyOrPath);
     if (!std::filesystem::is_regular_file(resolved))
     {
-        Debug::LogError(("SceneManager::LoadScene: scene not found: " + resolved.string()).c_str());
+        Debug::LogError(("SceneManager::LoadScene: scene not found: " + resolved.u8string()).c_str());
         return false;
+    }
+
+    // Drain any in-flight async load so Pump() cannot overwrite this synchronous load later.
+    if (g_pendingLoad.valid())
+    {
+        try
+        {
+            (void)g_pendingLoad.get();
+        }
+        catch (...)
+        {
+        }
+        g_pendingSceneName.clear();
     }
 
     try
@@ -191,7 +261,7 @@ bool SceneManager::LoadScene(const char* sceneKeyOrPath)
         g_loading.store(true);
         g_progress.store(0.5f);
         Scene loaded = Scene::Load(resolved);
-        ApplyLoadedScene(std::move(loaded), resolved.stem().string());
+        ApplyLoadedScene(std::move(loaded), resolved.stem().u8string());
         return true;
     }
     catch (const std::exception& e)
@@ -219,11 +289,11 @@ bool SceneManager::LoadSceneAsync(const char* sceneKeyOrPath)
     const std::filesystem::path resolved = ResolveScenePath(sceneKeyOrPath);
     if (!std::filesystem::is_regular_file(resolved))
     {
-        Debug::LogError(("SceneManager::LoadSceneAsync: scene not found: " + resolved.string()).c_str());
+        Debug::LogError(("SceneManager::LoadSceneAsync: scene not found: " + resolved.u8string()).c_str());
         return false;
     }
 
-    g_pendingSceneName = resolved.stem().string();
+    g_pendingSceneName = resolved.stem().u8string();
     g_loading.store(true);
     g_progress.store(0.15f);
 
@@ -275,4 +345,9 @@ bool SceneManager::Pump()
         Debug::LogError((std::string("SceneManager::LoadSceneAsync error: ") + e.what()).c_str());
         return false;
     }
+}
+
+const std::unordered_map<uint32_t, uint32_t>& SceneManager::LastPersistentIdMap()
+{
+    return g_lastPersistentIdMap;
 }

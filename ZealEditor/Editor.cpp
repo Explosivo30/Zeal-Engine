@@ -273,9 +273,18 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     }
 
     const std::string projectName = assets.Root().filename().u8string();
-    saveStore = std::make_unique<SaveStore>(Zeal::Platform::UserDataDirectory("ZealEngine") /
-                                            (projectName.empty() ? "DefaultProject" : projectName));
-    SaveSystem::Bind(saveStore.get(), &audioEngine);
+    const std::filesystem::path playProfileDir =
+        Zeal::Platform::UserDataDirectory("ZealEngine") /
+        (projectName.empty() ? "DefaultProject" : projectName);
+    saveStore = std::make_unique<SaveStore>(playProfileDir);
+    SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
+
+    PlatformInitConfig playPlatCfg;
+    playPlatCfg.appName = projectName.empty() ? "ZealEditorPlay" : projectName;
+    playPlatCfg.localDataDir = playProfileDir;
+    playPlatCfg.allowExternalPlugin = false;
+    playPlatformServices.Initialize(playPlatCfg);
+    localizationTable.LoadDirectory(assets.Root() / "Assets" / "Localization");
 
     Log("Editor ready. Press Ctrl+K for Command Palette or drag an asset into Scene / Inspector.");
 }
@@ -321,7 +330,8 @@ void Editor::RegisterActions() {
     actions.Register({"file.save", "Save Scene", "Guardar escena", "File", "Ctrl+S",
                       [this]() { return !playing; }, [this]() { SaveScene(); }});
     actions.Register({"file.build_game", "Build Game...", "Compilar juego...", "File", "Ctrl+Shift+B",
-                      [this]() { return !playing && !IsLoading(); }, [this]() { OpenBuildGameDialog(); }});
+                      [this]() { return !playing && !IsLoading() && !scriptBuild.valid(); },
+                      [this]() { OpenBuildGameDialog(); }});
     actions.Register({"edit.undo", "Undo", "Deshacer", "Edit", "Ctrl+Z",
                       [this]() { return !playing && CanUndo(); }, [this]() { Undo(); }});
     actions.Register({"edit.redo", "Redo", "Rehacer", "Edit", "Ctrl+Y",
@@ -1412,8 +1422,14 @@ void Editor::CollabPopUp() {
 }
 
 Editor::~Editor() {
+    if (playing) {
+        StopPlay();
+    }
     NavMesh::Unbind();
     GameUI::Unbind();
+    Loc::Unbind();
+    PlatformServices::Unbind();
+    playPlatformServices.Shutdown();
     SaveSystem::Unbind();
     Audio::Unbind();
     audioEngine.Shutdown();
@@ -2506,7 +2522,8 @@ void Editor::PollScriptBuild() {
         const bool shouldEnterPlay = playRequested;
         playRequested = false;
         if (LiveScripts::Sources(assets.Root() / "Scripts") != buildingSources) {
-            std::filesystem::remove_all(file.parent_path());
+            std::error_code ec;
+            std::filesystem::remove_all(file.parent_path(), ec);
             StartScriptBuild(shouldEnterPlay);
             return;
         }
@@ -2536,7 +2553,10 @@ void Editor::StartScriptBuild(bool enterPlay) {
 
         try {
             buildingSources = LiveScripts::Sources(scriptsFolder);
-            if (!loadedSources || *loadedSources != buildingSources) {
+            if (buildingSources.empty()) {
+                loadedSources = buildingSources;
+                failedSources.reset();
+            } else if (!loadedSources || *loadedSources != buildingSources) {
                 scriptRunner.Clear();
 
                 scriptBuild = std::async(std::launch::async, [engineFolder = engineRoot, scriptsFolder] {
@@ -2583,35 +2603,59 @@ void Editor::PollScriptWatch(float dt) {
 }
 
 void Editor::SetupPlaySceneObjects() {
-    scriptRunner.Clear();
+    const std::unordered_set<uint32_t> retainedScriptIds =
+        scriptRunner.RetainPersistent(SceneManager::LastPersistentIdMap());
+    scriptRunner.SetInstantiateHandler(
+        [](Scene& targetScene, uint32_t objId, ScriptRunner& runner, void* userData) {
+            Editor* ed = static_cast<Editor*>(userData);
+            if (!ed) return;
+            const GameObject* obj = targetScene.Find(objId);
+            if (!obj) return;
+            const auto& types = ed->liveScripts.Types();
+            for (const std::string& name : obj->scripts) {
+                const auto type = types.find(name);
+                if (type == types.end()) {
+                    ed->Log("Script not compiled: " + name);
+                    continue;
+                }
+                std::unique_ptr instance = type->second(ScriptGameObject(targetScene, obj->id));
+                const auto fieldIt = obj->scriptFields.find(name);
+                const ScriptFieldMap* storedFields = (fieldIt != obj->scriptFields.end()) ? &fieldIt->second : nullptr;
+                ScriptFieldApplier applier(storedFields);
+                instance->SerializeFields(applier);
+                runner.Add(std::move(instance));
+            }
+        },
+        this);
     animators.clear();
     skinPalettes.clear();
     particleRuntimes.clear();
     particleBatches.clear();
+    renderer.InvalidateHiZ();
     audioEngine.StopAll();
     Audio::Bind(&audioEngine, &playScene, &assets);
     uiSystem.Clear();
     GameUI::Bind(&uiSystem, &playScene);
-    SaveSystem::Bind(saveStore.get(), &audioEngine);
+    Loc::Bind(&localizationTable);
+    PlatformServices::Bind(&playPlatformServices);
+    SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
 
-    navMeshWorld.ResetAgents();
-    if (!navMeshWorld.HasNavMesh()) {
-        for (const GameObject& obj : playScene.objects) {
-            if (!obj.navMeshSurface || !obj.navMeshSurface->enabled || !playScene.IsVisible(obj.id)) continue;
-            bool loaded = false;
-            if (!obj.navMeshSurface->bakedAsset.empty()) {
-                loaded = navMeshWorld.LoadFromFile(assets.Path(obj.navMeshSurface->bakedAsset));
-            }
-            if (!loaded) {
-                navMeshWorld.BakeFromScene(playScene, &assets, *obj.navMeshSurface);
-            }
-            break;
+    navMeshWorld.Clear();
+    for (const GameObject& obj : playScene.objects) {
+        if (!obj.navMeshSurface || !obj.navMeshSurface->enabled || !playScene.IsVisible(obj.id)) continue;
+        bool loaded = false;
+        if (!obj.navMeshSurface->bakedAsset.empty()) {
+            loaded = navMeshWorld.LoadFromFile(assets.Path(obj.navMeshSurface->bakedAsset));
         }
+        if (!loaded) {
+            navMeshWorld.BakeFromScene(playScene, &assets, *obj.navMeshSurface);
+        }
+        break;
     }
     NavMesh::Bind(&navMeshWorld, &playScene);
 
     physicsAccumulator = 0.0f;
-    physicsWorld.BuildFromScene(playScene);
+    physicsWorld.BuildFromScene(playScene, assets.Root());
     Physics::SetActiveWorld(&physicsWorld);
 
     for (const GameObject& object : playScene.objects) {
@@ -2629,7 +2673,7 @@ void Editor::SetupPlaySceneObjects() {
                         if (object.animator->currentTime > 0.0f) {
                             inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime,
                                                 object.animator->loop);
-                            inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
+                            inst.SetCurrentTime(object.animator->currentTime);
                         }
                     } else {
                         inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
@@ -2642,6 +2686,9 @@ void Editor::SetupPlaySceneObjects() {
     }
 
     for (const GameObject& object : playScene.objects) {
+        if (retainedScriptIds.find(object.id) != retainedScriptIds.end()) {
+            continue;
+        }
         for (const std::string& name : object.scripts) {
             const auto& types = liveScripts.Types();
             const auto type = types.find(name);
@@ -2690,6 +2737,16 @@ void Editor::OnPlaySceneLoaded(void* userData) {
     editor->playerController.reset();
     editor->playerInput = PlayerInput{};
     editor->SetupPlaySceneObjects();
+    if (const GameObject* chosen = editor->playScene.Find(editor->playCameraId);
+        chosen && chosen->player && chosen->player->enabled) {
+        try {
+            editor->playerController =
+                std::make_unique<PlayerController>(editor->playScene, editor->assets.Root(), chosen->id);
+            editor->FinishPlayer();
+        } catch (const std::exception& e) {
+            editor->Log(e.what());
+        }
+    }
     editor->Log(std::string("Scene loaded in Play: ") + SceneManager::GetActiveSceneName());
 }
 
@@ -2698,7 +2755,10 @@ void Editor::EnterPlay() {
     editCamera = camera;
     playing = true;
     paused = false;
+    Time::Reset();
     scriptInput.Reset();
+    localizationTable.Clear();
+    localizationTable.LoadDirectory(assets.Root() / "Assets" / "Localization");
     SceneManager::Bind(&playScene, assets.Root(), &Editor::OnPlaySceneLoaded, this);
     SceneManager::SetActiveSceneName(scenePath.stem().string().c_str());
     SetupPlaySceneObjects();
@@ -2717,10 +2777,8 @@ void Editor::EnterPlay() {
             playerController = std::make_unique<PlayerController>(playScene, assets.Root(), chosen->id);
             FinishPlayer();
         } catch (const std::exception& e) {
-            playing = false;
-            playScene = Scene{};
-            camera = editCamera;
             Log(e.what());
+            StopPlay();
             return;
         }
     } else
@@ -2748,8 +2806,11 @@ void Editor::StopPlay() {
     audioEngine.StopAll();
     uiSystem.Clear();
     GameUI::Unbind();
-    navMeshWorld.ResetAgents();
+    Loc::Unbind();
+    PlatformServices::Unbind();
+    navMeshWorld.Clear();
     NavMesh::Unbind();
+    Time::Reset();
     scriptInput.ClearAllActions();
     inputReader.ResetMouse();
     playRequested = false;
@@ -2768,6 +2829,7 @@ void Editor::StopPlay() {
     SyncCursorLock();
     camera = editCamera;
     playScene = Scene{};
+    renderer.InvalidateHiZ();
 }
 
 void Editor::TickPlay(float dt) {
@@ -2777,7 +2839,9 @@ void Editor::TickPlay(float dt) {
         return;
 
     // Step by a deterministic fixed timestep when frame-stepping while paused
-    const float stepDt = stepOneFrame ? Time::FixedDeltaTime() : dt;
+    const bool didStepOneFrame = stepOneFrame;
+    const float rawStepDt = didStepOneFrame ? Time::FixedDeltaTime() : dt;
+    const float stepDt = didStepOneFrame ? Time::FixedDeltaTime() : Time::DeltaTime();
     stepOneFrame = false;
 
     // Complete any pending async scene transition on the main-thread frame boundary
@@ -2789,7 +2853,7 @@ void Editor::TickPlay(float dt) {
     }
 
     if (navMeshWorld.HasNavMesh()) {
-        navMeshWorld.UpdateAgents(playScene, stepDt);
+        navMeshWorld.UpdateAgents(playScene, rawStepDt);
     }
 
     // Step Jolt PhysicsWorld  fixed capped at 8 substeps to prevent spiral of death
@@ -2797,10 +2861,14 @@ void Editor::TickPlay(float dt) {
     if (fixedStep > 0.0f && stepDt > 0.0f) {
         physicsAccumulator += stepDt;
         int steps = 0;
+        const ScopedScriptInput input(scriptInput);
         while (physicsAccumulator >= fixedStep && steps < 8) {
             physicsWorld.Step(playScene, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             steps++;
+        }
+        if (physicsAccumulator > fixedStep) {
+            physicsAccumulator = fixedStep;
         }
     }
 
@@ -2822,7 +2890,7 @@ void Editor::TickPlay(float dt) {
             inst.Play(object.animator->clipName.c_str(), object.animator->loop, object.animator->speed);
         }
         if (object.animator->playing) {
-            inst.Update(*asset, object.animator->timeChannel, 1.0f);
+            inst.Update(*asset, object.animator->timeChannel, object.timeScale);
             object.animator->currentTime = inst.CurrentTime();
         } else if (!object.animator->clipName.empty()) {
             inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
@@ -2834,17 +2902,31 @@ void Editor::TickPlay(float dt) {
         playerController->Update(stepDt, playerInput);
         playerInput.jumpPressed = false;
         camera.position = playerController->Eye();
+        if (const auto* object = playScene.Find(playCameraId)) {
+            const auto current = playScene.WorldMatrix(object->id);
+            Transform world;
+            world.position = playerController->Feet();
+            world.rotation = DirectionToRotation(glm::vec3(camera.Forward().x, 0, camera.Forward().z));
+            world.scale = {glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])),
+                           glm::length(glm::vec3(current[2]))};
+            playScene.SetWorldMatrix(object->id, world.Matrix());
+        }
+    } else if (const auto* camObj = playScene.Find(playCameraId)) {
+        // Sync render camera from the active scene Camera GameObject (matching ZealPlayer).
+        const glm::mat4 world = playScene.WorldMatrix(camObj->id);
+        camera.position = glm::vec3(world[3]);
+        const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+        if (glm::length(forward) > 1e-4f) {
+            camera.LookAt(camera.position + glm::normalize(forward));
+        }
+        if (camObj->camera) {
+            camera.fov = camObj->camera->fov;
+            camera.nearPlane = camObj->camera->nearPlane;
+            camera.farPlane = camObj->camera->farPlane;
+        }
     }
-    if (const auto* object = playScene.Find(playCameraId)) {
-        const auto current = playScene.WorldMatrix(object->id);
-        Transform world;
-        world.position = playerController ? playerController->Feet() : camera.position;
-        world.rotation = DirectionToRotation(playerController ? glm::vec3(camera.Forward().x, 0, camera.Forward().z)
-                                                              : camera.Forward());
-        world.scale = {glm::length(glm::vec3(current[0])), glm::length(glm::vec3(current[1])),
-                       glm::length(glm::vec3(current[2]))};
-        playScene.SetWorldMatrix(object->id, world.Matrix());
-    }
+
+    UpdateParticles(playScene, didStepOneFrame ? stepDt : dt);
 }
 
 void Editor::ToggleFlashlight() {
@@ -2940,6 +3022,10 @@ void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool st
         auto loaded = empty ? (starterTemplate ? AssetOperations::CreateStarterScene() : Scene{}) : Scene::Load(path);
         pendingSnapshot.reset();
         history.Clear();
+        navMeshWorld.Clear();
+        particleRuntimes.clear();
+        particleBatches.clear();
+        renderer.InvalidateHiZ();
         scene = std::move(loaded);
         selection.Clear();
         inspectedAssetKey.clear();
@@ -3916,14 +4002,25 @@ void Editor::UpdateEditSkinPalettes() {
 
 void Editor::UpdateParticles(const Scene& targetScene, float dt) {
     particleBatches.clear();
+    std::unordered_set<uint32_t> aliveEmitters;
+    struct SortedBatch {
+        float distSq = 0.0f;
+        ParticleRenderBatch batch;
+    };
+    std::vector<SortedBatch> sorted;
+
     for (const GameObject& object : targetScene.objects) {
         if (!object.particleSystem || !object.particleSystem->enabled || !targetScene.IsVisible(object.id)) {
             continue;
         }
+        aliveEmitters.insert(object.id);
         const ParticleSystemComponent& ps = *object.particleSystem;
         ParticleSystemRuntime& rt = particleRuntimes[object.id];
-        const float stepDt = playing ? (paused ? 0.0f : Time::DeltaTimeFor(ps.timeChannel, 1.0f)) : dt;
-        rt.Update(ps, targetScene.WorldMatrix(object.id), stepDt);
+        const float stepDt = playing
+            ? (paused ? dt : Time::DeltaTimeFor(ps.timeChannel, object.timeScale))
+            : dt;
+        const glm::mat4 world = targetScene.WorldMatrix(object.id);
+        rt.Update(ps, world, stepDt);
 
         if (rt.ActiveCount() > 0) {
             ParticleRenderBatch batch;
@@ -3931,9 +4028,29 @@ void Editor::UpdateParticles(const Scene& targetScene, float dt) {
             batch.additiveBlend = ps.additiveBlend;
             rt.BuildInstances(ps, camera.position, batch.instances);
             if (!batch.instances.empty()) {
-                particleBatches.push_back(std::move(batch));
+                const glm::vec3 d = glm::vec3(world[3]) - camera.position;
+                sorted.push_back({glm::dot(d, d), std::move(batch)});
             }
         }
+    }
+
+    for (auto it = particleRuntimes.begin(); it != particleRuntimes.end();) {
+        if (aliveEmitters.find(it->first) == aliveEmitters.end()) {
+            it = particleRuntimes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    std::stable_sort(sorted.begin(), sorted.end(), [](const SortedBatch& a, const SortedBatch& b) {
+        if (a.batch.additiveBlend != b.batch.additiveBlend) {
+            return !a.batch.additiveBlend;
+        }
+        return a.distSq > b.distSq;
+    });
+    particleBatches.reserve(sorted.size());
+    for (SortedBatch& sb : sorted) {
+        particleBatches.push_back(std::move(sb.batch));
     }
 }
 

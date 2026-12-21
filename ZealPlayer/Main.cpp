@@ -28,6 +28,10 @@ int main(int argc, char** argv) {
             options.screenshotPath = std::filesystem::u8path(argv[++i]);
         } else if (arg == "--smoke-test") {
             options.smokeTest = true;
+        } else if (arg == "--strict-scripts") {
+            options.strictScripts = true;
+        } else if (arg == "--smoke-click" && i + 1 < argc) {
+            options.smokeClickTargets.push_back(argv[++i]);
         } else if (arg == "--console") {
             attachConsole = true;
         } else if (arg == "--smoke-frames" && i + 1 < argc) {

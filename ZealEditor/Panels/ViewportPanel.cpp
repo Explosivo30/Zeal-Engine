@@ -58,29 +58,51 @@ void Editor::DrawViewportPanel(float dt) {
                 double x = 0, y = 0;
                 glfwGetCursorPos(nativeWindow, &x, &y);
                 if (rawMouseReady) {
-                    const float sensitivity = playerController->Settings().sensitivity;
+                    const GameSettings& gs = SaveSystem::ActiveSettings();
+                    const float sensitivity = std::clamp(gs.mouseSensitivity, 0.01f, 2.0f);
+                    const float ySign = gs.invertY ? 1.0f : -1.0f;
                     camera.yaw += static_cast<float>(x - lastMouseX) * sensitivity;
                     camera.pitch =
-                        std::clamp(camera.pitch - static_cast<float>(y - lastMouseY) * sensitivity, -89.f, 89.f);
+                        std::clamp(camera.pitch + static_cast<float>(y - lastMouseY) * sensitivity * ySign, -89.f, 89.f);
                 }
                 lastMouseX = x;
                 lastMouseY = y;
                 rawMouseReady = true;
             }
+            auto ensureAction = [this](const char* name, std::initializer_list<InputButton> defaults) {
+                if (!scriptInput.HasAction(name)) {
+                    scriptInput.BindAction(name, defaults);
+                }
+            };
+            ensureAction("MoveForward", {Key::W});
+            ensureAction("MoveBackward", {Key::S});
+            ensureAction("MoveLeft", {Key::A});
+            ensureAction("MoveRight", {Key::D});
+            ensureAction("Jump", {Key::Space, GamepadButton::South});
+            ensureAction("Crouch", {Key::LeftControl, Key::C});
+            ensureAction("Walk", {Key::LeftShift});
+            ensureAction("Flashlight", {Key::F});
+
+            const InputSample& cur = scriptInput.Current();
+            const InputSample& prev = scriptInput.Previous();
             playerInput.yaw = camera.yaw;
-            playerInput.move.x =
-                (ImGui::IsKeyDown(ImGuiKey_D) ? 1.f : 0.f) - (ImGui::IsKeyDown(ImGuiKey_A) ? 1.f : 0.f);
-            playerInput.move.y =
-                (ImGui::IsKeyDown(ImGuiKey_W) ? 1.f : 0.f) - (ImGui::IsKeyDown(ImGuiKey_S) ? 1.f : 0.f);
-            playerInput.jumpPressed = ImGui::IsKeyPressed(ImGuiKey_Space, false);
-            playerInput.crouch = io.KeyCtrl;
-            playerInput.walk = io.KeyShift;
-            if (ImGui::IsKeyPressed(ImGuiKey_F))
+            playerInput.move.x = (scriptInput.IsActionHeld(cur, "MoveRight") ? 1.f : 0.f) -
+                                 (scriptInput.IsActionHeld(cur, "MoveLeft") ? 1.f : 0.f);
+            playerInput.move.y = (scriptInput.IsActionHeld(cur, "MoveForward") ? 1.f : 0.f) -
+                                 (scriptInput.IsActionHeld(cur, "MoveBackward") ? 1.f : 0.f);
+            if (cur.hasGamepad && glm::length(playerInput.move) < 0.01f) {
+                playerInput.move.x = cur.leftStick.x;
+                playerInput.move.y = cur.leftStick.y;
+            }
+            playerInput.jumpPressed = scriptInput.IsActionHeld(cur, "Jump") && !scriptInput.IsActionHeld(prev, "Jump");
+            playerInput.crouch = scriptInput.IsActionHeld(cur, "Crouch");
+            playerInput.walk = scriptInput.IsActionHeld(cur, "Walk");
+            if (scriptInput.IsActionHeld(cur, "Flashlight") && !scriptInput.IsActionHeld(prev, "Flashlight"))
                 ToggleFlashlight();
             if (ImGui::IsKeyPressed(ImGuiKey_R))
                 playerController->Respawn();
         }
-    } else {
+    } else if (!playing || playCameraId == 0) {
         if (!ImGui::IsMouseDown(1))
             navigating = false;
         if (windowHovered && ImGui::IsMouseClicked(1))
@@ -131,6 +153,10 @@ void Editor::DrawViewportPanel(float dt) {
             camera.position += camera.Forward() * io.MouseWheel * std::max(1.f, camera.speed * .3f);
         if (playing && windowHovered && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
             ToggleFlashlight();
+    } else {
+        navigating = false;
+        if (windowHovered && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
+            ToggleFlashlight();
     }
 
     // Allow Escape or losing window focus to release a script-requested cursor lock.
@@ -163,7 +189,9 @@ void Editor::DrawViewportPanel(float dt) {
         UpdateEditSkinPalettes();
     }
     const Scene& visibleScene = RenderScene();
-    UpdateParticles(visibleScene, dt);
+    if (!playing) {
+        UpdateParticles(visibleScene, dt);
+    }
     const std::chrono::steady_clock::time_point simEnd = std::chrono::steady_clock::now();
     lastSimCpuMs = std::chrono::duration<float, std::milli>(simEnd - simStart).count();
     if (navMeshWorld.HasNavMesh()) {
@@ -378,7 +406,8 @@ void Editor::DrawViewportPanel(float dt) {
 
     const bool hovered = imageHovered && !hudHovered;
     auto* object = scene.Find(selection.Active());
-    if (object && !navigating && !playing && !IsObjectLockedByOther(object->id)) {
+    const bool selectedIsUI = object && (object->rectTransform.has_value() || object->uiCanvas.has_value());
+    if (object && !selectedIsUI && !navigating && !playing && !IsObjectLockedByOther(object->id)) {
         const auto view = camera.View(), projection = camera.Projection(sceneSize.x / sceneSize.y);
         auto matrix = scene.WorldMatrix(object->id);
         ImGuizmo::SetOrthographic(false);
@@ -484,8 +513,230 @@ void Editor::DrawViewportPanel(float dt) {
         }
     }
 
+    // 2D UI Overlay Manipulator (outline, anchors, pivot, 8 resize handles + drag-to-move with single Undo)
+    bool uiManipulatorCaptured = false;
+    if (!playing) {
+        auto* draw = ImGui::GetWindowDrawList();
+        const ImVec2 clipMax(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
+        draw->PushClipRect(sceneOrigin, clipMax, true);
+
+        const float localMouseX = io.MousePos.x - sceneOrigin.x;
+        const float localMouseY = io.MousePos.y - sceneOrigin.y;
+
+        // Finish or update an active UI drag gesture
+        if (uiDragHandle >= 0) {
+            GameObject* dragObj = scene.Find(uiDragObjectId);
+            if (!dragObj || !dragObj->rectTransform || !ImGui::IsMouseDown(0) || IsObjectLockedByOther(uiDragObjectId)) {
+                if (dragObj && dragObj->rectTransform && !uiDragBeforeJson.empty()) {
+                    const bool changed = (dragObj->rectTransform->anchoredPosition != uiDragStartPos) ||
+                                         (dragObj->rectTransform->sizeDelta != uiDragStartSize);
+                    if (changed) {
+                        std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                        deltas.push_back({dragObj->id, uiDragBeforeJson, Scene::EncodeObjectJson(*dragObj)});
+                        const std::string verb = (uiDragHandle == 0) ? "Move UI " : "Resize UI ";
+                        PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(
+                            verb + dragObj->name, std::move(deltas), 0ULL));
+                        SendObjectToCollab(dragObj->id);
+                    }
+                }
+                uiDragHandle = -1;
+                uiDragObjectId = 0;
+                uiDragBeforeJson.clear();
+            } else {
+                uiManipulatorCaptured = true;
+                RectTransformComponent& rt = *dragObj->rectTransform;
+                const float invScale = 1.0f / std::max(0.001f, uiDragScale);
+                const float dx = (io.MousePos.x - uiDragStartMouse.x) * invScale;
+                const float dy = (io.MousePos.y - uiDragStartMouse.y) * invScale;
+                const float snapStep = snap ? std::max(1.0f, snapValue) : 0.0f;
+                auto applySnap = [snapStep](float v) {
+                    return snapStep > 0.0f ? std::round(v / snapStep) * snapStep : v;
+                };
+
+                if (uiDragHandle == 0) {
+                    rt.anchoredPosition.x = applySnap(uiDragStartPos.x + dx);
+                    rt.anchoredPosition.y = applySnap(uiDragStartPos.y + dy);
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+                } else {
+                    const bool hasLeft   = (uiDragHandle == 1 || uiDragHandle == 7 || uiDragHandle == 8);
+                    const bool hasRight  = (uiDragHandle == 3 || uiDragHandle == 4 || uiDragHandle == 5);
+                    const bool hasTop    = (uiDragHandle == 1 || uiDragHandle == 2 || uiDragHandle == 3);
+                    const bool hasBottom = (uiDragHandle == 5 || uiDragHandle == 6 || uiDragHandle == 7);
+
+                    const float startW = uiDragStartRect.width * invScale;
+                    const float startH = uiDragStartRect.height * invScale;
+                    constexpr float kMinSize = 4.0f;
+
+                    float dW = 0.0f;
+                    float dH = 0.0f;
+                    float dPosX = 0.0f;
+                    float dPosY = 0.0f;
+
+                    if (hasLeft) {
+                        dW = std::max(kMinSize - startW, applySnap(-dx));
+                        dPosX = -dW * (1.0f - rt.pivot.x);
+                    } else if (hasRight) {
+                        dW = std::max(kMinSize - startW, applySnap(dx));
+                        dPosX = dW * rt.pivot.x;
+                    }
+                    if (hasTop) {
+                        dH = std::max(kMinSize - startH, applySnap(-dy));
+                        dPosY = -dH * (1.0f - rt.pivot.y);
+                    } else if (hasBottom) {
+                        dH = std::max(kMinSize - startH, applySnap(dy));
+                        dPosY = dH * rt.pivot.y;
+                    }
+
+                    rt.sizeDelta.x = uiDragStartSize.x + dW;
+                    rt.sizeDelta.y = uiDragStartSize.y + dH;
+                    rt.anchoredPosition.x = uiDragStartPos.x + dPosX;
+                    rt.anchoredPosition.y = uiDragStartPos.y + dPosY;
+                }
+                dirty = true;
+            }
+        }
+
+        // Draw selection outline, anchors, pivot, and 8 resize handles for selected UI RectTransform
+        if (object && object->rectTransform && object->rectTransform->enabled && scene.IsVisible(object->id)) {
+            if (const std::optional<UILayoutEntry> entry = uiSystem.GetLayoutEntry(object->id)) {
+                const RectTransformComponent& rt = *object->rectTransform;
+                const UIRect& r = entry->rect;
+                const ImVec2 pMin(sceneOrigin.x + r.x, sceneOrigin.y + r.y);
+                const ImVec2 pMax(sceneOrigin.x + r.x + r.width, sceneOrigin.y + r.y + r.height);
+                const ImVec2 pMid((pMin.x + pMax.x) * 0.5f, (pMin.y + pMax.y) * 0.5f);
+
+                // Selection outline
+                const ImU32 outlineCol = IM_COL32(64, 232, 238, 255);
+                const ImU32 fillCol = IM_COL32(64, 232, 238, 24);
+                draw->AddRectFilled(pMin, pMax, fillCol);
+                draw->AddRect(pMin, pMax, outlineCol, 0.0f, 0, 1.6f);
+
+                // Anchor markers on parent rect
+                const UIRect& pr = entry->parentRect;
+                const ImVec2 aMin(sceneOrigin.x + pr.x + pr.width * rt.anchorMin.x,
+                                  sceneOrigin.y + pr.y + pr.height * rt.anchorMin.y);
+                const ImVec2 aMax(sceneOrigin.x + pr.x + pr.width * rt.anchorMax.x,
+                                  sceneOrigin.y + pr.y + pr.height * rt.anchorMax.y);
+                const ImU32 anchorCol = IM_COL32(255, 200, 75, 230);
+                if (glm::distance(rt.anchorMin, rt.anchorMax) > 0.001f) {
+                    draw->AddRect(aMin, aMax, IM_COL32(255, 200, 75, 130), 0.0f, 0, 1.0f);
+                }
+                auto drawDiamond = [&](ImVec2 c, float rad) {
+                    const ImVec2 pts[4] = {{c.x, c.y - rad}, {c.x + rad, c.y}, {c.x, c.y + rad}, {c.x - rad, c.y}};
+                    draw->AddQuadFilled(pts[0], pts[1], pts[2], pts[3], anchorCol);
+                };
+                drawDiamond(aMin, 4.5f);
+                if (glm::distance(rt.anchorMin, rt.anchorMax) > 0.001f) {
+                    drawDiamond(aMax, 4.5f);
+                }
+
+                // Pivot indicator
+                const ImVec2 pivotPt(pMin.x + r.width * rt.pivot.x, pMin.y + r.height * rt.pivot.y);
+                draw->AddCircle(pivotPt, 5.0f, IM_COL32(255, 255, 255, 235), 16, 1.4f);
+                draw->AddCircleFilled(pivotPt, 2.0f, outlineCol);
+
+                // 8 resize handles: 1=TL, 2=T, 3=TR, 4=R, 5=BR, 6=B, 7=BL, 8=L
+                const ImVec2 handles[8] = {
+                    {pMin.x, pMin.y}, {pMid.x, pMin.y}, {pMax.x, pMin.y}, {pMax.x, pMid.y},
+                    {pMax.x, pMax.y}, {pMid.x, pMax.y}, {pMin.x, pMax.y}, {pMin.x, pMid.y}
+                };
+                const ImGuiMouseCursor cursors[8] = {
+                    ImGuiMouseCursor_ResizeNWSE, ImGuiMouseCursor_ResizeNS, ImGuiMouseCursor_ResizeNESW,
+                    ImGuiMouseCursor_ResizeEW, ImGuiMouseCursor_ResizeNWSE, ImGuiMouseCursor_ResizeNS,
+                    ImGuiMouseCursor_ResizeNESW, ImGuiMouseCursor_ResizeEW
+                };
+
+                int hoveredHandle = -1;
+                constexpr float kHandleDrawHalf = 4.0f;
+                constexpr float kHandleHitHalf = 7.0f;
+                for (int h = 0; h < 8; ++h) {
+                    const bool over = hovered &&
+                                      std::abs(io.MousePos.x - handles[h].x) <= kHandleHitHalf &&
+                                      std::abs(io.MousePos.y - handles[h].y) <= kHandleHitHalf;
+                    if (over && hoveredHandle < 0) {
+                        hoveredHandle = h + 1;
+                    }
+                    const bool active = (uiDragHandle == h + 1 && uiDragObjectId == object->id);
+                    const ImVec2 hMin(handles[h].x - kHandleDrawHalf, handles[h].y - kHandleDrawHalf);
+                    const ImVec2 hMax(handles[h].x + kHandleDrawHalf, handles[h].y + kHandleDrawHalf);
+                    draw->AddRectFilled(hMin, hMax, (over || active) ? outlineCol : IM_COL32(245, 250, 255, 255));
+                    draw->AddRect(hMin, hMax, IM_COL32(15, 24, 34, 255), 0.0f, 0, 1.2f);
+                }
+
+                if (uiDragHandle < 0 && hovered && !navigating && !io.KeyAlt && !IsObjectLockedByOther(object->id)) {
+                    if (hoveredHandle > 0) {
+                        uiManipulatorCaptured = true;
+                        ImGui::SetMouseCursor(cursors[hoveredHandle - 1]);
+                        if (ImGui::IsMouseClicked(0)) {
+                            uiDragHandle = hoveredHandle;
+                            uiDragObjectId = object->id;
+                            uiDragStartMouse = io.MousePos;
+                            uiDragStartPos = rt.anchoredPosition;
+                            uiDragStartSize = rt.sizeDelta;
+                            uiDragStartRect = r;
+                            uiDragScale = entry->canvasScale;
+                            uiDragBeforeJson = Scene::EncodeObjectJson(*object);
+                        }
+                    } else if (r.Contains(localMouseX, localMouseY) &&
+                               uiSystem.PickTopmost(localMouseX, localMouseY) == object->id) {
+                        uiManipulatorCaptured = true;
+                        if (ImGui::IsMouseClicked(0)) {
+                            uiDragHandle = 0;
+                            uiDragObjectId = object->id;
+                            uiDragStartMouse = io.MousePos;
+                            uiDragStartPos = rt.anchoredPosition;
+                            uiDragStartSize = rt.sizeDelta;
+                            uiDragStartRect = r;
+                            uiDragScale = entry->canvasScale;
+                            uiDragBeforeJson = Scene::EncodeObjectJson(*object);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Direct click-to-select (and immediate drag) on any visible UI element before 3D picking
+        if (!uiManipulatorCaptured && uiDragHandle < 0 && hovered && !navigating && !io.KeyAlt &&
+            ImGui::IsMouseClicked(0) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
+            const uint32_t uiPicked = uiSystem.PickTopmost(localMouseX, localMouseY);
+            if (uiPicked != 0) {
+                uiManipulatorCaptured = true;
+                if (IsObjectLockedByOther(uiPicked)) {
+                    const auto owner = CollabLockOwnerInfo(uiPicked);
+                    Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
+                } else {
+                    if (io.KeyCtrl) {
+                        ToggleSelection(uiPicked);
+                    } else {
+                        SelectSingle(uiPicked);
+                    }
+                    if (GameObject* pickedObj = scene.Find(uiPicked);
+                        pickedObj && pickedObj->rectTransform && pickedObj->rectTransform->enabled) {
+                        if (const std::optional<UILayoutEntry> entry = uiSystem.GetLayoutEntry(uiPicked)) {
+                            uiDragHandle = 0;
+                            uiDragObjectId = uiPicked;
+                            uiDragStartMouse = io.MousePos;
+                            uiDragStartPos = pickedObj->rectTransform->anchoredPosition;
+                            uiDragStartSize = pickedObj->rectTransform->sizeDelta;
+                            uiDragStartRect = entry->rect;
+                            uiDragScale = entry->canvasScale;
+                            uiDragBeforeJson = Scene::EncodeObjectJson(*pickedObj);
+                        }
+                    }
+                }
+            }
+        }
+
+        draw->PopClipRect();
+    } else if (uiDragHandle >= 0) {
+        uiDragHandle = -1;
+        uiDragObjectId = 0;
+        uiDragBeforeJson.clear();
+    }
+
     // Marquee (box) multi-selection & single-click picking
-    if (!playing && !io.KeyAlt && !navigating && !viewCubeHovered && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
+    if (!playing && !io.KeyAlt && !navigating && !viewCubeHovered && !uiManipulatorCaptured &&
+        !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
         if (hovered && ImGui::IsMouseClicked(0)) {
             marqueeActive = true;
             marqueeStart = io.MousePos;
@@ -515,6 +766,7 @@ void Editor::DrawViewportPanel(float dt) {
                 std::vector<uint32_t> boxed = io.KeyCtrl ? ActiveSelection() : std::vector<uint32_t>{};
                 for (const GameObject& candidate : scene.objects) {
                     if (!scene.IsVisible(candidate.id) || IsObjectLockedByOther(candidate.id)) continue;
+                    if (candidate.rectTransform.has_value() || candidate.uiCanvas.has_value()) continue;
                     const glm::vec4 clip = vp * scene.WorldMatrix(candidate.id) * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
                     if (clip.w <= 0.0001f) continue;
                     const glm::vec3 ndc = glm::vec3(clip) / clip.w;
@@ -623,31 +875,94 @@ void Editor::DrawCollisionHelpers() {
     const auto world = scene.WorldMatrix(activeId);
     if (object->collider && object->collider->enabled) {
         const auto& collider = *object->collider;
-        glm::vec3 minimum(-.5f), maximum(.5f);
-        if ((collider.useMeshBounds || collider.type == ColliderType::Mesh) && !object->mesh.empty()) {
-            const auto& mesh = assets.GetModel(object->mesh);
-            minimum = mesh.Min();
-            maximum = mesh.Max();
-        }
-        if (collider.type == ColliderType::Box && !collider.useMeshBounds) {
-            minimum = collider.center - collider.size * .5f;
-            maximum = collider.center + collider.size * .5f;
+        const ImU32 color = collider.isTrigger
+            ? IM_COL32(95, 220, 255, 230)
+            : (collider.type == ColliderType::Mesh || collider.type == ColliderType::ConvexHull
+                   ? IM_COL32(255, 207, 99, 230)
+                   : IM_COL32(99, 255, 151, 230));
+
+        const glm::vec3 worldScale(
+            std::max(0.001f, glm::length(glm::vec3(world[0]))),
+            std::max(0.001f, glm::length(glm::vec3(world[1]))),
+            std::max(0.001f, glm::length(glm::vec3(world[2]))));
+        glm::mat3 rotMat(1.0f);
+        rotMat[0] = glm::vec3(world[0]) / worldScale.x;
+        rotMat[1] = glm::vec3(world[1]) / worldScale.y;
+        rotMat[2] = glm::vec3(world[2]) / worldScale.z;
+        const glm::vec3 centerWorld = glm::vec3(world * glm::vec4(collider.center, 1.0f));
+
+        if (collider.type == ColliderType::Sphere) {
+            const float radius = std::max(0.01f, collider.radius * std::max({worldScale.x, worldScale.y, worldScale.z}));
+            auto drawRing = [&](glm::vec3 u, glm::vec3 v) {
+                for (int i = 0; i < 32; ++i) {
+                    const float a = i * 6.2831853f / 32.0f;
+                    const float b = (i + 1) * 6.2831853f / 32.0f;
+                    line(centerWorld + (u * std::cos(a) + v * std::sin(a)) * radius,
+                         centerWorld + (u * std::cos(b) + v * std::sin(b)) * radius, color);
+                }
+            };
+            drawRing(rotMat[0], rotMat[1]);
+            drawRing(rotMat[0], rotMat[2]);
+            drawRing(rotMat[1], rotMat[2]);
+            draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color, "Sphere Collider");
+        } else if (collider.type == ColliderType::Capsule) {
+            const float horizScale = std::max(worldScale.x, worldScale.z);
+            const float radius = std::max(0.01f, collider.radius * horizScale);
+            const float totalH = std::max(radius * 2.0f + 0.02f, collider.height * worldScale.y);
+            const float halfCyl = std::max(0.01f, (totalH - 2.0f * radius) * 0.5f);
+            const glm::vec3 rx = rotMat[0], ry = rotMat[1], rz = rotMat[2];
+            for (const float h : {-halfCyl, halfCyl}) {
+                for (int i = 0; i < 32; ++i) {
+                    const float a = i * 6.2831853f / 32.0f;
+                    const float b = (i + 1) * 6.2831853f / 32.0f;
+                    line(centerWorld + ry * h + (rx * std::cos(a) + rz * std::sin(a)) * radius,
+                         centerWorld + ry * h + (rx * std::cos(b) + rz * std::sin(b)) * radius, color);
+                }
+            }
+            for (const glm::vec3& dir : {rx, -rx, rz, -rz}) {
+                line(centerWorld + dir * radius - ry * halfCyl, centerWorld + dir * radius + ry * halfCyl, color);
+            }
+            for (const glm::vec3& axis : {rx, rz}) {
+                for (int upper = 0; upper < 2; ++upper) {
+                    const float sign = upper ? 1.0f : -1.0f;
+                    for (int i = 0; i < 16; ++i) {
+                        const float a = i * 3.14159265f / 16.0f;
+                        const float b = (i + 1) * 3.14159265f / 16.0f;
+                        line(centerWorld + axis * (radius * std::cos(a)) + ry * (sign * (halfCyl + radius * std::sin(a))),
+                             centerWorld + axis * (radius * std::cos(b)) + ry * (sign * (halfCyl + radius * std::sin(b))),
+                             color);
+                    }
+                }
+            }
+            draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color, "Capsule Collider");
         } else {
-            minimum += collider.center;
-            maximum += collider.center;
+            glm::vec3 minimum(-.5f), maximum(.5f);
+            if ((collider.useMeshBounds || collider.type == ColliderType::Mesh || collider.type == ColliderType::ConvexHull) &&
+                !object->mesh.empty()) {
+                const auto& mesh = assets.GetModel(object->mesh);
+                minimum = mesh.Min();
+                maximum = mesh.Max();
+            }
+            if (collider.type == ColliderType::Box && !collider.useMeshBounds) {
+                minimum = collider.center - collider.size * .5f;
+                maximum = collider.center + collider.size * .5f;
+            } else {
+                minimum += collider.center;
+                maximum += collider.center;
+            }
+            glm::vec3 points[8];
+            for (int i = 0; i < 8; ++i)
+                points[i] = glm::vec3(world * glm::vec4((i & 1) ? maximum.x : minimum.x, (i & 2) ? maximum.y : minimum.y,
+                                                        (i & 4) ? maximum.z : minimum.z, 1));
+            for (int i = 0; i < 8; ++i)
+                for (int bit = 1; bit <= 4; bit *= 2)
+                    if (!(i & bit))
+                        line(points[i], points[i | bit], color);
+            const char* label = collider.type == ColliderType::Box
+                ? "Box Collider"
+                : (collider.type == ColliderType::ConvexHull ? "Convex Hull Collider: bounds" : "Mesh Collider: bounds");
+            draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color, label);
         }
-        glm::vec3 points[8];
-        for (int i = 0; i < 8; ++i)
-            points[i] = glm::vec3(world * glm::vec4((i & 1) ? maximum.x : minimum.x, (i & 2) ? maximum.y : minimum.y,
-                                                    (i & 4) ? maximum.z : minimum.z, 1));
-        const auto color =
-            collider.type == ColliderType::Box ? IM_COL32(99, 255, 151, 230) : IM_COL32(255, 207, 99, 230);
-        for (int i = 0; i < 8; ++i)
-            for (int bit = 1; bit <= 4; bit *= 2)
-                if (!(i & bit))
-                    line(points[i], points[i | bit], color);
-        draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color,
-                      collider.type == ColliderType::Box ? "Box Collider" : "Mesh Collider: mesh bounds");
     }
     if (object->player && object->player->enabled) {
         const auto& p = *object->player;

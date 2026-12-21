@@ -103,25 +103,31 @@ std::optional<SaveValue> DecodeSaveValue(const Json& item) {
     if (!item.is_object() || !item.contains("type") || !item.contains("value")) {
         return std::nullopt;
     }
-    const std::string type = item.value("type", std::string{});
-    const Json& raw = item.at("value");
-    if (type == "int" && raw.is_number_integer()) {
-        return raw.get<int>();
-    }
-    if (type == "float" && raw.is_number()) {
-        return raw.get<float>();
-    }
-    if (type == "bool" && raw.is_boolean()) {
-        return raw.get<bool>();
-    }
-    if (type == "string" && raw.is_string()) {
-        return raw.get<std::string>();
-    }
-    if (type == "vec2" && raw.is_array() && raw.size() >= 2) {
-        return Vector2(raw.at(0).get<float>(), raw.at(1).get<float>());
-    }
-    if (type == "vec3" && raw.is_array() && raw.size() >= 3) {
-        return Vector3(raw.at(0).get<float>(), raw.at(1).get<float>(), raw.at(2).get<float>());
+    try {
+        const std::string type = item.value("type", std::string{});
+        const Json& raw = item.at("value");
+        if (type == "int" && raw.is_number_integer()) {
+            return raw.get<int>();
+        }
+        if (type == "float" && raw.is_number()) {
+            return raw.get<float>();
+        }
+        if (type == "bool" && raw.is_boolean()) {
+            return raw.get<bool>();
+        }
+        if (type == "string" && raw.is_string()) {
+            return raw.get<std::string>();
+        }
+        if (type == "vec2" && raw.is_array() && raw.size() >= 2 &&
+            raw.at(0).is_number() && raw.at(1).is_number()) {
+            return Vector2(raw.at(0).get<float>(), raw.at(1).get<float>());
+        }
+        if (type == "vec3" && raw.is_array() && raw.size() >= 3 &&
+            raw.at(0).is_number() && raw.at(1).is_number() && raw.at(2).is_number()) {
+            return Vector3(raw.at(0).get<float>(), raw.at(1).get<float>(), raw.at(2).get<float>());
+        }
+    } catch (...) {
+        return std::nullopt;
     }
     return std::nullopt;
 }
@@ -281,39 +287,43 @@ std::optional<SaveData> SaveStore::LoadSlot(const std::string& slotName) const {
     }
 
     const std::optional<Json> parsed = ReadJsonFile(path);
-    if (!parsed || !parsed->is_object() || parsed->value("format", std::string{}) != "zeal-save") {
-        return std::nullopt;
-    }
+    try {
+        if (!parsed || !parsed->is_object() || parsed->value("format", std::string{}) != "zeal-save") {
+            return std::nullopt;
+        }
 
-    SaveData result;
-    result.version = parsed->value("version", 1);
-    result.sceneKey = parsed->value("sceneKey", std::string{});
-    result.summary = parsed->value("summary", std::string{});
-    result.timestampUnix = parsed->value("timestampUnix", std::int64_t{0});
+        SaveData result;
+        result.version = parsed->value("version", 1);
+        result.sceneKey = parsed->value("sceneKey", std::string{});
+        result.summary = parsed->value("summary", std::string{});
+        result.timestampUnix = parsed->value("timestampUnix", std::int64_t{0});
 
-    if (parsed->contains("entries") && parsed->at("entries").is_object()) {
-        for (const auto& item : parsed->at("entries").items()) {
-            const std::optional<SaveValue> value = DecodeSaveValue(item.value());
-            if (!value) {
-                continue;
-            }
-            if (std::holds_alternative<int>(*value)) {
-                result.SetInt(item.key(), std::get<int>(*value));
-            } else if (std::holds_alternative<float>(*value)) {
-                result.SetFloat(item.key(), std::get<float>(*value));
-            } else if (std::holds_alternative<bool>(*value)) {
-                result.SetBool(item.key(), std::get<bool>(*value));
-            } else if (std::holds_alternative<std::string>(*value)) {
-                result.SetString(item.key(), std::get<std::string>(*value));
-            } else if (std::holds_alternative<Vector2>(*value)) {
-                result.SetVector2(item.key(), std::get<Vector2>(*value));
-            } else if (std::holds_alternative<Vector3>(*value)) {
-                result.SetVector3(item.key(), std::get<Vector3>(*value));
+        if (parsed->contains("entries") && parsed->at("entries").is_object()) {
+            for (const auto& item : parsed->at("entries").items()) {
+                const std::optional<SaveValue> value = DecodeSaveValue(item.value());
+                if (!value) {
+                    continue;
+                }
+                if (std::holds_alternative<int>(*value)) {
+                    result.SetInt(item.key(), std::get<int>(*value));
+                } else if (std::holds_alternative<float>(*value)) {
+                    result.SetFloat(item.key(), std::get<float>(*value));
+                } else if (std::holds_alternative<bool>(*value)) {
+                    result.SetBool(item.key(), std::get<bool>(*value));
+                } else if (std::holds_alternative<std::string>(*value)) {
+                    result.SetString(item.key(), std::get<std::string>(*value));
+                } else if (std::holds_alternative<Vector2>(*value)) {
+                    result.SetVector2(item.key(), std::get<Vector2>(*value));
+                } else if (std::holds_alternative<Vector3>(*value)) {
+                    result.SetVector3(item.key(), std::get<Vector3>(*value));
+                }
             }
         }
-    }
 
-    return result;
+        return result;
+    } catch (...) {
+        return std::nullopt;
+    }
 }
 
 bool SaveStore::HasSlot(const std::string& slotName) const {
@@ -343,16 +353,20 @@ std::vector<SaveSlotInfo> SaveStore::ListSlots() const {
             continue;
         }
         const std::optional<Json> parsed = ReadJsonFile(entry.path());
-        if (!parsed || !parsed->is_object() || parsed->value("format", std::string{}) != "zeal-save") {
+        try {
+            if (!parsed || !parsed->is_object() || parsed->value("format", std::string{}) != "zeal-save") {
+                continue;
+            }
+            SaveSlotInfo info;
+            info.slotName = parsed->value("slot", entry.path().stem().u8string());
+            info.sceneKey = parsed->value("sceneKey", std::string{});
+            info.summary = parsed->value("summary", std::string{});
+            info.timestampUnix = parsed->value("timestampUnix", std::int64_t{0});
+            info.version = parsed->value("version", 1);
+            slots.push_back(std::move(info));
+        } catch (...) {
             continue;
         }
-        SaveSlotInfo info;
-        info.slotName = parsed->value("slot", entry.path().stem().u8string());
-        info.sceneKey = parsed->value("sceneKey", std::string{});
-        info.summary = parsed->value("summary", std::string{});
-        info.timestampUnix = parsed->value("timestampUnix", std::int64_t{0});
-        info.version = parsed->value("version", 1);
-        slots.push_back(std::move(info));
     }
 
     std::sort(slots.begin(), slots.end(), [](const SaveSlotInfo& a, const SaveSlotInfo& b) {
@@ -408,46 +422,50 @@ bool SaveStore::SaveSettings(const GameSettings& settings) const {
 GameSettings SaveStore::LoadSettings() const {
     GameSettings result;
     const std::optional<Json> parsed = ReadJsonFile(SettingsFilePath());
-    if (!parsed || !parsed->is_object() || parsed->value("format", std::string{}) != "zeal-game-settings") {
-        return result;
-    }
+    try {
+        if (!parsed || !parsed->is_object() || parsed->value("format", std::string{}) != "zeal-game-settings") {
+            return result;
+        }
 
-    if (parsed->contains("video") && parsed->at("video").is_object()) {
-        const Json& v = parsed->at("video");
-        result.windowWidth = std::clamp(v.value("windowWidth", result.windowWidth), 640, 7680);
-        result.windowHeight = std::clamp(v.value("windowHeight", result.windowHeight), 360, 4320);
-        const bool legacyFs = v.value("fullscreen", result.fullscreen);
-        const std::string modeStr = v.value("windowMode", std::string{});
-        result.windowMode = ParseWindowMode(modeStr, legacyFs);
-        result.fullscreen = (result.windowMode == WindowMode::Fullscreen);
-        result.vsync = v.value("vsync", result.vsync);
-        result.fov = std::clamp(v.value("fov", result.fov), 40.0f, 120.0f);
-        result.qualityPreset = std::clamp(v.value("qualityPreset", result.qualityPreset), 0, 3);
-        result.renderScale = std::clamp(v.value("renderScale", result.renderScale), 0.5f, 2.0f);
-    }
+        if (parsed->contains("video") && parsed->at("video").is_object()) {
+            const Json& v = parsed->at("video");
+            result.windowWidth = std::clamp(v.value("windowWidth", result.windowWidth), 640, 7680);
+            result.windowHeight = std::clamp(v.value("windowHeight", result.windowHeight), 360, 4320);
+            const bool legacyFs = v.value("fullscreen", result.fullscreen);
+            const std::string modeStr = v.value("windowMode", std::string{});
+            result.windowMode = ParseWindowMode(modeStr, legacyFs);
+            result.fullscreen = (result.windowMode == WindowMode::Fullscreen);
+            result.vsync = v.value("vsync", result.vsync);
+            result.fov = std::clamp(v.value("fov", result.fov), 40.0f, 120.0f);
+            result.qualityPreset = std::clamp(v.value("qualityPreset", result.qualityPreset), 0, 3);
+            result.renderScale = std::clamp(v.value("renderScale", result.renderScale), 0.5f, 2.0f);
+        }
 
-    if (parsed->contains("audio") && parsed->at("audio").is_object()) {
-        const Json& a = parsed->at("audio");
-        result.masterVolume = std::clamp(a.value("masterVolume", result.masterVolume), 0.0f, 2.0f);
-        result.sfxVolume = std::clamp(a.value("sfxVolume", result.sfxVolume), 0.0f, 2.0f);
-        result.musicVolume = std::clamp(a.value("musicVolume", result.musicVolume), 0.0f, 2.0f);
-        result.voiceVolume = std::clamp(a.value("voiceVolume", result.voiceVolume), 0.0f, 2.0f);
-    }
+        if (parsed->contains("audio") && parsed->at("audio").is_object()) {
+            const Json& a = parsed->at("audio");
+            result.masterVolume = std::clamp(a.value("masterVolume", result.masterVolume), 0.0f, 2.0f);
+            result.sfxVolume = std::clamp(a.value("sfxVolume", result.sfxVolume), 0.0f, 2.0f);
+            result.musicVolume = std::clamp(a.value("musicVolume", result.musicVolume), 0.0f, 2.0f);
+            result.voiceVolume = std::clamp(a.value("voiceVolume", result.voiceVolume), 0.0f, 2.0f);
+        }
 
-    if (parsed->contains("controls") && parsed->at("controls").is_object()) {
-        const Json& c = parsed->at("controls");
-        result.mouseSensitivity = std::clamp(c.value("mouseSensitivity", result.mouseSensitivity), 0.01f, 2.0f);
-        result.invertY = c.value("invertY", result.invertY);
-        if (c.contains("keyBindings") && c.at("keyBindings").is_object()) {
-            for (const auto& item : c.at("keyBindings").items()) {
-                if (item.value().is_string()) {
-                    result.keyBindings[item.key()] = item.value().get<std::string>();
+        if (parsed->contains("controls") && parsed->at("controls").is_object()) {
+            const Json& c = parsed->at("controls");
+            result.mouseSensitivity = std::clamp(c.value("mouseSensitivity", result.mouseSensitivity), 0.01f, 2.0f);
+            result.invertY = c.value("invertY", result.invertY);
+            if (c.contains("keyBindings") && c.at("keyBindings").is_object()) {
+                for (const auto& item : c.at("keyBindings").items()) {
+                    if (item.value().is_string()) {
+                        result.keyBindings[item.key()] = item.value().get<std::string>();
+                    }
                 }
             }
         }
-    }
 
-    result.language = parsed->value("language", result.language);
+        result.language = parsed->value("language", result.language);
+    } catch (...) {
+        return GameSettings{};
+    }
     return result;
 }
 
@@ -520,8 +538,12 @@ GameSettings LoadSettings() {
 }
 
 bool SaveSettings(const GameSettings& settings) {
+    const bool wasFullscreen = g_activeSettings.fullscreen;
+    const WindowMode prevMode = g_activeSettings.windowMode;
     g_activeSettings = settings;
-    if (g_activeSettings.fullscreen && g_activeSettings.windowMode == WindowMode::Windowed) {
+    if (g_activeSettings.windowMode == prevMode && g_activeSettings.fullscreen != wasFullscreen) {
+        g_activeSettings.windowMode = g_activeSettings.fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+    } else if (g_activeSettings.fullscreen && g_activeSettings.windowMode == WindowMode::Windowed) {
         g_activeSettings.windowMode = WindowMode::Fullscreen;
     }
     g_activeSettings.fullscreen = (g_activeSettings.windowMode == WindowMode::Fullscreen);
@@ -537,8 +559,12 @@ const GameSettings& ActiveSettings() {
 }
 
 void ApplySettings(const GameSettings& settings) {
+    const bool wasFullscreen = g_activeSettings.fullscreen;
+    const WindowMode prevMode = g_activeSettings.windowMode;
     g_activeSettings = settings;
-    if (g_activeSettings.fullscreen && g_activeSettings.windowMode == WindowMode::Windowed) {
+    if (g_activeSettings.windowMode == prevMode && g_activeSettings.fullscreen != wasFullscreen) {
+        g_activeSettings.windowMode = g_activeSettings.fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+    } else if (g_activeSettings.fullscreen && g_activeSettings.windowMode == WindowMode::Windowed) {
         g_activeSettings.windowMode = WindowMode::Fullscreen;
     }
     g_activeSettings.fullscreen = (g_activeSettings.windowMode == WindowMode::Fullscreen);

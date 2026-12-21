@@ -41,7 +41,8 @@ void main() {
     float alpha = texSample.a * uColor.a * uOpacity * angleFade;
     if (alpha <= 0.001) discard;
 
-    vec3 finalRgb = DisplayColor(texSample.rgb * SRGBToLinear(uColor.rgb));
+    // Output linear HDR into hdrColorTex; PostProcess.frag performs the single tone-map + sRGB pass.
+    vec3 finalRgb = texSample.rgb * SRGBToLinear(uColor.rgb);
     color = vec4(finalRgb, alpha);
     pickingId = uObjectId;
 }

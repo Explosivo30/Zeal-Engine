@@ -41,7 +41,7 @@ std::size_t CopyDirectoryFiltered(const fs::path& srcDir, const fs::path& dstDir
         bool skip = false;
         for (const fs::path& part : rel) {
             const std::string token = part.u8string();
-            if (token == ".git" || token == "Builds" || token == ".autosave") {
+            if (token == ".git" || token == ".autosave") {
                 skip = true;
                 break;
             }
@@ -311,13 +311,20 @@ BuildPackageResult GamePackager::Package(
             : "libEngineRuntimeZeal.so";
         CopyFileOverwrite(tmpl.runtimeLibrary, outDir / runtimeFileName);
 
-        if (spec.platform == Zeal::BuildPlatform::WindowsX64 && !tmpl.glewLibrary.empty() &&
-            fs::is_regular_file(tmpl.glewLibrary)) {
-            CopyFileOverwrite(tmpl.glewLibrary, outDir / "glew32.dll");
+        if (spec.platform == Zeal::BuildPlatform::WindowsX64) {
+            if (!tmpl.glewLibrary.empty() && fs::is_regular_file(tmpl.glewLibrary)) {
+                CopyFileOverwrite(tmpl.glewLibrary, outDir / "glew32.dll");
+            } else {
+                result.error = "Missing glew32.dll in template or engine directory; packaged Windows executable cannot start without it.";
+                return result;
+            }
         }
 
         std::string packagedGameModule;
         const bool hasScripts = ProjectHasCppScripts(projectRoot);
+        const std::string hostModName = (spec.platform == Zeal::BuildPlatform::WindowsX64)
+            ? "GameModule.dll"
+            : "libGameModule.so";
         if (spec.compileScripts && hasScripts) {
             if (spec.platform == Zeal::CurrentHostPlatform()) {
                 const fs::path builtModule = LiveScripts::Build(engineRoot, projectRoot / "Scripts");
@@ -329,26 +336,27 @@ BuildPackageResult GamePackager::Package(
                 std::error_code ignored;
                 fs::remove_all(builtModule.parent_path(), ignored);
             } else {
-                const std::string crossModName = (spec.platform == Zeal::BuildPlatform::WindowsX64)
-                    ? "GameModule.dll"
-                    : "libGameModule.so";
-                const fs::path prebuiltCrossMod = tmpl.templateDirectory / crossModName;
+                const fs::path prebuiltCrossMod = tmpl.templateDirectory / hostModName;
                 if (fs::is_regular_file(prebuiltCrossMod)) {
-                    CopyFileOverwrite(prebuiltCrossMod, outDir / crossModName);
-                    packagedGameModule = crossModName;
+                    CopyFileOverwrite(prebuiltCrossMod, outDir / hostModName);
+                    packagedGameModule = hostModName;
                     result.includedGameModule = true;
                 } else {
                     result.warnings.push_back(
                         "Project contains C++ scripts that cannot be cross-compiled from this OS; "
-                        "build " + crossModName + " on the target platform (or via WSL2/CI) and place it next to the game.");
+                        "build " + hostModName + " on the target platform (or via WSL2/CI) and place it next to the game.");
                 }
             }
+        } else {
+            // Remove any stale GameModule left over from a previous script-enabled build.
+            std::error_code ignored;
+            fs::remove(outDir / hostModName, ignored);
         }
 
         CopyDirectoryFiltered(shadersDir, outDir / "Shaders");
         result.assetsCopied = CopyDirectoryFiltered(projectRoot / "Assets", outDir / "Assets");
 
-        // Copy optional external platform service plugins (e.g. ZealPlatformSteam / ZealPlatformEOS) if present
+        // Copy optional external platform service plugins (e.g. ZealPlatformSteam / ZealPlatformEOS) if relevant
         const char* const pluginNames[2] = { "ZealPlatformSteam", "ZealPlatformEOS" };
         for (int p = 0; p < 2; ++p) {
             const std::string pluginFile = (spec.platform == Zeal::BuildPlatform::WindowsX64)
@@ -356,10 +364,25 @@ BuildPackageResult GamePackager::Package(
                 : (std::string("lib") + pluginNames[p] + ".so");
             const fs::path fromProject = projectRoot / "Plugins" / pluginFile;
             const fs::path fromTemplate = tmpl.templateDirectory / pluginFile;
+            const bool allowTemplateFallback = (p != 0) || (spec.app.steamAppId > 0);
             if (fs::is_regular_file(fromProject)) {
                 CopyFileOverwrite(fromProject, outDir / pluginFile);
-            } else if (fs::is_regular_file(fromTemplate)) {
+            } else if (allowTemplateFallback && fs::is_regular_file(fromTemplate)) {
                 CopyFileOverwrite(fromTemplate, outDir / pluginFile);
+            }
+        }
+
+        if (spec.app.steamAppId > 0) {
+            Zeal::Platform::WriteFileAtomic(outDir / "steam_appid.txt", std::to_string(spec.app.steamAppId) + "\n");
+            const std::string steamApiLib = (spec.platform == Zeal::BuildPlatform::WindowsX64)
+                ? "steam_api64.dll"
+                : "libsteam_api.so";
+            const fs::path apiFromProject = projectRoot / "Plugins" / steamApiLib;
+            const fs::path apiFromTemplate = tmpl.templateDirectory / steamApiLib;
+            if (fs::is_regular_file(apiFromProject)) {
+                CopyFileOverwrite(apiFromProject, outDir / steamApiLib);
+            } else if (fs::is_regular_file(apiFromTemplate)) {
+                CopyFileOverwrite(apiFromTemplate, outDir / steamApiLib);
             }
         }
 

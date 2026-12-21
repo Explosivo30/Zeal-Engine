@@ -94,7 +94,7 @@ float ZealEvalShadowFactor(int lightIndex, int lightType, vec3 worldPos, vec3 N,
     float bias = max(uShadows.csmSplits.w * (1.0 - max(dot(N, L), 0.0)), uShadows.csmSplits.w * 0.25);
     vec3 offsetPos = worldPos + N * 0.025;
 
-    if (lightType == 0 && uShadows.shadowFlags.x > 0.5) {
+    if (lightType == 0 && uShadows.shadowFlags.x > 0.5 && lightIndex == int(uShadows.shadowFlags.w + 0.5)) {
         if (viewDepth < uShadows.csmSplits.x)
             return ZealSampleShadowPcf(uCsmMap0, uShadows.csmLightVP[0] * vec4(offsetPos, 1.0), bias);
         if (viewDepth < uShadows.csmSplits.y)

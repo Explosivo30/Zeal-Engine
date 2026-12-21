@@ -44,6 +44,7 @@ public:
     ENGINE_API void LookAt(const Vector3& worldTarget);
     ENGINE_API bool SetParent(GameObjectReference parent);
     ENGINE_API std::optional<ScriptTransform> GetParent() const;
+    void RemapOwnerId(uint32_t newOwner) { owner = newOwner; }
 private:
     Scene& scene;
     uint32_t owner;
@@ -54,6 +55,7 @@ public:
     ScriptGameObject(Scene& scene, uint32_t owner) : scene(scene), owner(owner) {}
 
     uint32_t Id() const { return owner; }
+    void RemapOwnerId(uint32_t newOwner) { owner = newOwner; }
 
     ENGINE_API bool IsValid() const;
 
@@ -148,6 +150,10 @@ public:
 
     bool IsEnabled() const { return enabled; }
     void SetEnabled(bool value) { enabled = value; }
+    void RemapOwnerId(uint32_t newOwner) {
+        gameObject.RemapOwnerId(newOwner);
+        transform.RemapOwnerId(newOwner);
+    }
 
     //True Rotation
 

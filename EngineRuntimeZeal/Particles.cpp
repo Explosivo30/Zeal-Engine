@@ -101,9 +101,16 @@ void ParticleSystemRuntime::SpawnOne(const ParticleSystemComponent& cfg, const g
     const float speedMax = std::max(cfg.startSpeedMin, cfg.startSpeedMax);
 
     const float speed = speedMin + (speedMax - speedMin) * NextRand01();
-    const glm::mat3 rotMat(emitterWorld);
-    const glm::vec3 worldDir = glm::length(rotMat * localDir) > 1e-6f
-        ? glm::normalize(rotMat * localDir) : glm::vec3(0.0f, 1.0f, 0.0f);
+    // Orthonormalize emitter basis so non-uniform scale does not skew emission directions
+    glm::mat3 rotMat(1.0f);
+    for (int col = 0; col < 3; ++col) {
+        const glm::vec3 axis(emitterWorld[col]);
+        const float len = glm::length(axis);
+        rotMat[col] = (len > 1e-5f) ? (axis / len) : glm::vec3(col == 0 ? 1.f : 0.f, col == 1 ? 1.f : 0.f, col == 2 ? 1.f : 0.f);
+    }
+    const glm::vec3 rawDir = rotMat * localDir;
+    const glm::vec3 worldDir = glm::length(rawDir) > 1e-6f
+        ? glm::normalize(rawDir) : glm::vec3(0.0f, 1.0f, 0.0f);
 
     Particle p;
     p.position = glm::vec3(emitterWorld * glm::vec4(localPos, 1.0f));
@@ -156,9 +163,13 @@ void ParticleSystemRuntime::Update(const ParticleSystemComponent& cfg, const glm
     const bool withinDuration = cfg.loop || (prevElapsed < dur);
     if (withinDuration && cfg.emissionRate > 0.0f)
     {
-        emitAccumulator += cfg.emissionRate * dt;
-        const int toSpawn = static_cast<int>(emitAccumulator);
-        emitAccumulator -= static_cast<float>(toSpawn);
+        const float emitDt = cfg.loop ? dt : std::max(0.0f, std::min(elapsed, dur) - prevElapsed);
+        emitAccumulator += cfg.emissionRate * emitDt;
+        const std::size_t cap = static_cast<std::size_t>(std::max(cfg.maxParticles, 1));
+        const int room = (particles.size() < cap) ? static_cast<int>(cap - particles.size()) : 0;
+        const int rawSpawn = (emitAccumulator > 0.0f) ? static_cast<int>(std::min(emitAccumulator, 100000.0f)) : 0;
+        emitAccumulator = std::max(0.0f, emitAccumulator - static_cast<float>(rawSpawn));
+        const int toSpawn = std::min(rawSpawn, room);
         for (int i = 0; i < toSpawn; ++i)
             SpawnOne(cfg, emitterWorld);
     }

@@ -21,7 +21,13 @@ namespace {
         GLFW_KEY_UP, GLFW_KEY_DOWN, GLFW_KEY_LEFT, GLFW_KEY_RIGHT,
         GLFW_KEY_SPACE, GLFW_KEY_ENTER, GLFW_KEY_ESCAPE, GLFW_KEY_TAB, GLFW_KEY_BACKSPACE,
         GLFW_KEY_LEFT_SHIFT, GLFW_KEY_RIGHT_SHIFT, GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL,
-        GLFW_KEY_LEFT_ALT, GLFW_KEY_RIGHT_ALT
+        GLFW_KEY_LEFT_ALT, GLFW_KEY_RIGHT_ALT,
+        GLFW_KEY_F1, GLFW_KEY_F2, GLFW_KEY_F3, GLFW_KEY_F4, GLFW_KEY_F5, GLFW_KEY_F6,
+        GLFW_KEY_F7, GLFW_KEY_F8, GLFW_KEY_F9, GLFW_KEY_F10, GLFW_KEY_F11, GLFW_KEY_F12,
+        GLFW_KEY_INSERT, GLFW_KEY_DELETE, GLFW_KEY_HOME, GLFW_KEY_END, GLFW_KEY_PAGE_UP, GLFW_KEY_PAGE_DOWN,
+        GLFW_KEY_MINUS, GLFW_KEY_EQUAL, GLFW_KEY_LEFT_BRACKET, GLFW_KEY_RIGHT_BRACKET, GLFW_KEY_BACKSLASH,
+        GLFW_KEY_SEMICOLON, GLFW_KEY_APOSTROPHE, GLFW_KEY_GRAVE_ACCENT, GLFW_KEY_COMMA, GLFW_KEY_PERIOD,
+        GLFW_KEY_SLASH, GLFW_KEY_CAPS_LOCK
     };
     static_assert(std::size(keyboardMap) == static_cast<std::size_t>(Key::Count));
 
@@ -116,6 +122,7 @@ void GlfwInputReader::ResetMouse()
     hasLastMouse = false;
     lastMouseX = 0.0;
     lastMouseY = 0.0;
+    pendingScroll = {};
 }
 
 void GlfwInputReader::HandleScroll(GLFWwindow* targetWindow, double xOffset, double yOffset)
@@ -199,8 +206,8 @@ InputSample GlfwInputReader::Sample(bool includeMouse, Vector2 viewportOrigin)
 
         sample.leftStick = ReadStick(state.axes[GLFW_GAMEPAD_AXIS_LEFT_X], state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]);
         sample.rightStick = ReadStick(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], state.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y]);
-        sample.leftTrigger = (state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f) * 0.5f;
-        sample.rightTrigger = (state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f) * 0.5f;
+        sample.leftTrigger = std::clamp((state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f) * 0.5f, 0.0f, 1.0f);
+        sample.rightTrigger = std::clamp((state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f) * 0.5f, 0.0f, 1.0f);
         break;
     }
 

@@ -34,7 +34,9 @@ struct PlayerLaunchOptions {
     std::filesystem::path overrideScene;
     std::filesystem::path screenshotPath;
     bool smokeTest = false;
+    bool strictScripts = false;
     int smokeFrames = 3;
+    std::vector<std::string> smokeClickTargets;
 };
 
 // Standalone game host linking only EngineRuntimeZeal and core subsystems (zero ImGui/Editor).
@@ -83,6 +85,9 @@ private:
     bool glfwInitialized = false;
     bool isFullscreen = false;
     WindowMode currentWindowMode = WindowMode::Windowed;
+    int lastAppliedWidth = 0;
+    int lastAppliedHeight = 0;
+    bool lastAppliedVsync = true;
     int windowedX = 100;
     int windowedY = 100;
     int windowedWidth = 1280;

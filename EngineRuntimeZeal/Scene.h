@@ -133,6 +133,7 @@ struct GameObject {
     float emission=0.f;
     bool visible=true;
     bool meshVisible=true; // Rendering can be disabled while a collider remains active.
+    bool includeInNavMesh=true; // Inherited down hierarchy; set false to exclude decorative meshes from NavMesh bake.
     bool doubleSided=true;
     bool dontDestroyOnLoad=false;
     std::uint32_t timeChannel = 0;

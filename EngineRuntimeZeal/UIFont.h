@@ -4,9 +4,11 @@
 #include "RHI.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct UIGlyph {
@@ -21,7 +23,8 @@ struct UIGlyph {
     float advance = 0.0f;
 };
 
-// Baked ASCII glyph atlas using stb_truetype with an embedded bitmap fallback for headless or fontless runs
+// Baked UTF-8 glyph atlas (ASCII + Latin-1 Supplement + common punctuation) using stb_truetype
+// with an embedded bitmap fallback for headless or fontless runs.
 class UIFont {
 public:
     ENGINE_API bool LoadFromFile(const std::filesystem::path& ttfPath, float pixelHeight = 48.0f);
@@ -32,6 +35,10 @@ public:
     ENGINE_API void ResetGpu();
 
     ENGINE_API const UIGlyph& Glyph(unsigned char ch) const;
+    ENGINE_API const UIGlyph& Glyph(std::uint32_t codepoint) const;
+    ENGINE_API bool HasGlyph(std::uint32_t codepoint) const;
+    ENGINE_API static std::uint32_t DecodeUtf8Next(const std::string& text, std::size_t& cursor);
+
     ENGINE_API float MeasureWidth(const std::string& text, float fontSize) const;
     ENGINE_API float LineHeight(float fontSize) const;
 
@@ -46,6 +53,7 @@ private:
     static constexpr int kCharCount = 96;
 
     std::array<UIGlyph, kCharCount> glyphs{};
+    std::unordered_map<std::uint32_t, UIGlyph> extendedGlyphs;
     std::vector<std::uint8_t> atlasPixels;
     int atlasWidth = 0;
     int atlasHeight = 0;

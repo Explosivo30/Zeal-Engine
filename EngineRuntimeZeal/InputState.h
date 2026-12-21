@@ -48,6 +48,7 @@ public:
     ENGINE_API std::optional<InputButton> DetectAnyPressedButton() const;
     ENGINE_API void ClearAction(const char* name);
     ENGINE_API void ClearAllActions();
+    ENGINE_API bool HasAction(const char* name) const;
     ENGINE_API bool IsActionHeld(const InputSample& sample, const char* name) const;
 
 

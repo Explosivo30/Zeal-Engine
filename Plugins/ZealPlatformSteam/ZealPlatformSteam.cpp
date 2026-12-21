@@ -271,7 +271,7 @@ public:
     bool DeleteCloudFile(const std::string& relativeName) override { return local.DeleteCloudFile(relativeName); }
     std::vector<std::string> ListCloudFiles() const override { return local.ListCloudFiles(); }
 
-    GamepadGlyphStyle GetGlyphStyle() const override { return GamepadGlyphStyle::SteamDeck; }
+    GamepadGlyphStyle GetGlyphStyle() const override { return GamepadGlyphStyle::KeyboardMouse; }
 
 private:
     LocalPlatformServices local;

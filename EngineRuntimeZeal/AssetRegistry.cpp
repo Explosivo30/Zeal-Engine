@@ -95,7 +95,15 @@ std::string AssetRegistry::EnsureMetaAndRegister(const std::string& key, const s
             { "version", 1 },
             { "guid", guid }
         };
-        Zeal::Platform::WriteFileAtomic(metaPath, data.dump(2) + "\n");
+        try
+        {
+            Zeal::Platform::WriteFileAtomic(metaPath, data.dump(2) + "\n");
+        }
+        catch (const std::exception& e)
+        {
+            // Packaged games in read-only directories (e.g. Program Files / Steam) must still start.
+            Debug::LogWarning((std::string("AssetRegistry: could not write .zref (read-only?): ") + e.what()).c_str());
+        }
     }
 
     guidToKey[guid] = key;

@@ -189,6 +189,7 @@ Json Encode(const GameObject& o)
         { "materials", o.materials},
         { "visible", o.visible },
         { "meshVisible", o.meshVisible },
+        { "includeInNavMesh", o.includeInNavMesh },
         { "doubleSided", o.doubleSided },
         { "alphaCutoff", o.alphaCutoff },
         { "emission", o.emission },
@@ -569,6 +570,7 @@ GameObject Decode(const Json& j)
 
     o.visible = j.value("visible", true);
     o.meshVisible = j.value("meshVisible", true);
+    o.includeInNavMesh = j.value("includeInNavMesh", true);
     o.doubleSided = j.value("doubleSided", true);
     o.alphaCutoff = Number(j, "alphaCutoff", 0.0f, 0.0f, 1.0f);
     o.emission = Number(j, "emission", 0.0f, 0.0f, 100.0f);

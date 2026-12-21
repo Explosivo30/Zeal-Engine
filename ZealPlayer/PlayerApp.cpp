@@ -188,11 +188,37 @@ void PlayerApp::LoadInitialScene() {
 }
 
 void PlayerApp::SetupActiveScene() {
-    scriptRunner.Clear();
+    const std::unordered_set<std::uint32_t> retainedScriptIds =
+        scriptRunner.RetainPersistent(SceneManager::LastPersistentIdMap());
+    scriptRunner.SetInstantiateHandler(
+        [](Scene& targetScene, uint32_t objId, ScriptRunner& runner, void* userData) {
+            PlayerApp* app = static_cast<PlayerApp*>(userData);
+            if (!app) return;
+            const GameObject* obj = targetScene.Find(objId);
+            if (!obj) return;
+            const std::map<std::string, ScriptFactory>& types = app->liveScripts.Types();
+            for (const std::string& scriptName : obj->scripts) {
+                const auto it = types.find(scriptName);
+                if (it == types.end()) {
+                    Debug::LogWarning(("Script not found in GameModule: " + scriptName).c_str());
+                    continue;
+                }
+                std::unique_ptr<Component> instance = it->second(ScriptGameObject(targetScene, obj->id));
+                const auto fieldIt = obj->scriptFields.find(scriptName);
+                const ScriptFieldMap* storedFields = (fieldIt != obj->scriptFields.end()) ? &fieldIt->second : nullptr;
+                ScriptFieldApplier applier(storedFields);
+                instance->SerializeFields(applier);
+                runner.Add(std::move(instance));
+            }
+        },
+        this);
     animators.clear();
     skinPalettes.clear();
     particleRuntimes.clear();
     particleBatches.clear();
+    if (renderer) {
+        renderer->InvalidateHiZ();
+    }
     ReleasePlayerMouse();
     playerController.reset();
     playerInput = PlayerInput{};
@@ -201,12 +227,8 @@ void PlayerApp::SetupActiveScene() {
     Audio::Bind(&audioEngine, &scene, assets.get());
     uiSystem.Clear();
     GameUI::Bind(&uiSystem, &scene);
-    Loc::Bind(&localizationTable);
-    PlatformServices::Bind(platformHost.Services());
-    SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
-    SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
 
-    navMeshWorld.ResetAgents();
+    navMeshWorld.Clear();
     for (const GameObject& obj : scene.objects) {
         if (!obj.navMeshSurface || !obj.navMeshSurface->enabled || !scene.IsVisible(obj.id)) continue;
         bool loaded = false;
@@ -221,7 +243,7 @@ void PlayerApp::SetupActiveScene() {
     NavMesh::Bind(&navMeshWorld, &scene);
 
     physicsAccumulator = 0.0f;
-    physicsWorld.BuildFromScene(scene);
+    physicsWorld.BuildFromScene(scene, assets->Root());
     Physics::SetActiveWorld(&physicsWorld);
 
     for (const GameObject& object : scene.objects) {
@@ -238,7 +260,7 @@ void PlayerApp::SetupActiveScene() {
                     inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
                     if (object.animator->currentTime > 0.0f) {
                         inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
-                        inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
+                        inst.SetCurrentTime(object.animator->currentTime);
                     }
                 } else {
                     inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
@@ -250,10 +272,17 @@ void PlayerApp::SetupActiveScene() {
     }
 
     for (const GameObject& object : scene.objects) {
+        if (retainedScriptIds.find(object.id) != retainedScriptIds.end()) {
+            continue;
+        }
         for (const std::string& scriptName : object.scripts) {
             const std::map<std::string, ScriptFactory>& types = liveScripts.Types();
             const std::map<std::string, ScriptFactory>::const_iterator it = types.find(scriptName);
             if (it == types.end()) {
+                if (options.strictScripts) {
+                    throw std::runtime_error("Unregistered script in scene '" +
+                                             std::string(SceneManager::GetActiveSceneName()) + "': " + scriptName);
+                }
                 Debug::LogWarning(("Script not found in GameModule: " + scriptName).c_str());
                 continue;
             }
@@ -334,12 +363,13 @@ void PlayerApp::TearDownRuntimeBindings() {
     physicsWorld.Clear();
     Audio::Unbind();
     audioEngine.StopAll();
+    audioEngine.Shutdown();
     GameUI::Unbind();
     uiSystem.Clear();
     Loc::Unbind();
     PlatformServices::Unbind();
     NavMesh::Unbind();
-    navMeshWorld.ResetAgents();
+    navMeshWorld.Clear();
     SaveSystem::Unbind();
     scriptRunner.Clear();
     ReleasePlayerMouse();
@@ -352,37 +382,54 @@ void PlayerApp::ApplyVideoSettings(const GameSettings& settings) {
 
     const int targetW = std::max(640, settings.windowWidth);
     const int targetH = std::max(360, settings.windowHeight);
-    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-    const GLFWvidmode* desktopMode = (monitor != nullptr) ? glfwGetVideoMode(monitor) : nullptr;
 
-    if (currentWindowMode == WindowMode::Windowed && settings.windowMode != WindowMode::Windowed) {
-        glfwGetWindowPos(window, &windowedX, &windowedY);
-        glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+    const bool modeChanged = (settings.windowMode != currentWindowMode);
+    const bool sizeChanged = (settings.windowMode != WindowMode::Borderless) &&
+                             (targetW != lastAppliedWidth || targetH != lastAppliedHeight);
+
+    if (modeChanged || sizeChanged) {
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        const GLFWvidmode* desktopMode = (monitor != nullptr) ? glfwGetVideoMode(monitor) : nullptr;
+
+        if (currentWindowMode == WindowMode::Windowed) {
+            glfwGetWindowPos(window, &windowedX, &windowedY);
+            glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+        }
+
+        if (settings.windowMode == WindowMode::Fullscreen && monitor != nullptr && desktopMode != nullptr) {
+            glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+            glfwSetWindowMonitor(window, monitor, 0, 0, targetW, targetH, desktopMode->refreshRate);
+            isFullscreen = true;
+            lastAppliedWidth = targetW;
+            lastAppliedHeight = targetH;
+        } else if (settings.windowMode == WindowMode::Borderless && monitor != nullptr && desktopMode != nullptr) {
+            int monX = 0;
+            int monY = 0;
+            glfwGetMonitorPos(monitor, &monX, &monY);
+            glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+            glfwSetWindowMonitor(window, nullptr, monX, monY, desktopMode->width, desktopMode->height, 0);
+            isFullscreen = true;
+            lastAppliedWidth = desktopMode->width;
+            lastAppliedHeight = desktopMode->height;
+        } else {
+            glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+            glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, targetW, targetH, 0);
+            windowedWidth = targetW;
+            windowedHeight = targetH;
+            lastAppliedWidth = targetW;
+            lastAppliedHeight = targetH;
+            isFullscreen = false;
+        }
+
+        currentWindowMode = settings.windowMode;
+        inputReader.ResetMouse();
+        rawMouseReady = false;
     }
 
-    if (settings.windowMode == WindowMode::Fullscreen && monitor != nullptr && desktopMode != nullptr) {
-        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
-        glfwSetWindowMonitor(window, monitor, 0, 0, targetW, targetH, desktopMode->refreshRate);
-        isFullscreen = true;
-    } else if (settings.windowMode == WindowMode::Borderless && monitor != nullptr && desktopMode != nullptr) {
-        int monX = 0;
-        int monY = 0;
-        glfwGetMonitorPos(monitor, &monX, &monY);
-        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
-        glfwSetWindowMonitor(window, nullptr, monX, monY, desktopMode->width, desktopMode->height, 0);
-        isFullscreen = true;
-    } else {
-        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
-        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, targetW, targetH, 0);
-        windowedWidth = targetW;
-        windowedHeight = targetH;
-        isFullscreen = false;
+    if (settings.vsync != lastAppliedVsync || modeChanged) {
+        glfwSwapInterval(settings.vsync ? 1 : 0);
+        lastAppliedVsync = settings.vsync;
     }
-
-    currentWindowMode = settings.windowMode;
-    glfwSwapInterval(settings.vsync ? 1 : 0);
-    inputReader.ResetMouse();
-    rawMouseReady = false;
 }
 
 std::vector<DisplayResolution> PlayerApp::QueryAvailableResolutions() const {
@@ -424,7 +471,7 @@ void PlayerApp::ToggleFullscreen() {
     GameSettings updated = SaveSystem::ActiveSettings();
     updated.windowMode = (currentWindowMode == WindowMode::Windowed) ? WindowMode::Fullscreen : WindowMode::Windowed;
     updated.fullscreen = (updated.windowMode == WindowMode::Fullscreen);
-    ApplyVideoSettings(updated);
+    SaveSystem::ApplySettings(updated);
 }
 
 void PlayerApp::ToggleFlashlight() {
@@ -439,6 +486,7 @@ void PlayerApp::CapturePlayerMouse() {
     if (!window || !playerController || playerMouseCaptured) return;
     playerMouseCaptured = true;
     rawMouseReady = false;
+    inputReader.ResetMouse();
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     if (glfwRawMouseMotionSupported()) {
         glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
@@ -450,6 +498,7 @@ void PlayerApp::ReleasePlayerMouse() {
     playerMouseCaptured = false;
     rawMouseReady = false;
     playerInput = PlayerInput{};
+    inputReader.ResetMouse();
     if (window) {
         if (glfwRawMouseMotionSupported()) {
             glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
@@ -488,6 +537,23 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
     (void)fbWidth;
     (void)fbHeight;
 
+    const bool windowFocused = options.smokeTest || glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE;
+    if (!windowFocused) {
+        if (playerMouseCaptured) {
+            ReleasePlayerMouse();
+        }
+        if (scriptCursorLocked) {
+            scriptInput.SetCursorLocked(false);
+            SyncCursorLock();
+        }
+        scriptInput.Reset();
+        inputReader.ResetMouse();
+        rawMouseReady = false;
+        playerInput = PlayerInput{};
+        prevJumpDown = false;
+        return;
+    }
+
     const bool altDown = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS ||
                          glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
     const bool enterDown = glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS;
@@ -497,14 +563,28 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
     }
     prevAltEnterDown = altEnter;
 
-    const bool fDown = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
-    if (fDown && !prevFlashlightDown) {
-        ToggleFlashlight();
-    }
-    prevFlashlightDown = fDown;
-
     scriptInput.Advance(inputReader.Sample(true, Vector2{}));
     SyncCursorLock();
+
+    auto ensureDefaultAction = [this](const char* name, std::initializer_list<InputButton> defaults) {
+        if (!scriptInput.HasAction(name)) {
+            scriptInput.BindAction(name, defaults);
+        }
+    };
+    ensureDefaultAction("MoveForward", {Key::W});
+    ensureDefaultAction("MoveBackward", {Key::S});
+    ensureDefaultAction("MoveLeft", {Key::A});
+    ensureDefaultAction("MoveRight", {Key::D});
+    ensureDefaultAction("Jump", {Key::Space, GamepadButton::South});
+    ensureDefaultAction("Crouch", {Key::LeftControl, Key::C});
+    ensureDefaultAction("Walk", {Key::LeftShift});
+    ensureDefaultAction("Flashlight", {Key::F});
+
+    const bool flashlightHeld = scriptInput.IsActionHeld(scriptInput.Current(), "Flashlight");
+    if (flashlightHeld && !prevFlashlightDown) {
+        ToggleFlashlight();
+    }
+    prevFlashlightDown = flashlightHeld;
 
     if (playerController) {
         if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS && playerMouseCaptured) {
@@ -519,28 +599,34 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
             double my = 0.0;
             glfwGetCursorPos(window, &mx, &my);
             if (rawMouseReady) {
-                const float sensitivity = playerController->Settings().sensitivity;
+                const GameSettings& gs = SaveSystem::ActiveSettings();
+                const float sensitivity = std::clamp(gs.mouseSensitivity, 0.01f, 2.0f);
+                const float ySign = gs.invertY ? 1.0f : -1.0f;
                 camera.yaw += static_cast<float>(mx - lastMouseX) * sensitivity;
                 camera.pitch = std::clamp(
-                    camera.pitch - static_cast<float>(my - lastMouseY) * sensitivity, -89.0f, 89.0f);
+                    camera.pitch + static_cast<float>(my - lastMouseY) * sensitivity * ySign, -89.0f, 89.0f);
             }
             lastMouseX = mx;
             lastMouseY = my;
             rawMouseReady = true;
 
+            const InputSample& cur = scriptInput.Current();
             glm::vec2 move(0.0f);
-            if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) move.y += 1.0f;
-            if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) move.y -= 1.0f;
-            if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) move.x += 1.0f;
-            if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) move.x -= 1.0f;
+            if (scriptInput.IsActionHeld(cur, "MoveForward")) move.y += 1.0f;
+            if (scriptInput.IsActionHeld(cur, "MoveBackward")) move.y -= 1.0f;
+            if (scriptInput.IsActionHeld(cur, "MoveRight")) move.x += 1.0f;
+            if (scriptInput.IsActionHeld(cur, "MoveLeft")) move.x -= 1.0f;
+            if (cur.hasGamepad && glm::length(move) < 0.01f) {
+                move.x = cur.leftStick.x;
+                move.y = cur.leftStick.y;
+            }
 
-            const bool jumpDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+            const bool jumpDown = scriptInput.IsActionHeld(cur, "Jump");
             playerInput.move = move;
             playerInput.yaw = camera.yaw;
             playerInput.jumpPressed = jumpDown && !prevJumpDown;
-            playerInput.crouch = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
-                                 glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
-            playerInput.walk = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
+            playerInput.crouch = scriptInput.IsActionHeld(cur, "Crouch");
+            playerInput.walk = scriptInput.IsActionHeld(cur, "Walk");
             prevJumpDown = jumpDown;
         } else {
             playerInput = PlayerInput{};
@@ -563,8 +649,9 @@ void PlayerApp::UpdateUI(int fbWidth, int fbHeight) {
     const float scaleX = winW > 0 ? static_cast<float>(fbWidth) / static_cast<float>(winW) : 1.0f;
     const float scaleY = winH > 0 ? static_cast<float>(fbHeight) / static_cast<float>(winH) : 1.0f;
 
-    const bool leftDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-    const bool pointerEnabled = !playerMouseCaptured && !scriptCursorLocked && !options.smokeTest;
+    const bool windowFocused = options.smokeTest || glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE;
+    const bool leftDown = windowFocused && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    const bool pointerEnabled = windowFocused && !playerMouseCaptured && !scriptCursorLocked && !options.smokeTest;
 
     uiInput.pointerValid = pointerEnabled;
     uiInput.mouseX = static_cast<float>(cursorX) * scaleX;
@@ -573,12 +660,15 @@ void PlayerApp::UpdateUI(int fbWidth, int fbHeight) {
     uiInput.mousePressed = pointerEnabled && leftDown && !prevLeftMouseDown;
     uiInput.mouseReleased = pointerEnabled && !leftDown && prevLeftMouseDown;
 
-    const bool navUp = glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS;
-    const bool navDown = glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
-    const bool navLeft = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
-    const bool navRight = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
-    const bool navSubmit = glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS ||
-                           glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+    const bool altDown = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS ||
+                         glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
+    const bool navEnabled = pointerEnabled && !altDown;
+    const bool navUp = navEnabled && glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS;
+    const bool navDown = navEnabled && glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
+    const bool navLeft = navEnabled && glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
+    const bool navRight = navEnabled && glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
+    const bool navSubmit = navEnabled && (glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS ||
+                                          glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS);
 
     uiInput.navPrev = navUp && !prevNavUp;
     uiInput.navNext = navDown && !prevNavDown;
@@ -593,20 +683,46 @@ void PlayerApp::UpdateUI(int fbWidth, int fbHeight) {
     prevNavRight = navRight;
     prevNavSubmit = navSubmit;
 
-    uiSystem.Update(scene, static_cast<float>(fbWidth), static_cast<float>(fbHeight), uiInput, !options.smokeTest);
+    const bool smokeInteractive = options.smokeTest && !options.smokeClickTargets.empty();
+    uiSystem.Update(scene, static_cast<float>(fbWidth), static_cast<float>(fbHeight), uiInput,
+                    !options.smokeTest || smokeInteractive);
+
+    if (!options.smokeTest) {
+        for (const std::string& action : uiSystem.TriggeredActions()) {
+            if (action == "ui.resume") {
+                Time::SetChannelScale(TimeChannels::World, 1.0f);
+                Time::SetTimeScale(1.0f);
+            } else if (action == "ui.quicksave") {
+                SaveData data;
+                data.sceneKey = SceneManager::GetActiveSceneName();
+                data.summary = "Quick Save";
+                data.SetVector3("cameraPos", Vector3(camera.position));
+                SaveSystem::SaveSlot("quicksave", data);
+            }
+        }
+    }
 }
 
 void PlayerApp::UpdateParticles(float dt) {
     (void)dt;
     particleBatches.clear();
+    std::unordered_set<std::uint32_t> aliveEmitters;
+    struct SortedBatch {
+        float distSq = 0.0f;
+        ParticleRenderBatch batch;
+    };
+    std::vector<SortedBatch> sorted;
+
     for (const GameObject& object : scene.objects) {
         if (!object.particleSystem || !object.particleSystem->enabled || !scene.IsVisible(object.id)) {
             continue;
         }
+        aliveEmitters.insert(object.id);
         const ParticleSystemComponent& ps = *object.particleSystem;
         ParticleSystemRuntime& rt = particleRuntimes[object.id];
-        const float stepDt = Time::DeltaTimeFor(ps.timeChannel, 1.0f);
-        rt.Update(ps, scene.WorldMatrix(object.id), stepDt);
+        const float stepDt = Time::DeltaTimeFor(ps.timeChannel, object.timeScale);
+        const glm::mat4 world = scene.WorldMatrix(object.id);
+        rt.Update(ps, world, stepDt);
 
         if (rt.ActiveCount() > 0) {
             ParticleRenderBatch batch;
@@ -614,9 +730,29 @@ void PlayerApp::UpdateParticles(float dt) {
             batch.additiveBlend = ps.additiveBlend;
             rt.BuildInstances(ps, camera.position, batch.instances);
             if (!batch.instances.empty()) {
-                particleBatches.push_back(std::move(batch));
+                const glm::vec3 d = glm::vec3(world[3]) - camera.position;
+                sorted.push_back({glm::dot(d, d), std::move(batch)});
             }
         }
+    }
+
+    for (auto it = particleRuntimes.begin(); it != particleRuntimes.end();) {
+        if (aliveEmitters.find(it->first) == aliveEmitters.end()) {
+            it = particleRuntimes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    std::stable_sort(sorted.begin(), sorted.end(), [](const SortedBatch& a, const SortedBatch& b) {
+        if (a.batch.additiveBlend != b.batch.additiveBlend) {
+            return !a.batch.additiveBlend; // Draw alpha-blended back-to-front before additive
+        }
+        return a.distSq > b.distSq;
+    });
+    particleBatches.reserve(sorted.size());
+    for (SortedBatch& sb : sorted) {
+        particleBatches.push_back(std::move(sb.batch));
     }
 }
 
@@ -629,17 +765,21 @@ void PlayerApp::TickSimulation(float dt) {
     }
 
     if (navMeshWorld.HasNavMesh()) {
-        navMeshWorld.UpdateAgents(scene, dt);
+        navMeshWorld.UpdateAgents(scene, Time::UnscaledDeltaTime());
     }
 
     const float fixedStep = Time::FixedDeltaTime();
     if (fixedStep > 0.0f && dt > 0.0f) {
         physicsAccumulator += dt;
         int steps = 0;
+        const ScopedScriptInput inputScope(scriptInput);
         while (physicsAccumulator >= fixedStep && steps < 8) {
             physicsWorld.Step(scene, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             ++steps;
+        }
+        if (physicsAccumulator > fixedStep) {
+            physicsAccumulator = fixedStep;
         }
     }
 
@@ -657,7 +797,7 @@ void PlayerApp::TickSimulation(float dt) {
             inst.Play(object.animator->clipName.c_str(), object.animator->loop, object.animator->speed);
         }
         if (object.animator->playing) {
-            inst.Update(*asset, object.animator->timeChannel, 1.0f);
+            inst.Update(*asset, object.animator->timeChannel, object.timeScale);
             object.animator->currentTime = inst.CurrentTime();
         } else if (!object.animator->clipName.empty()) {
             inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
@@ -714,6 +854,9 @@ int PlayerApp::Run() {
 
     PlatformInitConfig platCfg;
     platCfg.appName = crashCfg.appName;
+    if (appMeta.steamAppId > 0) {
+        platCfg.appId = std::to_string(appMeta.steamAppId);
+    }
     platCfg.localDataDir = userDataDir;
     platCfg.pluginDirectory = gameRoot;
     platCfg.allowExternalPlugin = !options.smokeTest;
@@ -726,28 +869,56 @@ int PlayerApp::Run() {
 
     InitWindowAndOpenGL();
     currentWindowMode = isFullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+    glfwGetWindowPos(window, &windowedX, &windowedY);
+    glfwGetWindowSize(window, &lastAppliedWidth, &lastAppliedHeight);
+    lastAppliedVsync = bootConfig.vsync;
+
+    if (!audioEngine.Initialize(options.smokeTest)) {
+        Debug::LogWarning("Audio device unavailable; falling back to headless audio mode.");
+        if (!audioEngine.Initialize(true)) {
+            Debug::LogWarning("Headless audio initialization also failed; continuing without audio.");
+        }
+    }
 
     assets = std::make_unique<AssetManager>(gameRoot);
     renderer = std::make_unique<Renderer>(shaderHostRoot);
     saveStore = std::make_unique<SaveStore>(userDataDir);
 
+    Loc::Bind(&localizationTable);
+    PlatformServices::Bind(platformHost.Services());
+    const bool hasSavedSettings = fs::is_regular_file(saveStore->SettingsFilePath());
+    SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
+    if (hasSavedSettings) {
+        SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
+    } else {
+        SaveSystem::SetVideoHandler(nullptr, &PlayerApp::OnQueryResolutions, this);
+        SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
+        GameSettings initialSettings = SaveSystem::ActiveSettings();
+        initialSettings.windowWidth = std::max(640, bootConfig.windowWidth);
+        initialSettings.windowHeight = std::max(360, bootConfig.windowHeight);
+        initialSettings.fullscreen = bootConfig.fullscreen;
+        initialSettings.windowMode = bootConfig.fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+        initialSettings.vsync = bootConfig.vsync;
+        if (platformHost.Services() != nullptr && !platformHost.Services()->GetUserLanguage().empty()) {
+            initialSettings.language = platformHost.Services()->GetUserLanguage();
+        }
+        SaveSystem::ApplySettings(initialSettings);
+        SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
+    }
+
+    Time::Reset();
     LoadOptionalGameModule();
     LoadInitialScene();
 
     double lastTime = glfwGetTime();
     int renderedFrames = 0;
+    std::size_t nextSmokeClick = 0;
+    int smokeClickPhase = 0; // 0 = wait/press, 1 = release
+    bool minimizedPausedAudio = false;
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         platformHost.Tick();
-
-        const double now = glfwGetTime();
-        const float rawDt = options.smokeTest
-            ? (1.0f / 60.0f)
-            : std::clamp(static_cast<float>(now - lastTime), 0.0f, 0.1f);
-        lastTime = now;
-
-        Time::BeginFrame(rawDt);
 
         int fbW = 0;
         int fbH = 0;
@@ -757,17 +928,76 @@ int PlayerApp::Run() {
                 fbW = windowedWidth;
                 fbH = windowedHeight;
             } else {
+                if (!minimizedPausedAudio) {
+                    audioEngine.SetPausedAll(true);
+                    minimizedPausedAudio = true;
+                }
+                lastTime = glfwGetTime();
                 glfwWaitEventsTimeout(0.05);
                 continue;
             }
         }
-
-        if (renderer->Width() != fbW || renderer->Height() != fbH) {
-            renderer->Resize(fbW, fbH);
+        if (minimizedPausedAudio) {
+            audioEngine.SetPausedAll(false);
+            minimizedPausedAudio = false;
         }
 
-        UpdateInputAndCamera(Time::DeltaTime(), fbW, fbH);
-        UpdateUI(fbW, fbH);
+        const double now = glfwGetTime();
+        const float rawDt = options.smokeTest
+            ? (1.0f / 60.0f)
+            : std::clamp(static_cast<float>(now - lastTime), 0.0f, 0.1f);
+        lastTime = now;
+
+        Time::BeginFrame(rawDt);
+
+        // Apply qualityPreset and renderScale from active GameSettings
+        const GameSettings& activeGs = SaveSystem::ActiveSettings();
+        const float renderScale = options.smokeTest ? 1.0f : std::clamp(activeGs.renderScale, 0.5f, 2.0f);
+        const int renderW = std::max(1, static_cast<int>(std::round(static_cast<float>(fbW) * renderScale)));
+        const int renderH = std::max(1, static_cast<int>(std::round(static_cast<float>(fbH) * renderScale)));
+        if (renderer->Width() != renderW || renderer->Height() != renderH) {
+            renderer->Resize(renderW, renderH);
+        }
+        renderer->shadowsEnabled = (activeGs.qualityPreset >= 1);
+        renderer->ssaoEnabled = (activeGs.qualityPreset >= 2);
+        renderer->bloomEnabled = (activeGs.qualityPreset >= 1);
+        renderer->fxaaEnabled = (activeGs.qualityPreset >= 1);
+
+        UpdateInputAndCamera(Time::DeltaTime(), renderW, renderH);
+        if (options.smokeTest && nextSmokeClick < options.smokeClickTargets.size() && renderedFrames >= 2) {
+            const std::string& targetName = options.smokeClickTargets[nextSmokeClick];
+            uint32_t targetId = 0;
+            for (const GameObject& obj : scene.objects) {
+                if (obj.name == targetName && scene.IsVisible(obj.id)) {
+                    targetId = obj.id;
+                    break;
+                }
+            }
+            if (targetId != 0) {
+                if (const std::optional<UIRect> rect = uiSystem.GetScreenRect(targetId)) {
+                    UIInputState clickInput{};
+                    clickInput.pointerValid = true;
+                    clickInput.mouseX = rect->x + rect->width * 0.5f;
+                    clickInput.mouseY = rect->y + rect->height * 0.5f;
+                    if (smokeClickPhase == 0) {
+                        clickInput.mouseDown = true;
+                        clickInput.mousePressed = true;
+                        smokeClickPhase = 1;
+                    } else {
+                        clickInput.mouseReleased = true;
+                        smokeClickPhase = 0;
+                        ++nextSmokeClick;
+                    }
+                    uiSystem.Update(scene, static_cast<float>(renderW), static_cast<float>(renderH), clickInput, true);
+                } else {
+                    UpdateUI(renderW, renderH);
+                }
+            } else {
+                UpdateUI(renderW, renderH);
+            }
+        } else {
+            UpdateUI(renderW, renderH);
+        }
         TickSimulation(Time::DeltaTime());
 
         renderer->Draw(scene, *assets, camera, 0, false, &skinPalettes, &particleBatches);

@@ -29,6 +29,7 @@
 #include <gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <thread>
 #include <unordered_map>
@@ -136,6 +137,8 @@ struct BodyEntry
     uint32_t layer = 0;
     uint32_t layerMask = 0xFFFFFFFFu;
     bool isTrigger = false;
+    glm::vec3 lastWorldPos{ 0.0f };
+    glm::quat lastWorldRot{ 1.0f, 0.0f, 0.0f, 0.0f };
 };
 
 enum class ContactEventKind
@@ -167,12 +170,94 @@ JPH::EAllowedDOFs BuildAllowedDOFs(const RigidBodyComponent& rb)
     return dofs;
 }
 
+// Loads triangle positions and local AABB from .obj, .gltf, or .glb for physics colliders.
+bool LoadCollisionMeshData(const std::filesystem::path& meshPath,
+                           std::vector<glm::vec3>& outPositions,
+                           glm::vec3& outBoundsMin,
+                           glm::vec3& outBoundsMax)
+{
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(meshPath, ec))
+    {
+        return false;
+    }
+
+    std::string ext = meshPath.extension().u8string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+
+    outPositions.clear();
+    if (ext == ".gltf" || ext == ".glb")
+    {
+        try
+        {
+            const MeshAsset asset = LoadGltfMeshAsset(meshPath);
+            if (!asset.vertices.empty())
+            {
+                if (!asset.indices.empty())
+                {
+                    outPositions.reserve(asset.indices.size());
+                    for (std::uint32_t idx : asset.indices)
+                    {
+                        if (idx < asset.vertices.size())
+                        {
+                            outPositions.push_back(asset.vertices[idx].position);
+                        }
+                    }
+                }
+                else
+                {
+                    outPositions.reserve(asset.vertices.size());
+                    for (const MeshVertex& v : asset.vertices)
+                    {
+                        outPositions.push_back(v.position);
+                    }
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+            return false;
+        }
+    }
+    else if (ext == ".obj")
+    {
+        const std::vector<Vertex> verts = ReadOBJ(meshPath, NormalsMode::Preserve);
+        outPositions.reserve(verts.size());
+        for (const Vertex& v : verts)
+        {
+            outPositions.push_back(v.position);
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    if (outPositions.empty())
+    {
+        return false;
+    }
+
+    outBoundsMin = outPositions[0];
+    outBoundsMax = outPositions[0];
+    for (const glm::vec3& p : outPositions)
+    {
+        outBoundsMin = glm::min(outBoundsMin, p);
+        outBoundsMax = glm::max(outBoundsMax, p);
+    }
+    return true;
+}
+
 // Builds the matching Jolt Shape for Box, Sphere, Capsule, ConvexHull, or Static Mesh.
 JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     const glm::vec3& worldScale,
     const std::filesystem::path& assetRoot,
-    BodyType& inOutBodyType)
+    BodyType& inOutBodyType,
+    glm::vec3& outMeshBoundsCenter)
 {
+    outMeshBoundsCenter = glm::vec3(0.0f);
     const bool hasCol = object.collider.has_value() && object.collider->enabled;
     const ColliderType type = hasCol ? object.collider->type : ColliderType::Box;
 
@@ -197,24 +282,28 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
         return res.HasError() ? nullptr : res.Get();
     }
 
-    if ((type == ColliderType::ConvexHull || type == ColliderType::Mesh) &&
-        !object.mesh.empty() && object.mesh != "builtin:cube" && !assetRoot.empty())
+    std::vector<glm::vec3> meshPositions;
+    glm::vec3 meshMin(-0.5f);
+    glm::vec3 meshMax(0.5f);
+    const bool hasCustomMeshFile =
+        !object.mesh.empty() && object.mesh != "builtin:cube" && !assetRoot.empty();
+
+    if ((type == ColliderType::ConvexHull || type == ColliderType::Mesh) && hasCustomMeshFile)
     {
-        const std::filesystem::path objPath = assetRoot / object.mesh;
-        if (std::filesystem::is_regular_file(objPath))
+        const std::filesystem::path meshPath = assetRoot / std::filesystem::u8path(object.mesh);
+        if (LoadCollisionMeshData(meshPath, meshPositions, meshMin, meshMax))
         {
-            const std::vector<Vertex> verts = ReadOBJ(objPath, NormalsMode::Preserve);
-            if (type == ColliderType::Mesh && verts.size() >= 3)
+            if (type == ColliderType::Mesh && meshPositions.size() >= 3)
             {
                 // Jolt MeshShape is static-only.
                 inOutBodyType = BodyType::Static;
                 JPH::TriangleList triangles;
-                triangles.reserve(verts.size() / 3);
-                for (std::size_t i = 0; i + 2 < verts.size(); i += 3)
+                triangles.reserve(meshPositions.size() / 3);
+                for (std::size_t i = 0; i + 2 < meshPositions.size(); i += 3)
                 {
-                    const glm::vec3 a = verts[i].position * worldScale;
-                    const glm::vec3 b = verts[i + 1].position * worldScale;
-                    const glm::vec3 c = verts[i + 2].position * worldScale;
+                    const glm::vec3 a = meshPositions[i] * worldScale;
+                    const glm::vec3 b = meshPositions[i + 1] * worldScale;
+                    const glm::vec3 c = meshPositions[i + 2] * worldScale;
                     triangles.emplace_back(JPH::Float3(a.x, a.y, a.z),
                         JPH::Float3(b.x, b.y, b.z),
                         JPH::Float3(c.x, c.y, c.z));
@@ -223,13 +312,13 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
                 const auto res = settings.Create();
                 return res.HasError() ? nullptr : res.Get();
             }
-            if (type == ColliderType::ConvexHull && verts.size() >= 4)
+            if (type == ColliderType::ConvexHull && meshPositions.size() >= 4)
             {
                 JPH::Array<JPH::Vec3> points;
-                points.reserve(verts.size());
-                for (std::size_t i = 0; i < verts.size(); i++)
+                points.reserve(meshPositions.size());
+                for (const glm::vec3& pos : meshPositions)
                 {
-                    const glm::vec3 p = verts[i].position * worldScale;
+                    const glm::vec3 p = pos * worldScale;
                     points.push_back(JPH::Vec3(p.x, p.y, p.z));
                 }
                 JPH::ConvexHullShapeSettings settings(points);
@@ -246,12 +335,20 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     {
         boxSize = object.collider->size;
     }
+    else if (hasCustomMeshFile)
+    {
+        const std::filesystem::path meshPath = assetRoot / std::filesystem::u8path(object.mesh);
+        if (LoadCollisionMeshData(meshPath, meshPositions, meshMin, meshMax))
+        {
+            boxSize = glm::max(meshMax - meshMin, glm::vec3(0.02f));
+            outMeshBoundsCenter = (meshMin + meshMax) * 0.5f;
+        }
+    }
     const glm::vec3 halfExtents(
         std::max(0.01f, std::fabs(boxSize.x * worldScale.x) * 0.5f),
         std::max(0.01f, std::fabs(boxSize.y * worldScale.y) * 0.5f),
         std::max(0.01f, std::fabs(boxSize.z * worldScale.z) * 0.5f)
     );
-    const glm::vec3 colliderCenter = hasCol ? object.collider->center : glm::vec3(0.0f);
     const JPH::BoxShapeSettings boxSettings(JPH::Vec3(halfExtents.x, halfExtents.y, halfExtents.z));
     const auto res = boxSettings.Create();
     return res.HasError() ? nullptr : res.Get();
@@ -356,6 +453,7 @@ struct PhysicsWorld::Impl
     };
 
     ContactListenerImpl contactListener{ *this };
+    uint64_t buildGeneration = 0;
 
     Impl()
     {
@@ -376,6 +474,7 @@ struct PhysicsWorld::Impl
 
     void ClearBodies()
     {
+        ++buildGeneration;
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
         for (const auto& pair : bodies)
         {
@@ -429,15 +528,21 @@ struct PhysicsWorld::Impl
         rotMat[0] = glm::vec3(world[0]) / worldScale.x;
         rotMat[1] = glm::vec3(world[1]) / worldScale.y;
         rotMat[2] = glm::vec3(world[2]) / worldScale.z;
+        if (glm::determinant(rotMat) < 0.0f)
+        {
+            rotMat[0] = -rotMat[0];
+        }
         const glm::quat worldRot = glm::normalize(glm::quat_cast(rotMat));
 
-        const glm::vec3 colliderCenter = hasCol ? object.collider->center : glm::vec3(0.0f);
-        const JPH::RefConst<JPH::Shape> shape = CreateShapeForObject(object, worldScale, assetRoot, rb.bodyType);
+        glm::vec3 meshBoundsCenter(0.0f);
+        const JPH::RefConst<JPH::Shape> shape =
+            CreateShapeForObject(object, worldScale, assetRoot, rb.bodyType, meshBoundsCenter);
         if (shape == nullptr)
         {
             Debug::LogWarning(("PhysicsWorld: invalid shape for " + object.name).c_str());
             return;
         }
+        const glm::vec3 colliderCenter = (hasCol ? object.collider->center : glm::vec3(0.0f)) + meshBoundsCenter;
 
         const glm::vec3 bodyPos = worldPos + worldRot * (colliderCenter * worldScale);
         const JPH::RVec3 joltPos(bodyPos.x, bodyPos.y, bodyPos.z);
@@ -482,6 +587,7 @@ struct PhysicsWorld::Impl
             if (dofs == JPH::EAllowedDOFs::None)
             {
                 settings.mMotionType = JPH::EMotionType::Kinematic;
+                rb.bodyType = BodyType::Kinematic;
             }
             else
             {
@@ -506,6 +612,8 @@ struct PhysicsWorld::Impl
         entry.layer = hasCol ? object.collider->layer : 0u;
         entry.layerMask = hasCol ? object.collider->layerMask : 0xFFFFFFFFu;
         entry.isTrigger = isTrigger;
+        entry.lastWorldPos = worldPos;
+        entry.lastWorldRot = worldRot;
 
         bodies[object.id] = entry;
         bodyIdToObjectId[bodyId.GetIndexAndSequenceNumber()] = object.id;
@@ -534,10 +642,47 @@ struct PhysicsWorld::Impl
             if (it != bodies.end())
             {
                 const JPH::BodyID id = it->second.bodyId;
-                bodyIdToObjectId.erase(id.GetIndexAndSequenceNumber());
                 bodyInterface.RemoveBody(id);
                 bodyInterface.DestroyBody(id);
+                bodyIdToObjectId.erase(id.GetIndexAndSequenceNumber());
                 bodies.erase(it);
+            }
+        }
+
+        // Sync transform changes on Static and script/NavMesh-moved Kinematic bodies into Jolt
+        for (auto& pair : bodies)
+        {
+            BodyEntry& entry = pair.second;
+            if (entry.bodyType == BodyType::Dynamic) continue;
+            const GameObject* obj = scene.Find(entry.objectId);
+            if (!obj) continue;
+            const glm::mat4 world = scene.WorldMatrix(obj->id);
+            const glm::vec3 worldPos(world[3]);
+            const glm::vec3 ws(
+                std::max(0.001f, glm::length(glm::vec3(world[0]))),
+                std::max(0.001f, glm::length(glm::vec3(world[1]))),
+                std::max(0.001f, glm::length(glm::vec3(world[2])))
+            );
+            glm::mat3 rm(1.0f);
+            rm[0] = glm::vec3(world[0]) / ws.x;
+            rm[1] = glm::vec3(world[1]) / ws.y;
+            rm[2] = glm::vec3(world[2]) / ws.z;
+            if (glm::determinant(rm) < 0.0f) rm[0] = -rm[0];
+            const glm::quat wRot = glm::normalize(glm::quat_cast(rm));
+
+            const bool movedInScene =
+                glm::length(worldPos - entry.lastWorldPos) > 1e-4f ||
+                std::abs(glm::dot(wRot, entry.lastWorldRot)) < 0.99999f;
+            if (entry.bodyType == BodyType::Static || movedInScene)
+            {
+                const glm::vec3 bodyPos = worldPos + wRot * (entry.colliderCenter * entry.worldScale);
+                bodyInterface.SetPositionAndRotationWhenChanged(
+                    entry.bodyId,
+                    JPH::RVec3(bodyPos.x, bodyPos.y, bodyPos.z),
+                    JPH::Quat(wRot.x, wRot.y, wRot.z, wRot.w),
+                    entry.bodyType == BodyType::Kinematic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+                entry.lastWorldPos = worldPos;
+                entry.lastWorldRot = wRot;
             }
         }
 
@@ -637,12 +782,17 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
             if (entry.bodyType == BodyType::Kinematic)
             {
                 const JPH::Quat currentRot = bodyInterface.GetRotation(entry.bodyId);
-                bodyInterface.MoveKinematic(entry.bodyId, JPH::RVec3(v.GetX(), v.GetY(), v.GetZ()),
+                const glm::quat gRot(currentRot.GetW(), currentRot.GetX(), currentRot.GetY(), currentRot.GetZ());
+                const glm::vec3 targetPos = cmd.value + gRot * (entry.colliderCenter * entry.worldScale);
+                bodyInterface.MoveKinematic(entry.bodyId, JPH::RVec3(targetPos.x, targetPos.y, targetPos.z),
                                             currentRot, fixedDeltaTime);
             }
             else if (entry.bodyType == BodyType::Dynamic)
             {
-                bodyInterface.SetPosition(entry.bodyId, JPH::RVec3(v.GetX(), v.GetY(), v.GetZ()),
+                const JPH::Quat currentRot = bodyInterface.GetRotation(entry.bodyId);
+                const glm::quat gRot(currentRot.GetW(), currentRot.GetX(), currentRot.GetY(), currentRot.GetZ());
+                const glm::vec3 targetPos = cmd.value + gRot * (entry.colliderCenter * entry.worldScale);
+                bodyInterface.SetPosition(entry.bodyId, JPH::RVec3(targetPos.x, targetPos.y, targetPos.z),
                                           JPH::EActivation::Activate);
             }
             break;
@@ -654,9 +804,9 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     impl->system.Update(fixedDeltaTime, 1, &impl->tempAllocator, &impl->jobSystem);
 
     // Sync Dynamic and Kinematic body transforms back to the Scene
-    for (const auto& pair : impl->bodies)
+    for (auto& pair : impl->bodies)
     {
-        const BodyEntry& entry = pair.second;
+        BodyEntry& entry = pair.second;
         if (entry.bodyType == BodyType::Static)
         {
             continue;
@@ -681,6 +831,8 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
             glm::scale(glm::mat4(1.0f), entry.worldScale);
 
         scene.SetWorldMatrix(entry.objectId, worldMat);
+        entry.lastWorldPos = worldPos;
+        entry.lastWorldRot = gRot;
     }
 
     //Dispatch queued contact or trigger callbacks on main thread.
@@ -693,15 +845,34 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     ScriptRunner* activeRunner = (runner != nullptr) ? runner : ScriptRunner::Active();
     if (activeRunner != nullptr && !events.empty())
     {
-        auto notify = [&](uint32_t targetId, uint32_t otherId, ContactEventKind kind) {
+        struct ScopedPhysicsScriptRunner {
+            ScriptRunner* prev;
+            explicit ScopedPhysicsScriptRunner(ScriptRunner* r) : prev(ScriptRunner::Active()) {
+                ScriptRunner::SetActive(r);
+            }
+            ~ScopedPhysicsScriptRunner() { ScriptRunner::SetActive(prev); }
+        };
+        const ScopedPhysicsScriptRunner runnerScope(activeRunner);
+        const uint64_t stepBuildGen = impl->buildGeneration;
+        const uint64_t stepRunnerGen = activeRunner->Generation();
+
+        auto notify = [&](uint32_t targetId, uint32_t otherId, ContactEventKind kind) -> bool {
+            if (impl->buildGeneration != stepBuildGen || activeRunner->Generation() != stepRunnerGen)
+            {
+                return false;
+            }
             if (scene.Find(targetId) == nullptr || scene.Find(otherId) == nullptr)
             {
-                return;
+                return true;
             }
             const std::vector<Component*> comps = activeRunner->GetComponents(targetId);
             const ScriptGameObject otherHandle(scene, otherId);
             for (std::size_t c = 0; c < comps.size(); c++)
             {
+                if (impl->buildGeneration != stepBuildGen || activeRunner->Generation() != stepRunnerGen)
+                {
+                    return false;
+                }
                 Component* comp = comps[c];
                 if (comp == nullptr || !comp->IsEnabled()) continue;
                 switch (kind)
@@ -714,12 +885,13 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
                 case ContactEventKind::TriggerExit:    comp->OnTriggerExit(otherHandle);    break;
                 }
             }
-            };
+            return impl->buildGeneration == stepBuildGen && activeRunner->Generation() == stepRunnerGen;
+        };
 
         for (std::size_t i = 0; i < events.size(); i++)
         {
-            notify(events[i].objectA, events[i].objectB, events[i].kind);
-            notify(events[i].objectB, events[i].objectA, events[i].kind);
+            if (!notify(events[i].objectA, events[i].objectB, events[i].kind)) break;
+            if (!notify(events[i].objectB, events[i].objectA, events[i].kind)) break;
         }
     }
 

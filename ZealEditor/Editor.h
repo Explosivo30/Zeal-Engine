@@ -21,7 +21,9 @@
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Audio.h"
+#include "../EngineRuntimeZeal/Localization.h"
 #include "../EngineRuntimeZeal/Platform.h"
+#include "../EngineRuntimeZeal/PlatformServices.h"
 #include "../EngineRuntimeZeal/SaveSystem.h"
 #include "../EngineRuntimeZeal/UISystem.h"
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
@@ -208,6 +210,8 @@ private:
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;
+    LocalizationTable localizationTable;
+    LocalPlatformServices playPlatformServices;
     std::unique_ptr<SaveStore> saveStore;
     std::unordered_map<uint32_t, AnimatorInstance> animators;
     std::unordered_map<uint32_t, std::vector<glm::mat4>> skinPalettes;
@@ -249,6 +253,14 @@ private:
     char addComponentFilter[64]{};
     char assetPickerFilter[64]{};
     bool dirty=false,snap=false,local=false,resetLayout=false,gizmoWasUsing=false,navigating=false,showColliders=true;
+    int uiDragHandle = -1; // -1=none, 0=move, 1..8=TL,T,TR,R,BR,B,BL,L
+    uint32_t uiDragObjectId = 0;
+    ImVec2 uiDragStartMouse{};
+    glm::vec2 uiDragStartPos{0.0f};
+    glm::vec2 uiDragStartSize{0.0f};
+    UIRect uiDragStartRect{};
+    float uiDragScale = 1.0f;
+    std::string uiDragBeforeJson;
     bool showPreferences=false, sceneThumbCaptured=false;
     bool consoleShowInfo = true;
     bool consoleShowWarn = true;

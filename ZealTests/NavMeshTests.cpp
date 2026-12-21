@@ -176,6 +176,36 @@ void TestCrowdAgentsAvoidanceAndTimeChannel() {
     Require(glm::length(glm::vec2(finalA.x - 5.0f, finalA.z)) < 0.75f, "Agent A resumes after unfreeze and reaches destination");
     Require(glm::length(glm::vec2(finalB.x - (-5.0f), finalB.z)) < 0.75f, "Agent B reaches opposing destination");
 
+    // Decorative prop subtree marked includeInNavMesh = false must be excluded from NavMesh bake
+    {
+        Scene decoScene;
+        GameObject floorObj;
+        floorObj.name = "Floor";
+        floorObj.mesh = "builtin:cube";
+        floorObj.transform.position = {0.0f, -0.5f, 0.0f};
+        floorObj.transform.scale = {16.0f, 1.0f, 16.0f};
+        decoScene.Add(std::move(floorObj));
+
+        GameObject decoRoot;
+        decoRoot.name = "DecoRoot";
+        decoRoot.mesh.clear();
+        decoRoot.includeInNavMesh = false;
+        const uint32_t decoRootId = decoScene.Add(std::move(decoRoot));
+
+        GameObject decoWall;
+        decoWall.name = "DecoWallChild";
+        decoWall.parent = decoRootId;
+        decoWall.mesh = "builtin:cube";
+        decoWall.transform.position = {0.0f, 1.5f, 0.0f};
+        decoWall.transform.scale = {1.0f, 3.0f, 12.0f};
+        decoScene.Add(std::move(decoWall));
+
+        NavMeshWorld decoNav;
+        Require(decoNav.BakeFromScene(decoScene, nullptr, surf), "Bake scene with excluded decorative subtree");
+        Require(!decoNav.Raycast({-4.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 0.0f}),
+                "Excluded decorative child mesh does not obstruct NavMesh");
+    }
+
     NavMesh::Unbind();
     Time::Reset();
 }

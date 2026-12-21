@@ -59,10 +59,12 @@ void SyncSliderFromSettings(UISliderComponent& slider) {
     else if (slider.settingKey == "video.fov") slider.value = s.fov;
     else if (slider.settingKey == "video.renderScale") slider.value = s.renderScale;
     else if (slider.settingKey == "controls.sensitivity") slider.value = s.mouseSensitivity;
-    slider.value = std::clamp(slider.value, slider.minValue, slider.maxValue);
+    const float lo = std::min(slider.minValue, slider.maxValue);
+    const float hi = std::max(slider.minValue, slider.maxValue);
+    slider.value = std::clamp(slider.value, lo, hi);
 }
 
-void PushSliderToSettings(const UISliderComponent& slider) {
+void PushSliderToSettings(const UISliderComponent& slider, bool persistToDisk = true) {
     if (slider.settingKey.empty()) {
         return;
     }
@@ -78,7 +80,11 @@ void PushSliderToSettings(const UISliderComponent& slider) {
     else matched = false;
 
     if (matched) {
-        SaveSystem::SaveSettings(s);
+        if (persistToDisk) {
+            SaveSystem::SaveSettings(s);
+        } else {
+            SaveSystem::ApplySettings(s);
+        }
     }
 }
 
@@ -99,7 +105,10 @@ void PushToggleToSettings(const UIToggleComponent& toggle) {
     GameSettings s = SaveSystem::ActiveSettings();
     bool matched = true;
     if (toggle.settingKey == "video.vsync") s.vsync = toggle.isOn;
-    else if (toggle.settingKey == "video.fullscreen") s.fullscreen = toggle.isOn;
+    else if (toggle.settingKey == "video.fullscreen") {
+        s.fullscreen = toggle.isOn;
+        s.windowMode = toggle.isOn ? WindowMode::Fullscreen : WindowMode::Windowed;
+    }
     else if (toggle.settingKey == "controls.invertY") s.invertY = toggle.isOn;
     else matched = false;
 
@@ -119,6 +128,7 @@ bool IsInteractiveWidget(const GameObject& obj) {
 
 void UISystem::Clear() {
     drawCommands.clear();
+    layoutOrder.clear();
     screenRects.clear();
     clickedIds.clear();
     changedIds.clear();
@@ -136,6 +146,7 @@ void UISystem::Update(Scene& scene,
                       const UIInputState& input,
                       bool interactive) {
     drawCommands.clear();
+    layoutOrder.clear();
     screenRects.clear();
     clickedIds.clear();
     changedIds.clear();
@@ -162,6 +173,7 @@ void UISystem::Update(Scene& scene,
         hoveredId = 0;
         pressedId = 0;
         draggingSliderId = 0;
+        focusedId = 0;
         return;
     }
 
@@ -184,18 +196,23 @@ void UISystem::Update(Scene& scene,
 
     const UIRect viewportRect{0.0f, 0.0f, viewportWidth, viewportHeight};
 
-    std::function<void(std::uint32_t, const UIRect&, float)> visitSubtree =
-        [&](std::uint32_t id, const UIRect& parentRect, float scale) {
+    std::function<void(std::uint32_t, std::uint32_t, const UIRect&, float)> visitSubtree =
+        [&](std::uint32_t id, std::uint32_t canvasId, const UIRect& parentRect, float scale) {
             const GameObject* obj = scene.Find(id);
             if (!obj || !scene.IsVisible(id)) {
                 return;
             }
+            // Nested enabled canvases are processed in the top-level canvases loop; don't duplicate them.
+            if (obj->uiCanvas && obj->uiCanvas->enabled) {
+                return;
+            }
             UIRect currentRect = parentRect;
-            if (obj->rectTransform) {
+            if (obj->rectTransform && obj->rectTransform->enabled) {
                 currentRect = ResolveRectTransform(parentRect, *obj->rectTransform, scale);
             }
             screenRects[id] = currentRect;
             orderedNodes.push_back({id, currentRect, scale});
+            layoutOrder.push_back({id, canvasId, currentRect, parentRect, scale});
             if (IsInteractiveWidget(*obj)) {
                 focusables.push_back(id);
             }
@@ -203,7 +220,7 @@ void UISystem::Update(Scene& scene,
             const auto it = childrenByParent.find(id);
             if (it != childrenByParent.end()) {
                 for (std::uint32_t childId : it->second) {
-                    visitSubtree(childId, currentRect, scale);
+                    visitSubtree(childId, canvasId, currentRect, scale);
                 }
             }
         };
@@ -221,7 +238,7 @@ void UISystem::Update(Scene& scene,
         const auto it = childrenByParent.find(canvasId);
         if (it != childrenByParent.end()) {
             for (std::uint32_t childId : it->second) {
-                visitSubtree(childId, viewportRect, scale);
+                visitSubtree(childId, canvasId, viewportRect, scale);
             }
         }
     }
@@ -262,6 +279,18 @@ void UISystem::Update(Scene& scene,
         }
     }
 
+    // Clear stuck pointer state if mouse button is no longer held (e.g., focus loss or cursor lock)
+    if (!input.mouseDown && !input.mouseReleased && (pressedId != 0 || draggingSliderId != 0)) {
+        if (draggingSliderId != 0) {
+            if (const GameObject* sliderObj = scene.Find(draggingSliderId);
+                sliderObj && sliderObj->uiSlider && !sliderObj->uiSlider->settingKey.empty()) {
+                PushSliderToSettings(*sliderObj->uiSlider, true);
+            }
+        }
+        pressedId = 0;
+        draggingSliderId = 0;
+    }
+
     hoveredId = topHitId;
     if (hitAnyRaycastTarget || draggingSliderId != 0 || pressedId != 0) {
         wantsMouseCapture = true;
@@ -270,6 +299,9 @@ void UISystem::Update(Scene& scene,
     // Keyboard/gamepad focus navigation across interactive widgets
     if (interactive && !focusables.empty()) {
         auto focusIt = std::find(focusables.begin(), focusables.end(), focusedId);
+        if (focusedId != 0 && focusIt == focusables.end()) {
+            focusedId = 0;
+        }
         if (input.navNext) {
             if (focusIt == focusables.end() || (focusIt + 1) == focusables.end()) {
                 focusedId = focusables.front();
@@ -303,23 +335,34 @@ void UISystem::Update(Scene& scene,
         if (draggingSliderId != 0 && input.mouseDown && input.pointerValid) {
             GameObject* sliderObj = scene.Find(draggingSliderId);
             const auto rectIt = screenRects.find(draggingSliderId);
-            if (sliderObj && sliderObj->uiSlider && rectIt != screenRects.end() && rectIt->second.width > 1.0f) {
+            if (sliderObj && sliderObj->uiSlider && sliderObj->uiSlider->enabled && sliderObj->uiSlider->interactable &&
+                rectIt != screenRects.end() && rectIt->second.width > 1.0f) {
                 UISliderComponent& s = *sliderObj->uiSlider;
+                const float lo = std::min(s.minValue, s.maxValue);
+                const float hi = std::max(s.minValue, s.maxValue);
                 const float norm = std::clamp((input.mouseX - rectIt->second.x) / rectIt->second.width, 0.0f, 1.0f);
-                float nextVal = s.minValue + norm * (s.maxValue - s.minValue);
+                float nextVal = lo + norm * (hi - lo);
                 if (s.wholeNumbers) {
                     nextVal = std::round(nextVal);
                 }
-                nextVal = std::clamp(nextVal, s.minValue, s.maxValue);
+                nextVal = std::clamp(nextVal, lo, hi);
                 if (std::abs(nextVal - s.value) > 1e-5f) {
                     s.value = nextVal;
                     changedIds.insert(draggingSliderId);
-                    PushSliderToSettings(s);
+                    PushSliderToSettings(s, false);
                 }
+            } else {
+                draggingSliderId = 0;
             }
         }
 
         if (input.mouseReleased) {
+            if (draggingSliderId != 0) {
+                if (const GameObject* sliderObj = scene.Find(draggingSliderId);
+                    sliderObj && sliderObj->uiSlider && !sliderObj->uiSlider->settingKey.empty()) {
+                    PushSliderToSettings(*sliderObj->uiSlider, true);
+                }
+            }
             if (pressedId != 0 && pressedId == hoveredId) {
                 GameObject* obj = scene.Find(pressedId);
                 if (obj) {
@@ -361,13 +404,19 @@ void UISystem::Update(Scene& scene,
                 if ((input.navLeft || input.navRight) && focusObj->uiSlider &&
                     focusObj->uiSlider->enabled && focusObj->uiSlider->interactable) {
                     UISliderComponent& s = *focusObj->uiSlider;
-                    const float step = s.wholeNumbers ? 1.0f : (s.maxValue - s.minValue) * 0.05f;
+                    const float lo = std::min(s.minValue, s.maxValue);
+                    const float hi = std::max(s.minValue, s.maxValue);
+                    const float step = s.wholeNumbers ? 1.0f : (hi - lo) * 0.05f;
                     const float delta = input.navRight ? step : -step;
-                    const float nextVal = std::clamp(s.value + delta, s.minValue, s.maxValue);
+                    float nextVal = s.value + delta;
+                    if (s.wholeNumbers) {
+                        nextVal = std::round(nextVal);
+                    }
+                    nextVal = std::clamp(nextVal, lo, hi);
                     if (std::abs(nextVal - s.value) > 1e-5f) {
                         s.value = nextVal;
                         changedIds.insert(focusedId);
-                        PushSliderToSettings(s);
+                        PushSliderToSettings(s, true);
                     }
                 }
             }
@@ -513,6 +562,28 @@ std::optional<UIRect> UISystem::GetScreenRect(std::uint32_t objectId) const {
     return it->second;
 }
 
+std::optional<UILayoutEntry> UISystem::GetLayoutEntry(std::uint32_t objectId) const {
+    for (auto it = layoutOrder.rbegin(); it != layoutOrder.rend(); ++it) {
+        if (it->objectId == objectId) {
+            return *it;
+        }
+    }
+    return std::nullopt;
+}
+
+std::uint32_t UISystem::PickTopmost(float px, float py) const {
+    for (auto it = layoutOrder.rbegin(); it != layoutOrder.rend(); ++it) {
+        if (it->rect.width > 0.0f && it->rect.height > 0.0f && it->rect.Contains(px, py)) {
+            return it->objectId;
+        }
+    }
+    return 0;
+}
+
+void UISystem::SetFocused(std::uint32_t objectId) {
+    focusedId = objectId;
+}
+
 bool UISystem::WasClicked(std::uint32_t objectId) const {
     return clickedIds.count(objectId) > 0;
 }
@@ -551,6 +622,12 @@ bool IsHovered(std::uint32_t objectId) {
 
 bool WantsMouseCapture() {
     return g_boundSystem ? g_boundSystem->WantsMouseCapture() : false;
+}
+
+bool WasActionTriggered(const std::string& actionId) {
+    if (!g_boundSystem || actionId.empty()) return false;
+    const auto& actions = g_boundSystem->TriggeredActions();
+    return std::find(actions.begin(), actions.end(), actionId) != actions.end();
 }
 
 void SetText(std::uint32_t objectId, const std::string& text) {
@@ -593,7 +670,12 @@ float GetSliderValue(std::uint32_t objectId) {
 void SetSliderValue(std::uint32_t objectId, float value) {
     if (!g_boundScene) return;
     if (GameObject* obj = g_boundScene->Find(objectId); obj && obj->uiSlider) {
-        obj->uiSlider->value = std::clamp(value, obj->uiSlider->minValue, obj->uiSlider->maxValue);
+        const float lo = std::min(obj->uiSlider->minValue, obj->uiSlider->maxValue);
+        const float hi = std::max(obj->uiSlider->minValue, obj->uiSlider->maxValue);
+        obj->uiSlider->value = std::clamp(value, lo, hi);
+        if (!obj->uiSlider->settingKey.empty()) {
+            PushSliderToSettings(*obj->uiSlider, false);
+        }
     }
 }
 
@@ -609,6 +691,9 @@ void SetToggleValue(std::uint32_t objectId, bool isOn) {
     if (!g_boundScene) return;
     if (GameObject* obj = g_boundScene->Find(objectId); obj && obj->uiToggle) {
         obj->uiToggle->isOn = isOn;
+        if (!obj->uiToggle->settingKey.empty()) {
+            PushToggleToSettings(*obj->uiToggle);
+        }
     }
 }
 
@@ -617,6 +702,92 @@ void SetCanvasVisible(std::uint32_t canvasId, bool visible) {
     if (GameObject* obj = g_boundScene->Find(canvasId)) {
         obj->visible = visible;
     }
+}
+
+void SetVisible(std::uint32_t objectId, bool visible) {
+    if (!g_boundScene) return;
+    if (GameObject* obj = g_boundScene->Find(objectId)) {
+        obj->visible = visible;
+    }
+}
+
+bool IsVisible(std::uint32_t objectId) {
+    if (!g_boundScene) return false;
+    return g_boundScene->IsVisible(objectId);
+}
+
+void SetPosition(std::uint32_t objectId, const glm::vec2& anchoredPosition) {
+    if (!g_boundScene) return;
+    if (GameObject* obj = g_boundScene->Find(objectId); obj && obj->rectTransform) {
+        obj->rectTransform->anchoredPosition = anchoredPosition;
+    }
+}
+
+glm::vec2 GetPosition(std::uint32_t objectId) {
+    if (!g_boundScene) return glm::vec2(0.0f);
+    if (const GameObject* obj = g_boundScene->Find(objectId); obj && obj->rectTransform) {
+        return obj->rectTransform->anchoredPosition;
+    }
+    return glm::vec2(0.0f);
+}
+
+void SetSize(std::uint32_t objectId, const glm::vec2& sizeDelta) {
+    if (!g_boundScene) return;
+    if (GameObject* obj = g_boundScene->Find(objectId); obj && obj->rectTransform) {
+        obj->rectTransform->sizeDelta = sizeDelta;
+    }
+}
+
+glm::vec2 GetSize(std::uint32_t objectId) {
+    if (!g_boundScene) return glm::vec2(0.0f);
+    if (const GameObject* obj = g_boundScene->Find(objectId); obj && obj->rectTransform) {
+        return obj->rectTransform->sizeDelta;
+    }
+    return glm::vec2(0.0f);
+}
+
+void SetAnchors(std::uint32_t objectId, const glm::vec2& anchorMin, const glm::vec2& anchorMax) {
+    if (!g_boundScene) return;
+    if (GameObject* obj = g_boundScene->Find(objectId); obj && obj->rectTransform) {
+        obj->rectTransform->anchorMin = anchorMin;
+        obj->rectTransform->anchorMax = anchorMax;
+    }
+}
+
+void SetPivot(std::uint32_t objectId, const glm::vec2& pivot) {
+    if (!g_boundScene) return;
+    if (GameObject* obj = g_boundScene->Find(objectId); obj && obj->rectTransform) {
+        obj->rectTransform->pivot = pivot;
+    }
+}
+
+void SetInteractable(std::uint32_t objectId, bool interactable) {
+    if (!g_boundScene) return;
+    if (GameObject* obj = g_boundScene->Find(objectId)) {
+        if (obj->uiButton) obj->uiButton->interactable = interactable;
+        if (obj->uiSlider) obj->uiSlider->interactable = interactable;
+        if (obj->uiToggle) obj->uiToggle->interactable = interactable;
+    }
+}
+
+bool IsInteractable(std::uint32_t objectId) {
+    if (!g_boundScene) return false;
+    if (const GameObject* obj = g_boundScene->Find(objectId)) {
+        if (obj->uiButton && obj->uiButton->enabled) return obj->uiButton->interactable;
+        if (obj->uiSlider && obj->uiSlider->enabled) return obj->uiSlider->interactable;
+        if (obj->uiToggle && obj->uiToggle->enabled) return obj->uiToggle->interactable;
+    }
+    return false;
+}
+
+void SetFocused(std::uint32_t objectId) {
+    if (g_boundSystem) {
+        g_boundSystem->SetFocused(objectId);
+    }
+}
+
+std::uint32_t GetFocused() {
+    return g_boundSystem ? g_boundSystem->FocusedId() : 0;
 }
 
 } // namespace GameUI

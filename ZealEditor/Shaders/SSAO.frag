@@ -34,8 +34,15 @@ void main() {
     vec2 noiseScale = uCamera.viewportAndJitter.xy / 4.0;
     vec3 randomVec = normalize(texture(uNoiseTex, vUV * noiseScale).xyz * 2.0 - 1.0);
 
-    // Build oriented TBN hemisphere around the view-space normal
-    vec3 tangent = normalize(randomVec - normal * dot(randomVec, normal));
+    // Build oriented TBN hemisphere around the view-space normal (safe against collinear noise)
+    vec3 rawT = randomVec - normal * dot(randomVec, normal);
+    vec3 tangent;
+    if (dot(rawT, rawT) > 1e-6) {
+        tangent = normalize(rawT);
+    } else {
+        vec3 fallbackAxis = (abs(normal.z) < 0.99) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        tangent = normalize(cross(fallbackAxis, normal));
+    }
     vec3 bitangent = cross(normal, tangent);
     mat3 TBN = mat3(tangent, bitangent, normal);
 

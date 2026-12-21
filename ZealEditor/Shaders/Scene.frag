@@ -11,6 +11,7 @@ uniform float emission;
 uniform float alphaCutoff;
 uniform uint objectId;
 uniform bool unlit;
+uniform bool linearOutput;
 uniform float uLodFade; // 0 = solid >0 = fade out outgoing LOD <0 = fade in incoming LOD
 
 layout(location=0) out vec4 color;
@@ -42,6 +43,8 @@ void main() {
     vec3 n = normalize(normal);
     float diffuse = max(dot(n, normalize(vec3(-0.5, 1.0, 0.35))), 0.0);
     vec3 lit = base * (0.34 + diffuse * 0.72 + emission);
-    color = vec4(unlit ? tint.rgb : DisplayColor(lit), 1.0);
+    vec3 outColor = unlit ? (linearOutput ? SRGBToLinear(tint.rgb) : tint.rgb)
+                          : (linearOutput ? lit : DisplayColor(lit));
+    color = vec4(outColor, 1.0);
     pickingId = objectId;
 }

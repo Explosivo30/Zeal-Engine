@@ -43,6 +43,7 @@ void main() {
 
     vec4 albedoSample = texture(uAlbedoMap, vUV);
     float alpha = albedoSample.a * vTint.a;
+    if (alpha <= 0.002) discard;
     if (uAlphaCutoff > 0.0 && alpha < uAlphaCutoff) discard;
     vec3 albedo = albedoSample.rgb * SRGBToLinear(vTint.rgb);
 

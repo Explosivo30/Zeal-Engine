@@ -16,6 +16,9 @@ std::vector<std::string> SplitLines(const std::string& text, const UIFont& font,
     std::string paragraph;
 
     while (std::getline(stream, paragraph)) {
+        if (!paragraph.empty() && paragraph.back() == '\r') {
+            paragraph.pop_back();
+        }
         if (!wrap || maxWidth <= 8.0f || font.MeasureWidth(paragraph, fontSize) <= maxWidth) {
             lines.push_back(paragraph);
             continue;
@@ -93,6 +96,7 @@ void UIRenderer::Shutdown() {
     shader.Reset();
     defaultFont.ResetGpu();
     loadedFonts.clear();
+    failedFonts.clear();
     vertexCapacity = 0;
     initialized = false;
 }
@@ -109,12 +113,23 @@ UIFont& UIRenderer::ResolveFont(const std::string& fontAsset, const AssetManager
     if (it != loadedFonts.end()) {
         return *it->second;
     }
+    if (failedFonts.find(fontAsset) != failedFonts.end()) {
+        if (!defaultFont.HasGpuTexture()) {
+            defaultFont.UploadGpu();
+        }
+        return defaultFont;
+    }
 
     auto font = std::make_unique<UIFont>();
-    std::filesystem::path resolved = assets.Path(fontAsset);
+    std::filesystem::path resolved;
+    try {
+        resolved = assets.Path(fontAsset);
+    } catch (const std::exception&) {
+        resolved.clear();
+    }
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(resolved, ec)) {
-        resolved = std::filesystem::path(fontAsset);
+    if (resolved.empty() || !std::filesystem::is_regular_file(resolved, ec)) {
+        resolved = std::filesystem::u8path(fontAsset);
     }
 
     if (font->LoadFromFile(resolved, 48.0f) && font->UploadGpu()) {
@@ -123,6 +138,7 @@ UIFont& UIRenderer::ResolveFont(const std::string& fontAsset, const AssetManager
         return ref;
     }
 
+    failedFonts.insert(fontAsset);
     if (!defaultFont.HasGpuTexture()) {
         defaultFont.UploadGpu();
     }
@@ -193,8 +209,17 @@ void UIRenderer::EmitText(const UIDrawCommand& cmd, const AssetManager& assets) 
             penX = cmd.rect.x + cmd.rect.width - lineW;
         }
 
-        for (unsigned char ch : line) {
-            const UIGlyph& g = font.Glyph(ch);
+        std::size_t cursor = 0;
+        while (cursor < line.size()) {
+            const std::uint32_t cp = UIFont::DecodeUtf8Next(line, cursor);
+            if (cp == '\r') {
+                continue;
+            }
+            if (cp == '\t') {
+                penX += font.Glyph(static_cast<std::uint32_t>(' ')).advance * 4.0f * scale;
+                continue;
+            }
+            const UIGlyph& g = font.Glyph(cp);
             if (g.width > 0.0f && g.height > 0.0f) {
                 const UIRect glyphRect{
                     penX + g.xOff * scale,
@@ -231,7 +256,8 @@ void UIRenderer::Render(const std::vector<UIDrawCommand>& commands,
         std::uint32_t texHandle = 0;
         float mode = 0.0f;
         if (!cmd.texture.empty()) {
-            const GLuint loadedTex = assets.GetTexture(cmd.texture, true);
+            // GameUI renders directly into the sRGB post-process target without GL_FRAMEBUFFER_SRGB.
+            const GLuint loadedTex = assets.GetTexture(cmd.texture, false);
             if (loadedTex != 0) {
                 texHandle = static_cast<std::uint32_t>(loadedTex);
                 mode = 1.0f;

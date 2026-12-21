@@ -321,7 +321,9 @@ void GpuCuller::DispatchShadowCull(const glm::mat4& lightViewProjection, const C
     visibleImpostorSsbo.BindBase(Zeal::RHI::BufferBindTarget::Storage, 8);
     statsSsbo[statsWriteIdx].BindBase(Zeal::RHI::BufferBindTarget::Storage, 9);
 
-    const FrustumPlanes lightFrustum = ExtractFrustumPlanes(lightViewProjection);
+    FrustumPlanes lightFrustum = ExtractFrustumPlanes(lightViewProjection);
+    // Do not near-cull shadow casters behind the ortho near plane (tall trees/buildings still cast into the frustum).
+    lightFrustum.planes[4] = glm::vec4(0.0f, 0.0f, 0.0f, 1e6f);
     const float halfTan = std::tan(glm::radians(std::clamp(mainCamera.fovDegrees, 1.0f, 175.0f)) * 0.5f);
 
     cullShader.Bind();

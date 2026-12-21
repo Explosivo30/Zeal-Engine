@@ -77,12 +77,32 @@ void AppendBoxTriangles(const glm::mat4& worldMatrix,
     }
 }
 
+bool HasExcludedNavAncestor(const Scene& scene, uint32_t parentId) {
+    int depth = 0;
+    while (parentId != 0 && depth < 64) {
+        const GameObject* parent = scene.Find(parentId);
+        if (!parent) break;
+        if (!parent->includeInNavMesh) return true;
+        if (parent->player || parent->navMeshAgent || parent->uiCanvas || parent->rectTransform) return true;
+        if (parent->rigidBody && parent->rigidBody->enabled && parent->rigidBody->bodyType == BodyType::Dynamic) {
+            return true;
+        }
+        parentId = parent->parent;
+        ++depth;
+    }
+    return false;
+}
+
 bool ShouldIncludeInNavBake(const Scene& scene, const GameObject& obj) {
     if (!scene.IsVisible(obj.id)) return false;
+    if (!obj.includeInNavMesh) return false;
     if (obj.player || obj.navMeshAgent || obj.uiCanvas || obj.rectTransform) return false;
     if (obj.rigidBody && obj.rigidBody->enabled && obj.rigidBody->bodyType == BodyType::Dynamic) return false;
     if (obj.collider && obj.collider->isTrigger) return false;
-    return !obj.mesh.empty() || (obj.collider && obj.collider->enabled);
+    if (HasExcludedNavAncestor(scene, obj.parent)) return false;
+    const bool hasVisibleMesh = obj.meshVisible && !obj.mesh.empty();
+    const bool hasSolidCollider = obj.collider && obj.collider->enabled;
+    return hasVisibleMesh || hasSolidCollider;
 }
 
 void CollectStaticSceneGeometry(const Scene& scene,
@@ -96,11 +116,13 @@ void CollectStaticSceneGeometry(const Scene& scene,
 
         const glm::mat4 world = scene.WorldMatrix(obj.id);
         bool addedMesh = false;
+        const bool preferExplicitCollider =
+            obj.collider && obj.collider->enabled && (!obj.collider->useMeshBounds || !obj.meshVisible);
 
-        if (obj.mesh == "builtin:cube") {
+        if (!preferExplicitCollider && obj.meshVisible && obj.mesh == "builtin:cube") {
             AppendBoxTriangles(world, glm::vec3(0.0f), glm::vec3(1.0f), outVerts, outIndices);
             addedMesh = true;
-        } else if (!obj.mesh.empty() && assets != nullptr) {
+        } else if (!preferExplicitCollider && obj.meshVisible && !obj.mesh.empty() && assets != nullptr) {
             if (const MeshAsset* meshAsset = assets->GetMeshAsset(obj.mesh)) {
                 if (!meshAsset->vertices.empty() && !meshAsset->indices.empty()) {
                     const int base = static_cast<int>(outVerts.size());
@@ -685,9 +707,9 @@ bool NavMeshWorld::Raycast(const glm::vec3& start, const glm::vec3& end, glm::ve
         return false;
     }
 
-    if (t < 1.0f) {
+    if (t <= 1.0f) {
         if (outHitPoint) {
-            *outHitPoint = glm::mix(glm::vec3(nearestStart[0], nearestStart[1], nearestStart[2]), end, t);
+            *outHitPoint = glm::mix(glm::vec3(nearestStart[0], nearestStart[1], nearestStart[2]), end, std::clamp(t, 0.0f, 1.0f));
         }
         return true;
     }
@@ -721,7 +743,7 @@ void NavMeshWorld::UpdateAgents(Scene& scene, float rawDeltaTime) {
         aliveAgents.insert(obj.id);
         const NavMeshAgentComponent& comp = *obj.navMeshAgent;
         const glm::vec3 worldPos = glm::vec3(scene.WorldMatrix(obj.id)[3]);
-        const int idx = impl->EnsureCrowdAgent(obj.id, worldPos, comp);
+        int idx = impl->EnsureCrowdAgent(obj.id, worldPos, comp);
         if (idx < 0) {
             continue;
         }
@@ -742,10 +764,25 @@ void NavMeshWorld::UpdateAgents(Scene& scene, float rawDeltaTime) {
         } else {
             const bool justUnfroze = rec.frozen;
             rec.frozen = false;
+            if (justUnfroze && existing) {
+                const glm::vec3 curPos(existing->npos[0], existing->npos[1], existing->npos[2]);
+                if (glm::distance(curPos, rec.frozenPos) > 0.05f) {
+                    const glm::vec3 savedTarget = rec.targetPos;
+                    const bool hadTarget = rec.hasTarget;
+                    impl->crowd->removeAgent(idx);
+                    impl->agents.erase(obj.id);
+                    idx = impl->EnsureCrowdAgent(obj.id, rec.frozenPos, comp);
+                    if (idx < 0) continue;
+                    Impl::AgentRecord& rebuilt = impl->agents[obj.id];
+                    rebuilt.targetPos = savedTarget;
+                    rebuilt.hasTarget = hadTarget;
+                }
+            }
+            Impl::AgentRecord& liveRec = impl->agents[obj.id];
             const dtCrowdAgentParams liveParams = impl->BuildCrowdParams(comp, timeScale);
             impl->crowd->updateAgentParameters(idx, &liveParams);
-            if (justUnfroze && rec.hasTarget) {
-                impl->SetCrowdTarget(idx, rec.targetPos);
+            if (justUnfroze && liveRec.hasTarget) {
+                impl->SetCrowdTarget(idx, liveRec.targetPos);
             }
         }
     }
@@ -785,7 +822,9 @@ void NavMeshWorld::UpdateAgents(Scene& scene, float rawDeltaTime) {
         } else if (rec.hasTarget && comp.autoBraking) {
             const float distToTarget = glm::length(glm::vec2(rec.targetPos.x - nextWorldPos.x,
                                                              rec.targetPos.z - nextWorldPos.z));
-            if (distToTarget <= std::max(0.05f, comp.stoppingDistance)) {
+            const float verticalDiff = std::abs(rec.targetPos.y - nextWorldPos.y);
+            if (distToTarget <= std::max(0.05f, comp.stoppingDistance) &&
+                verticalDiff <= std::max(1.0f, comp.height)) {
                 impl->crowd->resetMoveTarget(rec.crowdIndex);
                 rec.hasTarget = false;
             }
@@ -802,8 +841,18 @@ void NavMeshWorld::UpdateAgents(Scene& scene, float rawDeltaTime) {
         if (!rec.frozen && comp.updateRotation && comp.angularSpeed > 0.0f) {
             const glm::vec2 velXZ(ag->vel[0], ag->vel[2]);
             if (glm::length(velXZ) > 0.08f) {
-                const float desiredYaw = glm::degrees(std::atan2(velXZ.x, velXZ.y));
-                const float diff = WrapAngleDegrees(desiredYaw - obj->transform.rotation.y);
+                // Zeal Engine forward axis is -Z (matching DirectionToRotation in Scene.cpp).
+                const float desiredWorldYaw = glm::degrees(std::atan2(-velXZ.x, -velXZ.y));
+                float parentWorldYaw = 0.0f;
+                if (obj->parent != 0) {
+                    const glm::mat4 parentW = scene.WorldMatrix(obj->parent);
+                    const glm::vec3 pf = glm::mat3(parentW) * glm::vec3(0.0f, 0.0f, -1.0f);
+                    if (glm::length(glm::vec2(pf.x, pf.z)) > 1e-4f) {
+                        parentWorldYaw = glm::degrees(std::atan2(-pf.x, -pf.z));
+                    }
+                }
+                const float desiredLocalYaw = WrapAngleDegrees(desiredWorldYaw - parentWorldYaw);
+                const float diff = WrapAngleDegrees(desiredLocalYaw - obj->transform.rotation.y);
                 const float agentDt = clampedDt * Time::EffectiveScale(comp.timeChannel);
                 const float maxStep = comp.angularSpeed * agentDt;
                 obj->transform.rotation.y += std::clamp(diff, -maxStep, maxStep);
@@ -834,12 +883,17 @@ bool NavMeshWorld::SetDestination(std::uint32_t objectId, const glm::vec3& targe
     }
 
     Impl::AgentRecord& rec = impl->agents[objectId];
-    rec.targetPos = target;
-    rec.hasTarget = true;
     if (rec.frozen) {
+        rec.targetPos = target;
+        rec.hasTarget = true;
         return true;
     }
-    return impl->SetCrowdTarget(crowdIdx, target);
+    if (!impl->SetCrowdTarget(crowdIdx, target)) {
+        return false;
+    }
+    rec.targetPos = target;
+    rec.hasTarget = true;
+    return true;
 }
 
 void NavMeshWorld::StopAgent(std::uint32_t objectId) {
@@ -859,16 +913,36 @@ bool NavMeshWorld::WarpAgent(std::uint32_t objectId, Scene& scene, const glm::ve
         return false;
     }
 
-    const glm::vec3 snapped = SamplePosition(position, 4.0f).value_or(position);
+    const std::optional<glm::vec3> sampled = SamplePosition(position, 4.0f);
+    if (!sampled) {
+        return false;
+    }
+    const glm::vec3 snapped = *sampled;
+    bool wasFrozen = false;
     auto it = impl->agents.find(objectId);
-    if (it != impl->agents.end() && it->second.crowdIndex >= 0) {
-        impl->crowd->removeAgent(it->second.crowdIndex);
+    if (it != impl->agents.end()) {
+        wasFrozen = it->second.frozen;
+        if (it->second.crowdIndex >= 0) {
+            impl->crowd->removeAgent(it->second.crowdIndex);
+        }
         impl->agents.erase(it);
     }
 
-    obj->transform.position = snapped;
+    glm::mat4 world = scene.WorldMatrix(objectId);
+    world[3] = glm::vec4(snapped, 1.0f);
+    if (const auto local = scene.LocalTransformFromWorld(*obj, world)) {
+        obj->transform.position = local->position;
+    } else {
+        obj->transform.position = snapped;
+    }
     scene.MarkTransformDirty(objectId);
-    return impl->EnsureCrowdAgent(objectId, snapped, *obj->navMeshAgent) >= 0;
+
+    const int newIdx = impl->EnsureCrowdAgent(objectId, snapped, *obj->navMeshAgent);
+    if (newIdx >= 0 && wasFrozen) {
+        impl->agents[objectId].frozen = true;
+        impl->agents[objectId].frozenPos = snapped;
+    }
+    return newIdx >= 0;
 }
 
 bool NavMeshWorld::HasPath(std::uint32_t objectId) const {
@@ -887,6 +961,14 @@ float NavMeshWorld::RemainingDistance(std::uint32_t objectId) const {
         return 0.0f;
     }
     const glm::vec3 cur(ag->npos[0], ag->npos[1], ag->npos[2]);
+    std::vector<glm::vec3> waypoints;
+    if (FindPath(cur, it->second.targetPos, waypoints) && waypoints.size() >= 2) {
+        float total = 0.0f;
+        for (std::size_t i = 1; i < waypoints.size(); ++i) {
+            total += glm::length(waypoints[i] - waypoints[i - 1]);
+        }
+        return total;
+    }
     return glm::length(it->second.targetPos - cur);
 }
 

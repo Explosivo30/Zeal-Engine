@@ -254,11 +254,39 @@ void TestUISystemLayoutInteractionAndSerialization(const std::filesystem::path& 
     Require(!GameUI::GetToggleValue(toggleId) && !SaveSystem::ActiveSettings().vsync,
             "Toggle flips state and updates GameSettings");
 
-    // GameUI script facade mutations
+    // GameUI script facade mutations (including layout, focus, visibility, interactable)
     GameUI::SetText(btnId, "Continue");
     GameUI::SetFillAmount(barId, 0.25f);
+    GameUI::SetPosition(btnId, {12.0f, -24.0f});
+    GameUI::SetSize(btnId, {320.0f, 64.0f});
+    GameUI::SetInteractable(btnId, false);
+    GameUI::SetFocused(sliderId);
     Require(GameUI::GetText(btnId) == "Continue", "GameUI::SetText mutates UITextComponent");
     Require(std::abs(scene.Find(barId)->uiImage->fillAmount - 0.25f) < 1e-5f, "GameUI::SetFillAmount mutates fill");
+    Require(std::abs(GameUI::GetPosition(btnId).x - 12.0f) < 1e-4f &&
+            std::abs(GameUI::GetPosition(btnId).y + 24.0f) < 1e-4f, "GameUI::SetPosition/GetPosition roundtrip");
+    Require(std::abs(GameUI::GetSize(btnId).x - 320.0f) < 1e-4f &&
+            std::abs(GameUI::GetSize(btnId).y - 64.0f) < 1e-4f, "GameUI::SetSize/GetSize roundtrip");
+    Require(!GameUI::IsInteractable(btnId), "GameUI::SetInteractable disables button");
+    Require(GameUI::GetFocused() == sliderId, "GameUI::SetFocused/GetFocused roundtrip");
+    GameUI::SetInteractable(btnId, true);
+    Require(ui.PickTopmost(960.0f, 540.0f) != 0, "UISystem::PickTopmost finds visible UI element");
+
+    // Verify toggling fullscreen OFF demotes WindowMode::Fullscreen back to Windowed
+    {
+        GameSettings fs = SaveSystem::ActiveSettings();
+        fs.windowMode = WindowMode::Fullscreen;
+        fs.fullscreen = true;
+        SaveSystem::ApplySettings(fs);
+        Require(SaveSystem::ActiveSettings().fullscreen &&
+                SaveSystem::ActiveSettings().windowMode == WindowMode::Fullscreen, "Fullscreen enabled");
+        fs = SaveSystem::ActiveSettings();
+        fs.fullscreen = false;
+        SaveSystem::ApplySettings(fs);
+        Require(!SaveSystem::ActiveSettings().fullscreen &&
+                SaveSystem::ActiveSettings().windowMode == WindowMode::Windowed,
+                "Disabling fullscreen flag demotes WindowMode back to Windowed");
+    }
 
     // Scene JSON serialization round-trip for all UI components
     const std::filesystem::path sceneFile = dir / "ui_scene.zealscene";
@@ -286,7 +314,28 @@ void TestUISystemLayoutInteractionAndSerialization(const std::filesystem::path& 
     Require(capture.captured.count("text") > 0 && capture.captured.count("fontSize") > 0,
             "ComponentReflection exposes UIText fields");
 
-    // UIFont fallback & default measurement works headlessly without GL context
+    // UIFont UTF-8 decoding and Spanish/Latin-1 glyph atlas checks
+    {
+        const std::string spanish = "M\xC3\xBAsica / Men\xC3\xBA / \xC2\xBF" "Continuar? / Espa\xC3\xB1ol";
+        std::size_t cursor = 0;
+        std::vector<std::uint32_t> cps;
+        while (cursor < spanish.size()) {
+            cps.push_back(UIFont::DecodeUtf8Next(spanish, cursor));
+        }
+        Require(std::find(cps.begin(), cps.end(), 0x00FAu) != cps.end(), "UTF-8 decodes 'u acute'");
+        Require(std::find(cps.begin(), cps.end(), 0x00F1u) != cps.end(), "UTF-8 decodes 'n tilde'");
+        Require(std::find(cps.begin(), cps.end(), 0x00BFu) != cps.end(), "UTF-8 decodes inverted question mark");
+
+        UIFont sysFont;
+        Require(sysFont.LoadDefault(36.0f), "UIFont::LoadDefault succeeds");
+        Require(sysFont.MeasureWidth(spanish, 24.0f) > 50.0f, "UIFont measures UTF-8 Spanish string");
+        if (sysFont.BaseSize() > 20.0f) {
+            Require(sysFont.HasGlyph(0x00FAu) && sysFont.HasGlyph(0x00F1u) && sysFont.HasGlyph(0x00BFu),
+                    "TTF atlas contains Spanish Latin-1 glyphs");
+        }
+    }
+
+    // UIFont fallback measurement works headlessly without GL context
     UIFont font;
     font.LoadFallbackBitmap();
     Require(font.IsLoaded() && font.MeasureWidth("Zeal HUD", 24.0f) > 10.0f, "UIFont fallback measures text");

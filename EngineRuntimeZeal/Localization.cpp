@@ -166,7 +166,12 @@ bool LocalizationTable::LoadCsvString(const std::string& csvText) {
     std::vector<std::string> langCols;
     langCols.reserve(header.size() - 1);
     for (std::size_t c = 1; c < header.size(); ++c) {
-        langCols.push_back(NormalizeLanguageCode(header[c]));
+        const std::string rawHeader = TrimWhitespace(header[c]);
+        if (rawHeader.empty() || rawHeader[0] == '_' || rawHeader[0] == '-' || rawHeader[0] == '#') {
+            langCols.emplace_back();
+        } else {
+            langCols.push_back(NormalizeLanguageCode(rawHeader));
+        }
     }
 
     std::vector<std::string> row;
@@ -180,7 +185,7 @@ bool LocalizationTable::LoadCsvString(const std::string& csvText) {
             continue;
         }
         for (std::size_t c = 1; c < row.size() && (c - 1) < langCols.size(); ++c) {
-            if (!row[c].empty()) {
+            if (!langCols[c - 1].empty() && !row[c].empty()) {
                 tables[langCols[c - 1]][key] = row[c];
                 loadedAny = true;
             }
@@ -195,19 +200,26 @@ int LocalizationTable::LoadDirectory(const std::filesystem::path& directory) {
         return 0;
     }
 
-    int filesLoaded = 0;
+    std::vector<std::filesystem::path> files;
     for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(directory, ec)) {
-        if (!entry.is_regular_file()) {
-            continue;
+        if (entry.is_regular_file()) {
+            files.push_back(entry.path());
         }
-        const std::string ext = LowerAscii(entry.path().extension().u8string());
+    }
+    std::sort(files.begin(), files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
+        return a.u8string() < b.u8string();
+    });
+
+    int filesLoaded = 0;
+    for (const std::filesystem::path& path : files) {
+        const std::string ext = LowerAscii(path.extension().u8string());
         if (ext == ".json") {
-            const std::string lang = entry.path().stem().u8string();
-            if (LoadJsonFile(lang, entry.path())) {
+            const std::string lang = path.stem().u8string();
+            if (LoadJsonFile(lang, path)) {
                 ++filesLoaded;
             }
         } else if (ext == ".csv") {
-            if (LoadCsvFile(entry.path())) {
+            if (LoadCsvFile(path)) {
                 ++filesLoaded;
             }
         }
@@ -277,16 +289,38 @@ std::string LocalizationTable::Get(const std::string& key) const {
 }
 
 std::string LocalizationTable::Format(const std::string& key, const std::vector<std::string>& args) const {
-    std::string text = Get(key);
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const std::string token = "{" + std::to_string(i) + "}";
-        std::size_t pos = 0;
-        while ((pos = text.find(token, pos)) != std::string::npos) {
-            text.replace(pos, token.size(), args[i]);
-            pos += args[i].size();
-        }
+    const std::string text = Get(key);
+    if (args.empty()) {
+        return text;
     }
-    return text;
+
+    // Single-pass substitution so an argument value containing "{1}" is never re-expanded.
+    std::string out;
+    out.reserve(text.size() + 32);
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == '{') {
+            const std::size_t close = text.find('}', i + 1);
+            if (close != std::string::npos && close > i + 1) {
+                bool allDigits = true;
+                std::size_t idx = 0;
+                for (std::size_t k = i + 1; k < close; ++k) {
+                    if (!std::isdigit(static_cast<unsigned char>(text[k]))) {
+                        allDigits = false;
+                        break;
+                    }
+                    idx = idx * 10u + static_cast<std::size_t>(text[k] - '0');
+                }
+                if (allDigits && idx < args.size()) {
+                    out += args[idx];
+                    i = close + 1;
+                    continue;
+                }
+            }
+        }
+        out.push_back(text[i]);
+        ++i;
+    }
+    return out;
 }
 
 namespace Loc {

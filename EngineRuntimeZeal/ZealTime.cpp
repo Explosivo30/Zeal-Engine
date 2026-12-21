@@ -1,6 +1,7 @@
 #include "ZealTime.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -18,11 +19,18 @@ constexpr float kMinFixedDeltaSeconds = 0.0001f;
 float g_rawDeltaTime = 0.0f;
 float g_globalScale = 1.0f;
 float g_fixedDeltaTime = 1.0f / 60.0f;
-float g_elapsedTime = 0.0f;
-float g_unscaledElapsedTime = 0.0f;
+double g_elapsedTime = 0.0;
+double g_unscaledElapsedTime = 0.0;
 std::uint64_t g_frameCount = 0;
 
 std::vector<ChannelState> g_channels;
+
+float SanitizeNonNegative(float value, float fallback = 0.0f) {
+    if (!std::isfinite(value)) {
+        return fallback;
+    }
+    return std::max(0.0f, value);
+}
 
 void EnsureInitialized() {
     if (!g_channels.empty()) {
@@ -40,9 +48,10 @@ void EnsureInitialized() {
 
 void Time::BeginFrame(float rawDeltaSeconds) {
     EnsureInitialized();
-    g_rawDeltaTime = std::clamp(rawDeltaSeconds, 0.0f, kMaxRawDeltaSeconds);
-    g_unscaledElapsedTime += g_rawDeltaTime;
-    g_elapsedTime += g_rawDeltaTime * g_globalScale;
+    const float safeRaw = std::isfinite(rawDeltaSeconds) ? rawDeltaSeconds : 0.0f;
+    g_rawDeltaTime = std::clamp(safeRaw, 0.0f, kMaxRawDeltaSeconds);
+    g_unscaledElapsedTime += static_cast<double>(g_rawDeltaTime);
+    g_elapsedTime += static_cast<double>(g_rawDeltaTime) * static_cast<double>(g_globalScale);
     ++g_frameCount;
 }
 
@@ -50,8 +59,8 @@ void Time::Reset() {
     g_rawDeltaTime = 0.0f;
     g_globalScale = 1.0f;
     g_fixedDeltaTime = 1.0f / 60.0f;
-    g_elapsedTime = 0.0f;
-    g_unscaledElapsedTime = 0.0f;
+    g_elapsedTime = 0.0;
+    g_unscaledElapsedTime = 0.0;
     g_frameCount = 0;
     g_channels.clear();
     EnsureInitialized();
@@ -70,15 +79,18 @@ float Time::FixedDeltaTime() {
 }
 
 void Time::SetFixedDeltaTime(float seconds) {
+    if (!std::isfinite(seconds)) {
+        return;
+    }
     g_fixedDeltaTime = std::max(seconds, kMinFixedDeltaSeconds);
 }
 
 float Time::ElapsedTime() {
-    return g_elapsedTime;
+    return static_cast<float>(g_elapsedTime);
 }
 
 float Time::UnscaledElapsedTime() {
-    return g_unscaledElapsedTime;
+    return static_cast<float>(g_unscaledElapsedTime);
 }
 
 std::uint64_t Time::FrameCount() {
@@ -90,6 +102,9 @@ float Time::GetTimeScale() {
 }
 
 void Time::SetTimeScale(float scale) {
+    if (!std::isfinite(scale)) {
+        return;
+    }
     g_globalScale = std::max(0.0f, scale);
 }
 
@@ -104,7 +119,7 @@ TimeChannelId Time::CreateChannel(const char* name, float initialScale, bool ign
         return existing;
     }
 
-    g_channels.push_back({name, std::max(0.0f, initialScale), ignoreGlobal});
+    g_channels.push_back({name, SanitizeNonNegative(initialScale, 1.0f), ignoreGlobal});
     return static_cast<TimeChannelId>(g_channels.size() - 1);
 }
 
@@ -145,7 +160,7 @@ float Time::GetChannelScale(TimeChannelId channel) {
 
 void Time::SetChannelScale(TimeChannelId channel, float scale) {
     EnsureInitialized();
-    if (channel >= g_channels.size()) {
+    if (channel >= g_channels.size() || !std::isfinite(scale)) {
         return;
     }
     g_channels[channel].scale = std::max(0.0f, scale);
@@ -169,7 +184,7 @@ void Time::SetChannelIgnoresGlobal(TimeChannelId channel, bool ignore) {
 
 float Time::EffectiveScale(TimeChannelId channel, float objectScale) {
     EnsureInitialized();
-    const float safeObjectScale = std::max(0.0f, objectScale);
+    const float safeObjectScale = SanitizeNonNegative(objectScale, 1.0f);
     if (channel >= g_channels.size()) {
         return g_globalScale * safeObjectScale;
     }

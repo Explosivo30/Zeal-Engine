@@ -34,6 +34,11 @@
       <AdditionalDependencies>$(RuntimeLibrary);%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="GameModule.cpp" /><ClCompile Include="$(ScriptsFolder)\**\*.cpp" /></ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="GameModule.cpp" />
+    <ClCompile Include="$(ScriptsFolder)\**\*.cpp">
+      <ObjectFileName>$(IntDir)scripts\%(RecursiveDir)%(Filename).obj</ObjectFileName>
+    </ClCompile>
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

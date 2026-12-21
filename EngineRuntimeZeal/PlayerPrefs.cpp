@@ -91,6 +91,12 @@ bool SaveLocked() {
 
 void PlayerPrefs::Bind(const std::filesystem::path& filePath) {
     std::lock_guard<std::mutex> lock(g_prefsMutex);
+    if (!g_prefsPath.empty() && g_prefsPath == filePath) {
+        return;
+    }
+    if (g_dirty && !g_prefsPath.empty()) {
+        SaveLocked();
+    }
     g_prefsPath = filePath;
     LoadLocked();
 }

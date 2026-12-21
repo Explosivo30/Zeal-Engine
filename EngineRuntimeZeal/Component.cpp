@@ -239,11 +239,15 @@ std::optional<ScriptGameObject> ScriptGameObject::InstantiateClone(const Vector3
     {
         return std::nullopt;
     }
-    GameObject copy= *source;
+    GameObject copy = *source;
     copy.id = 0;
     copy.parent = 0;
     copy.transform.position = glm::vec3(position);
     const uint32_t newId = scene.Add(std::move(copy));
+    if (ScriptRunner* runner = ScriptRunner::Active())
+    {
+        runner->InstantiateObjectScripts(scene, newId);
+    }
     return ScriptGameObject(scene, newId);
 }
 

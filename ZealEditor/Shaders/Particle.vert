@@ -9,6 +9,7 @@ layout(location=3) in vec4 aInstanceUvRect;  // xy = flipbook offset, zw = flipb
 out vec2 vUV;
 out vec2 vLocalUV;
 out vec4 vColor;
+out vec3 vWorldPos;
 
 void main() {
     // 4-vertex camera-facing quad generated via gl_VertexID (GL_TRIANGLE_STRIP)
@@ -27,6 +28,7 @@ void main() {
     vec3 camRight = vec3(uCamera.view[0][0], uCamera.view[1][0], uCamera.view[2][0]);
     vec3 camUp    = vec3(uCamera.view[0][1], uCamera.view[1][1], uCamera.view[2][1]);
     vec3 worldPos = aInstancePosSize.xyz + (camRight * corner.x + camUp * corner.y) * aInstancePosSize.w;
+    vWorldPos = worldPos;
 
     gl_Position = uCamera.viewProjection * vec4(worldPos, 1.0);
 }
