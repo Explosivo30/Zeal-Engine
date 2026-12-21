@@ -143,6 +143,28 @@ void PlayerApp::InitWindowAndOpenGL() {
         throw std::runtime_error("Could not create an OpenGL 4.6 window.");
     }
 
+    if (!appMeta.iconAsset.empty()) {
+        fs::path iconPath = fs::u8path(appMeta.iconAsset);
+        if (!iconPath.is_absolute()) {
+            const fs::path direct = gameRoot / iconPath;
+            const fs::path underAssets = gameRoot / "Assets" / iconPath;
+            iconPath = fs::is_regular_file(direct) ? direct : (fs::is_regular_file(underAssets) ? underAssets : fs::path{});
+        }
+        if (!iconPath.empty() && fs::is_regular_file(iconPath)) {
+            Zeal::Platform::RgbaImage iconImg;
+            std::string iconErr;
+            if (Zeal::Platform::LoadIconImageRGBA(iconPath, iconImg, &iconErr)) {
+                GLFWimage glfwIcon{};
+                glfwIcon.width = iconImg.width;
+                glfwIcon.height = iconImg.height;
+                glfwIcon.pixels = iconImg.pixels.data();
+                glfwSetWindowIcon(window, 1, &glfwIcon);
+            } else {
+                Debug::LogWarning(("Could not apply window icon: " + iconErr).c_str());
+            }
+        }
+    }
+
     glfwMakeContextCurrent(window);
     glfwSwapInterval(bootConfig.vsync ? 1 : 0);
 

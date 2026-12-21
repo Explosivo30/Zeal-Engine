@@ -542,11 +542,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         glUniformMatrix4fv(glGetUniformLocation(gridProgram, "viewProjection"), 1, GL_FALSE, glm::value_ptr(cameraView.viewProjection));
         glBindVertexArray(gridVao); glDrawArrays(GL_LINES, 0, gridCount); glBindVertexArray(0);
     }
-    const auto& pipeline = modern;
-    glUseProgram(pipeline.program);
-    glUniform3fv(pipeline.light, 1, glm::value_ptr(scene.lighting.position));
     glActiveTexture(GL_TEXTURE0);
-    std::array<glm::mat4, kMaxSkinJoints> jointBuffer{};
 
     struct RenderItem {
         const GpuMesh* mesh = nullptr;
@@ -567,11 +563,31 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         uint32_t objectId = 0;
         float lodFade = 0.0f;
     };
+    struct SkinnedRenderItem {
+        const Model* mesh = nullptr;
+        glm::mat4 model{ 1.0f };
+        uint32_t objectId = 0;
+        bool selectedOutline = false;
+        MaterialAsset material;
+        std::array<glm::mat4, kMaxSkinJoints> joints{};
+    };
     std::vector<RenderItem> opaqueQueue;
     std::vector<RenderItem> cutoutQueue;
     std::vector<RenderItem> transparentQueue;
     std::vector<RenderItem> selectedOutlines;
     std::vector<ImpostorRenderItem> impostorQueue;
+    std::vector<SkinnedRenderItem> skinnedQueue;
+
+    auto uploadSkinJoints = [](const Zeal::RHI::ShaderProgram& shader,
+                               const std::array<glm::mat4, kMaxSkinJoints>& joints) {
+        int loc = shader.UniformLocation("uJoints");
+        if (loc < 0) loc = glGetUniformLocation(shader.Handle(), "uJoints[0]");
+        if (loc >= 0) {
+            glProgramUniformMatrix4fv(shader.Handle(), loc,
+                                      static_cast<GLsizei>(kMaxSkinJoints), GL_FALSE,
+                                      glm::value_ptr(joints[0]));
+        }
+    };
 
     for(const auto& object : scene.objects) {
         if(!scene.IsVisible(object.id))continue;
@@ -791,39 +807,42 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             }
         }
 
-        // Skinned glTF/GLB mesh pass
-        if(object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty()) {
+        // Queue skinned glTF/GLB meshes for unified Shadow, DepthNormal Pre-Pass, and PBR/Toon/Unlit shading
+        if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty()) {
             const Model* skinnedModel = assets.GetSkinnedModel(object.skinnedMesh->modelAsset);
-            if(skinnedModel) {
-                if(!object.doubleSided){glEnable(GL_CULL_FACE);glCullFace(GL_BACK);}
-                else glDisable(GL_CULL_FACE);
-                auto rotation=object.transform;rotation.position=glm::vec3(0);rotation.scale=glm::vec3(1);
-                const auto rotationMatrix=rotation.Matrix();
-                jointBuffer.fill(glm::mat4(1.0f));
-                if(skinPalettes) {
+            if (skinnedModel) {
+                SkinnedRenderItem item;
+                item.mesh = skinnedModel;
+                item.model = model;
+                item.objectId = object.id;
+                item.selectedOutline = (object.id == selected && scene.view.highlightSelection);
+                item.joints.fill(glm::mat4(1.0f));
+                if (skinPalettes) {
                     const auto it = skinPalettes->find(object.id);
-                    if(it != skinPalettes->end()) {
+                    if (it != skinPalettes->end()) {
                         const std::size_t count = std::min(it->second.size(), kMaxSkinJoints);
-                        for(std::size_t j = 0; j < count; ++j) jointBuffer[j] = it->second[j];
+                        for (std::size_t j = 0; j < count; ++j) item.joints[j] = it->second[j];
                     }
                 }
-                if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,1);
-                if(pipeline.linearOutput>=0) glUniform1i(pipeline.linearOutput,1);
-                if(pipeline.joints>=0) glUniformMatrix4fv(pipeline.joints,static_cast<GLsizei>(kMaxSkinJoints),GL_FALSE,glm::value_ptr(jointBuffer[0]));
-                glUniformMatrix4fv(pipeline.rotation,1,GL_FALSE,glm::value_ptr(rotationMatrix));
-                glUniformMatrix4fv(pipeline.model,1,GL_FALSE,glm::value_ptr(model));
-                glUniform1f(pipeline.emission,object.emission);
-                glUniform1f(pipeline.alphaCutoff,object.alphaCutoff);
-                glUniform4fv(pipeline.tint,1,glm::value_ptr(object.skinnedMesh->color)); glUniform1ui(pipeline.id,object.id);
-                glUniform1i(pipeline.unlit,0); glBindTexture(GL_TEXTURE_2D,assets.GetTexture(object.skinnedMesh->texture,true));
-                skinnedModel->Render();
-                if(object.id==selected&&scene.view.highlightSelection) {
-                    glPolygonMode(GL_FRONT_AND_BACK,GL_LINE); glEnable(GL_POLYGON_OFFSET_LINE); glPolygonOffset(-1.f,-1.f);
-                    glUniform4f(pipeline.tint,1.f,.64f,.20f,1.f); glUniform1i(pipeline.unlit,1); skinnedModel->Render();
-                    glDisable(GL_POLYGON_OFFSET_LINE); glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+                const MaterialAsset* loadedMat =
+                    (!object.materials.empty() && !object.materials[0].empty())
+                        ? assets.GetMaterial(object.materials[0])
+                        : nullptr;
+                if (loadedMat) {
+                    item.material = *loadedMat;
+                } else {
+                    item.material.shader = MaterialShader::StandardPBR;
+                    item.material.albedoColor = object.skinnedMesh->color;
+                    item.material.albedoMap = object.skinnedMesh->texture;
+                    item.material.doubleSided = object.doubleSided;
+                    item.material.alphaCutoff = object.alphaCutoff;
+                    item.material.emissiveColor = glm::vec3(object.skinnedMesh->color);
+                    item.material.emissiveIntensity = object.emission;
+                    item.material.queue = (object.skinnedMesh->color.a < 0.999f) ? RenderQueue::Transparent
+                        : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
+                        : RenderQueue::Opaque;
                 }
-                if(pipeline.skinned>=0) glUniform1i(pipeline.skinned,0);
-                if(pipeline.linearOutput>=0) glUniform1i(pipeline.linearOutput,0);
+                skinnedQueue.push_back(std::move(item));
             }
         }
     }
@@ -887,7 +906,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     }
 
     const bool hasShadowCasters = !opaqueQueue.empty() || !cutoutQueue.empty() || !impostorQueue.empty()
-        || (useGpuDriven && gpuCuller.HasStagedInstances());
+        || !skinnedQueue.empty() || (useGpuDriven && gpuCuller.HasStagedInstances());
     if (shadowsEnabled && hasShadowCasters) {
         const std::function<void(const Zeal::RHI::Framebuffer&, const glm::mat4&, const glm::vec4&)> renderShadowMap =
             [&](const Zeal::RHI::Framebuffer& targetFbo, const glm::mat4& lightVP, const glm::vec4& lightDirOrPos) {
@@ -905,6 +924,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             shadowShader.Bind();
             shadowShader.SetMat4("uLightVP", lightVP);
             shadowShader.SetInt("uAlbedoMap", 0);
+            shadowShader.SetInt("uSkinned", 0);
 
             if (useGpuDriven && gpuCuller.HasStagedInstances()) {
                 gpuCuller.DispatchShadowCull(lightVP, cameraView, cullCfg);
@@ -968,6 +988,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             }
 
             shadowShader.SetInt("uUseGpuInstancing", 0);
+            shadowShader.SetInt("uSkinned", 0);
             const std::vector<RenderItem>* lists[2] = { &opaqueQueue, &cutoutQueue };
             for (int li = 0; li < 2; ++li) {
                 for (const RenderItem& item : *lists[li]) {
@@ -985,6 +1006,28 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
                     ++stats.drawCalls;
                 }
+            }
+
+            if (!skinnedQueue.empty()) {
+                shadowShader.SetInt("uSkinned", 1);
+                for (const SkinnedRenderItem& item : skinnedQueue) {
+                    if (item.material.queue == RenderQueue::Transparent) continue;
+                    if (item.material.doubleSided) {
+                        glDisable(GL_CULL_FACE);
+                    } else {
+                        glEnable(GL_CULL_FACE);
+                        glCullFace(GL_FRONT);
+                    }
+                    shadowShader.SetMat4("uModel", item.model);
+                    shadowShader.SetVec4("uAlbedoColor", item.material.albedoColor);
+                    shadowShader.SetFloat("uAlphaCutoff", item.material.queue == RenderQueue::AlphaCutout ? item.material.alphaCutoff : 0.0f);
+                    uploadSkinJoints(shadowShader, item.joints);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, assets.GetTexture(item.material.albedoMap, true));
+                    item.mesh->Render();
+                    ++stats.drawCalls;
+                }
+                shadowShader.SetInt("uSkinned", 0);
             }
 
             if (!impostorQueue.empty() && impostorShadowShader.Valid()) {
@@ -1076,6 +1119,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
         depthNormalShader.Bind();
         depthNormalShader.SetInt("uAlbedoMap", 0);
+        depthNormalShader.SetInt("uSkinned", 0);
 
         if (useGpuDriven && !gpuCuller.GeometryBatches().empty()) {
             depthNormalShader.SetInt("uUseGpuInstancing", 1);
@@ -1114,6 +1158,25 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                 glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
                 item.mesh->DrawSubMesh(item.lodIndex, item.subMeshIndex);
             }
+        }
+
+        if (!skinnedQueue.empty()) {
+            depthNormalShader.SetInt("uSkinned", 1);
+            depthNormalShader.SetFloat("uLodFade", 0.0f);
+            for (const SkinnedRenderItem& item : skinnedQueue) {
+                if (item.material.queue == RenderQueue::Transparent) continue;
+                const MaterialAsset& mat = item.material;
+                if (mat.doubleSided) glDisable(GL_CULL_FACE);
+                else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+                depthNormalShader.SetMat4("uModel", item.model);
+                depthNormalShader.SetVec4("uAlbedoColor", mat.albedoColor);
+                depthNormalShader.SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
+                uploadSkinJoints(depthNormalShader, item.joints);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
+                item.mesh->Render();
+            }
+            depthNormalShader.SetInt("uSkinned", 0);
         }
 
         // Build conservative Hi-Z depth pyramid from the finished pre-pass for next frame's occlusion culling
@@ -1248,6 +1311,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             const Zeal::RHI::ShaderProgram* shader = ResolveMaterialShader(mat, assets.Root());
             shader->Bind();
             shader->SetInt("uUseGpuInstancing", 0);
+            shader->SetInt("uSkinned", 0);
             shader->SetMat4("uModel", item.model);
             shader->SetVec4("uAlbedoColor", mat.albedoColor);
             shader->SetVec3("uEmissiveColor", mat.emissiveColor);
@@ -1334,6 +1398,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             const Zeal::RHI::ShaderProgram* shader = ResolveMaterialShader(mat, assets.Root());
             shader->Bind();
             shader->SetInt("uUseGpuInstancing", 1);
+            shader->SetInt("uSkinned", 0);
             shader->SetVec4("uAlbedoColor", mat.albedoColor);
             shader->SetVec3("uEmissiveColor", mat.emissiveColor);
             shader->SetFloat("uMetallic", mat.metallic);
@@ -1410,6 +1475,110 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
     drawQueue(opaqueQueue, false);
     drawQueue(cutoutQueue, false);
+
+    // Unified PBR / Toon / Unlit forward pass for Skinned Meshes (receives lights, CSM/Spot shadows, SSAO, probes & fog)
+    if (!skinnedQueue.empty()) {
+        auto drawSkinnedPass = [&](bool transparentPass) {
+            if (transparentPass) {
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glDepthMask(GL_FALSE);
+            } else {
+                glDisable(GL_BLEND);
+                glDepthMask(GL_TRUE);
+            }
+            glDepthFunc(GL_LEQUAL);
+            for (const SkinnedRenderItem& item : skinnedQueue) {
+                const bool isTransparent = (item.material.queue == RenderQueue::Transparent);
+                if (isTransparent != transparentPass) continue;
+
+                const MaterialAsset& mat = item.material;
+                if (mat.doubleSided) glDisable(GL_CULL_FACE);
+                else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+
+                const Zeal::RHI::ShaderProgram* shader = ResolveMaterialShader(mat, assets.Root());
+                shader->Bind();
+                shader->SetInt("uUseGpuInstancing", 0);
+                shader->SetInt("uSkinned", 1);
+                uploadSkinJoints(*shader, item.joints);
+                shader->SetMat4("uModel", item.model);
+                shader->SetVec4("uAlbedoColor", mat.albedoColor);
+                shader->SetVec3("uEmissiveColor", mat.emissiveColor);
+                shader->SetFloat("uMetallic", mat.metallic);
+                shader->SetFloat("uRoughness", mat.roughness);
+                shader->SetFloat("uAoStrength", mat.aoStrength);
+                shader->SetFloat("uNormalScale", mat.normalScale);
+                shader->SetFloat("uEmissiveIntensity", mat.emissiveIntensity);
+                shader->SetFloat("uAlphaCutoff", mat.queue == RenderQueue::AlphaCutout ? mat.alphaCutoff : 0.0f);
+                shader->SetInt("uHasNormalMap", mat.normalMap.empty() ? 0 : 1);
+                shader->SetInt("uNormalMapIsBC5", (!mat.normalMap.empty() && assets.IsTextureBC5(mat.normalMap)) ? 1 : 0);
+                clusteredLights.SetShaderUniforms(*shader, clusteredForwardEnabled, clusterHeatmap);
+                shader->SetInt("uToonSteps", mat.toonSteps);
+                shader->SetFloat("uToonSmoothness", mat.toonSmoothness);
+                shader->SetVec3("uRimColor", mat.rimColor);
+                shader->SetFloat("uRimStrength", mat.rimStrength);
+                shader->SetFloat("uLodFade", 0.0f);
+                shader->SetUInt("uObjectId", item.objectId);
+                shader->SetVec3("uAmbientSky", ambientSky);
+                shader->SetVec3("uAmbientGround", ambientGround);
+
+                shader->SetInt("uAlbedoMap", 0);
+                shader->SetInt("uNormalMap", 1);
+                shader->SetInt("uMetallicRoughnessMap", 2);
+                shader->SetInt("uAoMap", 3);
+                shader->SetInt("uEmissiveMap", 4);
+                shader->SetInt("uSsaoMap", 5);
+                shader->SetInt("uCsmMap0", 6);
+                shader->SetInt("uCsmMap1", 7);
+                shader->SetInt("uCsmMap2", 8);
+                shader->SetInt("uSpotShadowMap", 9);
+
+                glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.albedoMap, true));
+                glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.normalMap, false));
+                glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.metallicRoughnessMap, false));
+                glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.aoMap, false));
+                glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, assets.GetTexture(mat.emissiveMap, true));
+                glActiveTexture(GL_TEXTURE5);
+                glBindTexture(GL_TEXTURE_2D, (ssaoEnabled && ssaoBlurTex.Valid()) ? ssaoBlurTex.Handle() : assets.GetTexture("", false));
+                csmDepthTex[0].BindUnit(6);
+                csmDepthTex[1].BindUnit(7);
+                csmDepthTex[2].BindUnit(8);
+                spotShadowTex.BindUnit(9);
+
+                item.mesh->Render();
+                ++stats.drawCalls;
+                shader->SetInt("uSkinned", 0);
+
+                if (item.selectedOutline) {
+                    unlitShader.Bind();
+                    unlitShader.SetInt("uUseGpuInstancing", 0);
+                    unlitShader.SetInt("uSkinned", 1);
+                    uploadSkinJoints(unlitShader, item.joints);
+                    unlitShader.SetMat4("uModel", item.model);
+                    unlitShader.SetVec4("uAlbedoColor", glm::vec4(1.0f, 0.64f, 0.20f, 1.0f));
+                    unlitShader.SetFloat("uEmissiveIntensity", 0.0f);
+                    unlitShader.SetFloat("uAlphaCutoff", 0.0f);
+                    unlitShader.SetFloat("uLodFade", 0.0f);
+                    unlitShader.SetUInt("uObjectId", item.objectId);
+                    unlitShader.SetInt("uAlbedoMap", 0);
+                    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, assets.GetTexture("", true));
+                    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+                    glEnable(GL_POLYGON_OFFSET_LINE);
+                    glPolygonOffset(-1.0f, -1.0f);
+                    item.mesh->Render();
+                    glDisable(GL_POLYGON_OFFSET_LINE);
+                    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                    unlitShader.SetInt("uSkinned", 0);
+                }
+            }
+            if (transparentPass) {
+                glDepthMask(GL_TRUE);
+                glDisable(GL_BLEND);
+            }
+        };
+        drawSkinnedPass(false);
+        drawSkinnedPass(true);
+    }
 
     // GPU-driven indirect octahedral impostors (1 glDrawArraysIndirect per baked mesh)
     if (useGpuDriven && !gpuCuller.ImpostorBatches().empty() && impostorShader.Valid()) {

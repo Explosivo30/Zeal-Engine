@@ -4,10 +4,22 @@
 #include "../EngineRuntimeZeal/ZealBoot.h"
 #include "GamePackager.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
+#if defined(_WIN32)
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -177,9 +189,173 @@ void TestGamePackagerWindowsAndLinuxTemplates(const fs::path& tempRoot) {
     }
 }
 
+void AppendLE16(std::vector<std::uint8_t>& out, std::uint16_t v) {
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+}
+
+void AppendLE32(std::vector<std::uint8_t>& out, std::uint32_t v) {
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFFu));
+}
+
+void WriteBinaryFile(const fs::path& path, const std::vector<std::uint8_t>& data) {
+    if (!path.parent_path().empty()) {
+        fs::create_directories(path.parent_path());
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    if (!out) throw std::runtime_error("Could not write binary test file: " + path.u8string());
+}
+
+void WriteSolidTestBmp32(const fs::path& path, int w, int h,
+                         std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+    const std::uint32_t pixelBytes = static_cast<std::uint32_t>(w * h * 4);
+    const std::uint32_t fileSize = 14u + 40u + pixelBytes;
+    std::vector<std::uint8_t> bmp;
+    bmp.reserve(fileSize);
+    bmp.push_back('B'); bmp.push_back('M');
+    AppendLE32(bmp, fileSize);
+    AppendLE16(bmp, 0); AppendLE16(bmp, 0);
+    AppendLE32(bmp, 54u);
+    AppendLE32(bmp, 40u);
+    AppendLE32(bmp, static_cast<std::uint32_t>(w));
+    AppendLE32(bmp, static_cast<std::uint32_t>(h));
+    AppendLE16(bmp, 1u);
+    AppendLE16(bmp, 32u);
+    AppendLE32(bmp, 0u);
+    AppendLE32(bmp, pixelBytes);
+    AppendLE32(bmp, 0u); AppendLE32(bmp, 0u); AppendLE32(bmp, 0u); AppendLE32(bmp, 0u);
+    for (int i = 0; i < w * h; ++i) {
+        bmp.push_back(b); bmp.push_back(g); bmp.push_back(r); bmp.push_back(a);
+    }
+    WriteBinaryFile(path, bmp);
+}
+
+void WriteSolidTestIco32(const fs::path& path, int size,
+                         std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+    const std::size_t xorSize = static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4u;
+    const std::size_t andStride = ((static_cast<std::size_t>(size) + 31u) / 32u) * 4u;
+    const std::size_t andSize = andStride * static_cast<std::size_t>(size);
+    const std::uint32_t dibSize = static_cast<std::uint32_t>(40u + xorSize + andSize);
+
+    std::vector<std::uint8_t> ico;
+    ico.reserve(6u + 16u + dibSize);
+    AppendLE16(ico, 0u); AppendLE16(ico, 1u); AppendLE16(ico, 1u);
+    ico.push_back(size >= 256 ? 0u : static_cast<std::uint8_t>(size));
+    ico.push_back(size >= 256 ? 0u : static_cast<std::uint8_t>(size));
+    ico.push_back(0u); ico.push_back(0u);
+    AppendLE16(ico, 1u); AppendLE16(ico, 32u);
+    AppendLE32(ico, dibSize);
+    AppendLE32(ico, 22u);
+
+    AppendLE32(ico, 40u);
+    AppendLE32(ico, static_cast<std::uint32_t>(size));
+    AppendLE32(ico, static_cast<std::uint32_t>(size * 2));
+    AppendLE16(ico, 1u); AppendLE16(ico, 32u); AppendLE32(ico, 0u);
+    AppendLE32(ico, static_cast<std::uint32_t>(xorSize + andSize));
+    AppendLE32(ico, 0u); AppendLE32(ico, 0u); AppendLE32(ico, 0u); AppendLE32(ico, 0u);
+    for (int i = 0; i < size * size; ++i) {
+        ico.push_back(b); ico.push_back(g); ico.push_back(r); ico.push_back(a);
+    }
+    ico.resize(ico.size() + andSize, 0u);
+    WriteBinaryFile(path, ico);
+}
+
+void TestIconDecodingAndWindowsResourceEmbedding(const fs::path& tempRoot) {
+    const fs::path fakeRepo = tempRoot / "icon_repo";
+    const fs::path fakeEngine = fakeRepo / "ZealEditor";
+    const fs::path fakeProject = tempRoot / "IconGameProject";
+    WriteTextFile(fakeEngine / "Shaders/Scene.vert", "#version 460 core\nvoid main(){}\n");
+
+    Scene demoScene;
+    GameObject cam;
+    cam.name = "Main Camera";
+    cam.mesh.clear();
+    cam.camera = CameraComponent{};
+    cam.camera->main = true;
+    demoScene.Add(std::move(cam));
+    demoScene.Save(fakeProject / "Assets/Scenes/Main.zealscene");
+
+    const fs::path bmpIcon = fakeProject / "Assets/Icons/app_icon.bmp";
+    const fs::path icoIcon = fakeProject / "Assets/Icons/app_icon.ico";
+    WriteSolidTestBmp32(bmpIcon, 64, 64, 0x22, 0x88, 0xEE, 0xFF);
+    WriteSolidTestIco32(icoIcon, 32, 0xEE, 0x55, 0x11, 0xFF);
+
+    Zeal::Platform::RgbaImage decodedBmp;
+    std::string err;
+    Require(Zeal::Platform::LoadIconImageRGBA(bmpIcon, decodedBmp, &err), "LoadIconImageRGBA decodes 32-bit BMP");
+    Require(decodedBmp.width == 64 && decodedBmp.height == 64 && decodedBmp.pixels.size() == 64u * 64u * 4u,
+            "Decoded BMP dimensions match 64x64 RGBA");
+    Require(decodedBmp.pixels[0] == 0x22 && decodedBmp.pixels[1] == 0x88 && decodedBmp.pixels[2] == 0xEE,
+            "Decoded BMP RGB channels match");
+
+    Zeal::Platform::RgbaImage decodedIco;
+    Require(Zeal::Platform::LoadIconImageRGBA(icoIcon, decodedIco, &err), "LoadIconImageRGBA decodes 32-bit .ico DIB");
+    Require(decodedIco.width == 32 && decodedIco.height == 32 && decodedIco.pixels.size() == 32u * 32u * 4u,
+            "Decoded .ico dimensions match 32x32 RGBA");
+    Require(decodedIco.pixels[0] == 0xEE && decodedIco.pixels[1] == 0x55 &&
+            decodedIco.pixels[2] == 0x11 && decodedIco.pixels[3] == 0xFF,
+            "Decoded .ico RGBA channels match");
+
+#if defined(_WIN32)
+    const PlatformTemplateStatus winStatus =
+        GamePackager::InspectPlatformAvailability(fakeEngine, Zeal::BuildPlatform::WindowsX64);
+    if (winStatus.available) {
+        Zeal::BuildSpec winSpec = GamePackager::LoadOrDefaultSpec(
+            fakeProject, "Icon Test Game", "Assets/Scenes/Main.zealscene");
+        winSpec.platform = Zeal::BuildPlatform::WindowsX64;
+        winSpec.openOutputFolder = false;
+        winSpec.app.iconAsset = "Assets/Icons/app_icon.bmp";
+
+        const BuildPackageResult build =
+            GamePackager::Package(winSpec, fakeProject, fakeEngine, false);
+        Require(build.success, "Windows build with raster icon succeeded");
+        Require(build.warnings.empty(), "Windows build with valid icon produced no warnings");
+
+        const Zeal::ZealApp packagedApp = Zeal::ZealApp::Load(build.outputDirectory / "game.zapp");
+        Require(packagedApp.iconAsset == "Assets/Icons/app_icon.bmp", "Packaged game.zapp preserves iconAsset");
+        Require(fs::is_regular_file(build.outputDirectory / "Assets/Icons/app_icon.bmp"),
+                "Icon asset copied into packaged Assets/");
+
+        const LPCWSTR kRtIconW = MAKEINTRESOURCEW(3);
+        const LPCWSTR kRtGroupIconW = MAKEINTRESOURCEW(14);
+        HMODULE mod = LoadLibraryExW(build.executablePath.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        Require(mod != nullptr, "Packaged .exe can be loaded as Win32 datafile for resource inspection");
+        HRSRC groupRes = FindResourceW(mod, MAKEINTRESOURCEW(1), kRtGroupIconW);
+        HRSRC icon1Res = FindResourceW(mod, MAKEINTRESOURCEW(1), kRtIconW);
+        HRSRC icon5Res = FindResourceW(mod, MAKEINTRESOURCEW(5), kRtIconW);
+        const DWORD groupSize = groupRes ? SizeofResource(mod, groupRes) : 0;
+        const DWORD icon5Size = icon5Res ? SizeofResource(mod, icon5Res) : 0;
+        FreeLibrary(mod);
+        Require(groupRes != nullptr && groupSize == 6u + 5u * 14u,
+                "Packaged .exe embeds RT_GROUP_ICON with 5 multi-size entries (16/32/48/64/256)");
+        Require(icon1Res != nullptr && icon5Res != nullptr && icon5Size > 40u,
+                "Packaged .exe embeds RT_ICON frames including 256x256 DIB");
+
+        // Also verify native .ico pass-through embedding
+        winSpec.app.executableName = "Icon_Test_Ico";
+        winSpec.app.iconAsset = "Assets/Icons/app_icon.ico";
+        const BuildPackageResult icoBuild =
+            GamePackager::Package(winSpec, fakeProject, fakeEngine, false);
+        Require(icoBuild.success && icoBuild.warnings.empty(), "Windows build with native .ico succeeded cleanly");
+        HMODULE icoMod = LoadLibraryExW(icoBuild.executablePath.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        Require(icoMod != nullptr, "Packaged .ico .exe loads as Win32 datafile");
+        HRSRC icoGroup = FindResourceW(icoMod, MAKEINTRESOURCEW(1), kRtGroupIconW);
+        const DWORD icoGroupSize = icoGroup ? SizeofResource(icoMod, icoGroup) : 0;
+        FreeLibrary(icoMod);
+        Require(icoGroup != nullptr && icoGroupSize == 6u + 1u * 14u,
+                "Packaged .ico .exe embeds native RT_GROUP_ICON with exact 1 frame");
+    }
+#endif
+}
+
 } // namespace
 
 void RunPlayerBuildTests(const fs::path& tempRoot) {
     TestManifestRoundTripAndSanitization();
     TestGamePackagerWindowsAndLinuxTemplates(tempRoot);
+    TestIconDecodingAndWindowsResourceEmbedding(tempRoot);
 }

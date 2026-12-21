@@ -1,12 +1,16 @@
 #include "Platform.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+
+#include <stb_image.h>
 
 #if defined(_WIN32)
     #ifndef NOMINMAX
@@ -670,6 +674,469 @@ GpuMemorySnapshot QueryGpuMemorySnapshot() {
     factory->Release();
 #endif
     return result;
+}
+
+namespace {
+
+std::uint16_t ReadLE16(const std::uint8_t* p) noexcept {
+    return static_cast<std::uint16_t>(p[0]) |
+           (static_cast<std::uint16_t>(p[1]) << 8);
+}
+
+std::uint32_t ReadLE32(const std::uint8_t* p) noexcept {
+    return static_cast<std::uint32_t>(p[0]) |
+           (static_cast<std::uint32_t>(p[1]) << 8) |
+           (static_cast<std::uint32_t>(p[2]) << 16) |
+           (static_cast<std::uint32_t>(p[3]) << 24);
+}
+
+void AppendLE16(std::vector<std::uint8_t>& out, std::uint16_t v) {
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+}
+
+void AppendLE32(std::vector<std::uint8_t>& out, std::uint32_t v) {
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFFu));
+}
+
+bool ReadBinaryFileBytes(const std::filesystem::path& path,
+                         std::vector<std::uint8_t>& outBytes,
+                         std::string* outError) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        if (outError) *outError = "Could not open file: " + path.u8string();
+        return false;
+    }
+    const std::streamsize size = in.tellg();
+    if (size <= 0) {
+        if (outError) *outError = "File is empty: " + path.u8string();
+        return false;
+    }
+    outBytes.resize(static_cast<std::size_t>(size));
+    in.seekg(0, std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(outBytes.data()), size)) {
+        if (outError) *outError = "Could not read file: " + path.u8string();
+        return false;
+    }
+    return true;
+}
+
+bool IsPngSignature(const std::uint8_t* data, std::size_t size) noexcept {
+    static constexpr std::uint8_t kPngSig[8] = { 0x89u, 0x50u, 0x4Eu, 0x47u, 0x0Du, 0x0Au, 0x1Au, 0x0Au };
+    return size >= 8 && std::memcmp(data, kPngSig, 8) == 0;
+}
+
+struct ParsedIconFrame {
+    std::uint8_t widthByte = 0;  // 0 represents 256
+    std::uint8_t heightByte = 0; // 0 represents 256
+    std::uint8_t colorCount = 0;
+    std::uint16_t planes = 1;
+    std::uint16_t bitCount = 32;
+    std::vector<std::uint8_t> data;
+
+    int PixelWidth() const noexcept { return widthByte == 0 ? 256 : static_cast<int>(widthByte); }
+    int PixelHeight() const noexcept { return heightByte == 0 ? 256 : static_cast<int>(heightByte); }
+};
+
+bool ParseIcoFileFrames(const std::vector<std::uint8_t>& bytes, std::vector<ParsedIconFrame>& outFrames) {
+    outFrames.clear();
+    if (bytes.size() < 6) return false;
+    const std::uint16_t reserved = ReadLE16(bytes.data());
+    const std::uint16_t type = ReadLE16(bytes.data() + 2);
+    const std::uint16_t count = ReadLE16(bytes.data() + 4);
+    if (reserved != 0 || type != 1 || count == 0) return false;
+
+    const std::size_t tableEnd = 6u + static_cast<std::size_t>(count) * 16u;
+    if (tableEnd > bytes.size()) return false;
+
+    outFrames.reserve(count);
+    for (std::uint16_t i = 0; i < count; ++i) {
+        const std::uint8_t* e = bytes.data() + 6u + static_cast<std::size_t>(i) * 16u;
+        const std::uint32_t imgSize = ReadLE32(e + 8);
+        const std::uint32_t imgOffset = ReadLE32(e + 12);
+        if (imgSize == 0 || static_cast<std::size_t>(imgOffset) + static_cast<std::size_t>(imgSize) > bytes.size()) {
+            continue;
+        }
+        ParsedIconFrame frame;
+        frame.widthByte = e[0];
+        frame.heightByte = e[1];
+        frame.colorCount = e[2];
+        frame.planes = ReadLE16(e + 4);
+        frame.bitCount = ReadLE16(e + 6);
+        if (frame.planes == 0) frame.planes = 1;
+        if (frame.bitCount == 0) frame.bitCount = 32;
+        frame.data.assign(bytes.begin() + imgOffset, bytes.begin() + imgOffset + imgSize);
+        outFrames.push_back(std::move(frame));
+    }
+    return !outFrames.empty();
+}
+
+bool DecodeIconFrameToRgba(const ParsedIconFrame& frame, RgbaImage& outImage) {
+    if (frame.data.empty()) return false;
+    if (IsPngSignature(frame.data.data(), frame.data.size())) {
+        int w = 0, h = 0, comp = 0;
+        stbi_uc* decoded = stbi_load_from_memory(
+            frame.data.data(), static_cast<int>(frame.data.size()), &w, &h, &comp, 4);
+        if (!decoded || w <= 0 || h <= 0) {
+            if (decoded) stbi_image_free(decoded);
+            return false;
+        }
+        outImage.width = w;
+        outImage.height = h;
+        outImage.pixels.assign(decoded, decoded + static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u);
+        stbi_image_free(decoded);
+        return true;
+    }
+
+    // Standard Windows DIB inside .ico (BITMAPINFOHEADER + XOR bitmap + optional 1bpp AND mask)
+    if (frame.data.size() < 40) return false;
+    const std::uint32_t headerSize = ReadLE32(frame.data.data());
+    if (headerSize < 40 || headerSize > frame.data.size()) return false;
+    const std::int32_t rawW = static_cast<std::int32_t>(ReadLE32(frame.data.data() + 4));
+    const std::int32_t rawH = static_cast<std::int32_t>(ReadLE32(frame.data.data() + 8));
+    const std::uint16_t bitCount = ReadLE16(frame.data.data() + 14);
+    const std::uint32_t compression = ReadLE32(frame.data.data() + 16);
+    if (compression != 0 || rawW <= 0 || rawH == 0) return false;
+    if (bitCount != 32 && bitCount != 24) return false;
+
+    const bool topDown = (rawH < 0);
+    const int absH = std::abs(rawH);
+    const int w = rawW;
+    // ICO DIBs store biHeight = 2 * height (XOR + AND masks). Guard against single-height DIBs too.
+    const int h = (absH == frame.PixelHeight() * 2 || absH == w * 2) ? (absH / 2) : absH;
+    if (w <= 0 || h <= 0) return false;
+
+    const std::size_t bytesPerPixel = bitCount / 8u;
+    const std::size_t rowStride = ((static_cast<std::size_t>(w) * bytesPerPixel + 3u) & ~std::size_t(3u));
+    const std::size_t xorSize = rowStride * static_cast<std::size_t>(h);
+    if (headerSize + xorSize > frame.data.size()) return false;
+
+    const std::uint8_t* xorBase = frame.data.data() + headerSize;
+    const std::size_t andStride = ((static_cast<std::size_t>(w) + 31u) / 32u) * 4u;
+    const bool hasAndMask = (headerSize + xorSize + andStride * static_cast<std::size_t>(h) <= frame.data.size());
+    const std::uint8_t* andBase = hasAndMask ? (xorBase + xorSize) : nullptr;
+
+    outImage.width = w;
+    outImage.height = h;
+    outImage.pixels.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u);
+
+    for (int y = 0; y < h; ++y) {
+        const int srcRow = topDown ? y : (h - 1 - y);
+        const std::uint8_t* src = xorBase + static_cast<std::size_t>(srcRow) * rowStride;
+        const std::uint8_t* maskRow = andBase ? (andBase + static_cast<std::size_t>(srcRow) * andStride) : nullptr;
+        std::uint8_t* dst = outImage.pixels.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(w) * 4u;
+        for (int x = 0; x < w; ++x) {
+            const std::uint8_t b = src[static_cast<std::size_t>(x) * bytesPerPixel + 0];
+            const std::uint8_t g = src[static_cast<std::size_t>(x) * bytesPerPixel + 1];
+            const std::uint8_t r = src[static_cast<std::size_t>(x) * bytesPerPixel + 2];
+            std::uint8_t a = 255u;
+            if (bitCount == 32) {
+                a = src[static_cast<std::size_t>(x) * 4u + 3u];
+            } else if (maskRow) {
+                const bool transparent = ((maskRow[x >> 3] >> (7 - (x & 7))) & 1u) != 0;
+                a = transparent ? 0u : 255u;
+            }
+            dst[static_cast<std::size_t>(x) * 4u + 0u] = r;
+            dst[static_cast<std::size_t>(x) * 4u + 1u] = g;
+            dst[static_cast<std::size_t>(x) * 4u + 2u] = b;
+            dst[static_cast<std::size_t>(x) * 4u + 3u] = a;
+        }
+    }
+    return true;
+}
+
+RgbaImage ResizeRgbaForIcon(const RgbaImage& src, int dstW, int dstH) {
+    RgbaImage dst;
+    dst.width = dstW;
+    dst.height = dstH;
+    dst.pixels.resize(static_cast<std::size_t>(dstW) * static_cast<std::size_t>(dstH) * 4u, 0u);
+    if (src.width <= 0 || src.height <= 0 || src.pixels.empty()) return dst;
+
+    const float scaleX = static_cast<float>(src.width) / static_cast<float>(dstW);
+    const float scaleY = static_cast<float>(src.height) / static_cast<float>(dstH);
+    const bool boxDownsample = (scaleX > 1.5f || scaleY > 1.5f);
+
+    for (int y = 0; y < dstH; ++y) {
+        for (int x = 0; x < dstW; ++x) {
+            float pr = 0.0f, pg = 0.0f, pb = 0.0f, pa = 0.0f;
+            if (boxDownsample) {
+                const float x0 = static_cast<float>(x) * scaleX;
+                const float y0 = static_cast<float>(y) * scaleY;
+                const float x1 = std::min(static_cast<float>(src.width), x0 + scaleX);
+                const float y1 = std::min(static_cast<float>(src.height), y0 + scaleY);
+                const int ix0 = std::clamp(static_cast<int>(std::floor(x0)), 0, src.width - 1);
+                const int iy0 = std::clamp(static_cast<int>(std::floor(y0)), 0, src.height - 1);
+                const int ix1 = std::clamp(static_cast<int>(std::ceil(x1)) - 1, ix0, src.width - 1);
+                const int iy1 = std::clamp(static_cast<int>(std::ceil(y1)) - 1, iy0, src.height - 1);
+                float totalW = 0.0f;
+                for (int sy = iy0; sy <= iy1; ++sy) {
+                    for (int sx = ix0; sx <= ix1; ++sx) {
+                        const std::size_t idx = (static_cast<std::size_t>(sy) * static_cast<std::size_t>(src.width) +
+                                                 static_cast<std::size_t>(sx)) * 4u;
+                        const float a = static_cast<float>(src.pixels[idx + 3u]) / 255.0f;
+                        pr += (static_cast<float>(src.pixels[idx + 0u]) / 255.0f) * a;
+                        pg += (static_cast<float>(src.pixels[idx + 1u]) / 255.0f) * a;
+                        pb += (static_cast<float>(src.pixels[idx + 2u]) / 255.0f) * a;
+                        pa += a;
+                        totalW += 1.0f;
+                    }
+                }
+                if (totalW > 0.0f) {
+                    pr /= totalW; pg /= totalW; pb /= totalW; pa /= totalW;
+                }
+            } else {
+                const float fx = (static_cast<float>(x) + 0.5f) * scaleX - 0.5f;
+                const float fy = (static_cast<float>(y) + 0.5f) * scaleY - 0.5f;
+                const int x0 = std::clamp(static_cast<int>(std::floor(fx)), 0, src.width - 1);
+                const int y0 = std::clamp(static_cast<int>(std::floor(fy)), 0, src.height - 1);
+                const int x1 = std::min(x0 + 1, src.width - 1);
+                const int y1 = std::min(y0 + 1, src.height - 1);
+                const float tx = std::clamp(fx - static_cast<float>(x0), 0.0f, 1.0f);
+                const float ty = std::clamp(fy - static_cast<float>(y0), 0.0f, 1.0f);
+
+                const auto samplePremul = [&](int sx, int sy, float wgt) {
+                    const std::size_t idx = (static_cast<std::size_t>(sy) * static_cast<std::size_t>(src.width) +
+                                             static_cast<std::size_t>(sx)) * 4u;
+                    const float a = static_cast<float>(src.pixels[idx + 3u]) / 255.0f;
+                    pr += (static_cast<float>(src.pixels[idx + 0u]) / 255.0f) * a * wgt;
+                    pg += (static_cast<float>(src.pixels[idx + 1u]) / 255.0f) * a * wgt;
+                    pb += (static_cast<float>(src.pixels[idx + 2u]) / 255.0f) * a * wgt;
+                    pa += a * wgt;
+                };
+                samplePremul(x0, y0, (1.0f - tx) * (1.0f - ty));
+                samplePremul(x1, y0, tx * (1.0f - ty));
+                samplePremul(x0, y1, (1.0f - tx) * ty);
+                samplePremul(x1, y1, tx * ty);
+            }
+
+            float r = 0.0f, g = 0.0f, b = 0.0f;
+            if (pa > 1e-4f) {
+                r = std::clamp(pr / pa, 0.0f, 1.0f);
+                g = std::clamp(pg / pa, 0.0f, 1.0f);
+                b = std::clamp(pb / pa, 0.0f, 1.0f);
+            }
+            const std::size_t outIdx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(dstW) +
+                                        static_cast<std::size_t>(x)) * 4u;
+            dst.pixels[outIdx + 0u] = static_cast<std::uint8_t>(std::round(r * 255.0f));
+            dst.pixels[outIdx + 1u] = static_cast<std::uint8_t>(std::round(g * 255.0f));
+            dst.pixels[outIdx + 2u] = static_cast<std::uint8_t>(std::round(b * 255.0f));
+            dst.pixels[outIdx + 3u] = static_cast<std::uint8_t>(std::round(std::clamp(pa, 0.0f, 1.0f) * 255.0f));
+        }
+    }
+    return dst;
+}
+
+std::vector<std::uint8_t> EncodeIconDib32(const RgbaImage& img) {
+    const std::size_t w = static_cast<std::size_t>(img.width);
+    const std::size_t h = static_cast<std::size_t>(img.height);
+    const std::size_t xorSize = w * h * 4u;
+    const std::size_t andStride = ((w + 31u) / 32u) * 4u;
+    const std::size_t andSize = andStride * h;
+
+    std::vector<std::uint8_t> dib;
+    dib.reserve(40u + xorSize + andSize);
+
+    // BITMAPINFOHEADER (40 bytes)
+    AppendLE32(dib, 40u);                                        // biSize
+    AppendLE32(dib, static_cast<std::uint32_t>(img.width));      // biWidth
+    AppendLE32(dib, static_cast<std::uint32_t>(img.height * 2)); // biHeight (XOR + AND)
+    AppendLE16(dib, 1u);                                         // biPlanes
+    AppendLE16(dib, 32u);                                        // biBitCount
+    AppendLE32(dib, 0u);                                         // biCompression (BI_RGB)
+    AppendLE32(dib, static_cast<std::uint32_t>(xorSize + andSize)); // biSizeImage
+    AppendLE32(dib, 0u);                                         // biXPelsPerMeter
+    AppendLE32(dib, 0u);                                         // biYPelsPerMeter
+    AppendLE32(dib, 0u);                                         // biClrUsed
+    AppendLE32(dib, 0u);                                         // biClrImportant
+
+    // Bottom-to-top BGRA XOR pixels
+    for (int y = img.height - 1; y >= 0; --y) {
+        const std::uint8_t* row = img.pixels.data() + static_cast<std::size_t>(y) * w * 4u;
+        for (std::size_t x = 0; x < w; ++x) {
+            dib.push_back(row[x * 4u + 2u]); // B
+            dib.push_back(row[x * 4u + 1u]); // G
+            dib.push_back(row[x * 4u + 0u]); // R
+            dib.push_back(row[x * 4u + 3u]); // A
+        }
+    }
+
+    // Bottom-to-top 1-bpp AND mask (1 = transparent, 0 = opaque)
+    const std::size_t andBaseOffset = dib.size();
+    dib.resize(andBaseOffset + andSize, 0u);
+    for (int y = 0; y < img.height; ++y) {
+        const std::uint8_t* row = img.pixels.data() + static_cast<std::size_t>(img.height - 1 - y) * w * 4u;
+        std::uint8_t* maskRow = dib.data() + andBaseOffset + static_cast<std::size_t>(y) * andStride;
+        for (std::size_t x = 0; x < w; ++x) {
+            if (row[x * 4u + 3u] == 0u) {
+                maskRow[x >> 3] |= static_cast<std::uint8_t>(1u << (7u - (x & 7u)));
+            }
+        }
+    }
+
+    return dib;
+}
+
+} // namespace
+
+bool LoadIconImageRGBA(const std::filesystem::path& path,
+                       RgbaImage& outImage,
+                       std::string* outError) {
+    outImage = RgbaImage{};
+    std::vector<std::uint8_t> bytes;
+    if (!ReadBinaryFileBytes(path, bytes, outError)) {
+        return false;
+    }
+
+    std::vector<ParsedIconFrame> icoFrames;
+    if (ParseIcoFileFrames(bytes, icoFrames)) {
+        // Pick the largest decodable frame in the .ico container.
+        std::vector<std::size_t> order(icoFrames.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            const int areaA = icoFrames[a].PixelWidth() * icoFrames[a].PixelHeight();
+            const int areaB = icoFrames[b].PixelWidth() * icoFrames[b].PixelHeight();
+            if (areaA != areaB) return areaA > areaB;
+            return icoFrames[a].bitCount > icoFrames[b].bitCount;
+        });
+        for (std::size_t idx : order) {
+            if (DecodeIconFrameToRgba(icoFrames[idx], outImage)) {
+                return true;
+            }
+        }
+        if (outError) *outError = "Unsupported or corrupted .ico image format: " + path.u8string();
+        return false;
+    }
+
+    int w = 0, h = 0, comp = 0;
+    stbi_uc* decoded = stbi_load_from_memory(
+        bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp, 4);
+    if (!decoded || w <= 0 || h <= 0) {
+        if (decoded) stbi_image_free(decoded);
+        if (outError) {
+            const char* reason = stbi_failure_reason();
+            *outError = std::string("Could not decode image '") + path.u8string() + "'" +
+                        (reason ? (std::string(": ") + reason) : std::string{});
+        }
+        return false;
+    }
+
+    outImage.width = w;
+    outImage.height = h;
+    outImage.pixels.assign(decoded, decoded + static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u);
+    stbi_image_free(decoded);
+    return true;
+}
+
+bool EmbedWindowsExecutableIcon(const std::filesystem::path& exePath,
+                                const std::filesystem::path& iconPath,
+                                std::string* outError) {
+#if !defined(_WIN32)
+    (void)exePath;
+    (void)iconPath;
+    if (outError) *outError = "Windows executable icon embedding is only supported on Windows hosts.";
+    return false;
+#else
+    if (!std::filesystem::is_regular_file(exePath)) {
+        if (outError) *outError = "Target executable does not exist: " + exePath.u8string();
+        return false;
+    }
+
+    std::vector<std::uint8_t> rawBytes;
+    if (!ReadBinaryFileBytes(iconPath, rawBytes, outError)) {
+        return false;
+    }
+
+    std::vector<ParsedIconFrame> frames;
+    if (!ParseIcoFileFrames(rawBytes, frames)) {
+        RgbaImage src;
+        if (!LoadIconImageRGBA(iconPath, src, outError)) {
+            return false;
+        }
+        static constexpr int kStandardSizes[] = { 16, 32, 48, 64, 256 };
+        frames.reserve(std::size(kStandardSizes));
+        for (int size : kStandardSizes) {
+            RgbaImage resized = (src.width == size && src.height == size)
+                ? src
+                : ResizeRgbaForIcon(src, size, size);
+            ParsedIconFrame frame;
+            frame.widthByte = (size >= 256) ? 0u : static_cast<std::uint8_t>(size);
+            frame.heightByte = (size >= 256) ? 0u : static_cast<std::uint8_t>(size);
+            frame.colorCount = 0u;
+            frame.planes = 1u;
+            frame.bitCount = 32u;
+            frame.data = EncodeIconDib32(resized);
+            frames.push_back(std::move(frame));
+        }
+    }
+
+    if (frames.empty()) {
+        if (outError) *outError = "No icon frames could be generated from: " + iconPath.u8string();
+        return false;
+    }
+
+    HANDLE hUpdate = BeginUpdateResourceW(exePath.c_str(), FALSE);
+    if (!hUpdate) {
+        if (outError) {
+            *outError = "BeginUpdateResourceW failed (Win32 error " + std::to_string(GetLastError()) + ").";
+        }
+        return false;
+    }
+
+    // Build GRPICONDIR + GRPICONDIRENTRY[] (packed 6 + 14*N bytes)
+    std::vector<std::uint8_t> groupDir;
+    groupDir.reserve(6u + frames.size() * 14u);
+    AppendLE16(groupDir, 0u); // idReserved
+    AppendLE16(groupDir, 1u); // idType (1 = icon)
+    AppendLE16(groupDir, static_cast<std::uint16_t>(frames.size()));
+
+    const WORD langId = MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
+    const LPCWSTR kRtIconW = MAKEINTRESOURCEW(3);
+    const LPCWSTR kRtGroupIconW = MAKEINTRESOURCEW(14);
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const WORD iconId = static_cast<WORD>(i + 1u);
+        ParsedIconFrame& f = frames[i];
+        if (!UpdateResourceW(hUpdate, kRtIconW, MAKEINTRESOURCEW(iconId), langId,
+                             f.data.data(), static_cast<DWORD>(f.data.size()))) {
+            const DWORD err = GetLastError();
+            EndUpdateResourceW(hUpdate, TRUE);
+            if (outError) {
+                *outError = "UpdateResourceW(RT_ICON) failed (Win32 error " + std::to_string(err) + ").";
+            }
+            return false;
+        }
+        groupDir.push_back(f.widthByte);
+        groupDir.push_back(f.heightByte);
+        groupDir.push_back(f.colorCount);
+        groupDir.push_back(0u); // bReserved
+        AppendLE16(groupDir, f.planes);
+        AppendLE16(groupDir, f.bitCount);
+        AppendLE32(groupDir, static_cast<std::uint32_t>(f.data.size()));
+        AppendLE16(groupDir, iconId);
+    }
+
+    if (!UpdateResourceW(hUpdate, kRtGroupIconW, MAKEINTRESOURCEW(1), langId,
+                         groupDir.data(), static_cast<DWORD>(groupDir.size()))) {
+        const DWORD err = GetLastError();
+        EndUpdateResourceW(hUpdate, TRUE);
+        if (outError) {
+            *outError = "UpdateResourceW(RT_GROUP_ICON) failed (Win32 error " + std::to_string(err) + ").";
+        }
+        return false;
+    }
+
+    if (!EndUpdateResourceW(hUpdate, FALSE)) {
+        const DWORD err = GetLastError();
+        if (outError) {
+            *outError = "EndUpdateResourceW failed (Win32 error " + std::to_string(err) + ").";
+        }
+        return false;
+    }
+
+    return true;
+#endif
 }
 
 } // namespace Zeal::Platform

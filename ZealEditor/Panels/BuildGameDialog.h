@@ -44,5 +44,6 @@ private:
     char exeNameBuf[128]{};
     char versionBuf[32]{};
     char companyBuf[128]{};
+    char iconAssetBuf[256]{};
     char outputRootBuf[256]{};
 };

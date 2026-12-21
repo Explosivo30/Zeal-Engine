@@ -179,12 +179,12 @@ void TestCrowdAgentsAvoidanceAndTimeChannel() {
     // Decorative prop subtree marked includeInNavMesh = false must be excluded from NavMesh bake
     {
         Scene decoScene;
-        GameObject floorObj;
-        floorObj.name = "Floor";
-        floorObj.mesh = "builtin:cube";
-        floorObj.transform.position = {0.0f, -0.5f, 0.0f};
-        floorObj.transform.scale = {16.0f, 1.0f, 16.0f};
-        decoScene.Add(std::move(floorObj));
+        GameObject decoFloor;
+        decoFloor.name = "Floor";
+        decoFloor.mesh = "builtin:cube";
+        decoFloor.transform.position = {0.0f, -0.5f, 0.0f};
+        decoFloor.transform.scale = {16.0f, 1.0f, 16.0f};
+        decoScene.Add(std::move(decoFloor));
 
         GameObject decoRoot;
         decoRoot.name = "DecoRoot";

@@ -29,6 +29,7 @@ void BuildGameDialog::SyncBuffersFromSpec() {
     Zeal::Platform::CopyString(exeNameBuf, spec.app.executableName);
     Zeal::Platform::CopyString(versionBuf, spec.app.version);
     Zeal::Platform::CopyString(companyBuf, spec.app.company);
+    Zeal::Platform::CopyString(iconAssetBuf, spec.app.iconAsset);
     Zeal::Platform::CopyString(outputRootBuf, spec.outputRoot);
 }
 
@@ -37,6 +38,7 @@ void BuildGameDialog::SyncSpecFromBuffers() {
     spec.app.executableName = Zeal::SanitizeExecutableName(exeNameBuf);
     spec.app.version = versionBuf;
     spec.app.company = companyBuf;
+    spec.app.iconAsset = iconAssetBuf;
     spec.outputRoot = outputRootBuf;
 }
 
@@ -130,6 +132,27 @@ void BuildGameDialog::Draw(const fs::path& projectRoot,
     }
     ImGui::InputText("Version", versionBuf, sizeof(versionBuf));
     ImGui::InputText("Company / Studio", companyBuf, sizeof(companyBuf));
+    ImGui::InputText("App Icon (.ico/.png)", iconAssetBuf, sizeof(iconAssetBuf));
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Browse...##AppIcon")) {
+        Zeal::Platform::FileDialogFilter filter;
+        filter.description = "Icon or Image (*.ico;*.png;*.jpg;*.bmp;*.tga)";
+        filter.pattern = "*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.tga";
+        if (const auto picked = Zeal::Platform::ShowOpenFileDialog("Select Application Icon", filter)) {
+            std::error_code ec;
+            const fs::path rel = fs::relative(*picked, projectRoot, ec);
+            const std::string chosen = (!ec && !rel.empty() && rel.generic_u8string().rfind("..", 0) != 0)
+                ? rel.generic_u8string()
+                : picked->generic_u8string();
+            Zeal::Platform::CopyString(iconAssetBuf, chosen);
+            spec.app.iconAsset = chosen;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear##AppIcon")) {
+        iconAssetBuf[0] = '\0';
+        spec.app.iconAsset.clear();
+    }
     int steamId = static_cast<int>(spec.app.steamAppId);
     if (ImGui::InputInt("Steam AppID (0 = none)", &steamId)) {
         spec.app.steamAppId = static_cast<std::uint32_t>(std::max(0, steamId));

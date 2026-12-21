@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Zeal::Platform {
 
@@ -104,6 +105,26 @@ ENGINE_API std::optional<std::filesystem::path> ShowSaveFileDialog(
     const FileDialogFilter& filter,
     const std::string& defaultExtension = {},
     std::string* outError = nullptr);
+
+// Decoded top-to-bottom RGBA8 image buffer (width * height * 4 bytes).
+struct RgbaImage {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> pixels;
+};
+
+// Decodes a PNG/JPG/BMP/TGA or Windows .ico file into top-to-bottom RGBA8 pixels.
+// For multi-frame .ico files, extracts the highest-resolution available image.
+ENGINE_API bool LoadIconImageRGBA(const std::filesystem::path& path,
+                                  RgbaImage& outImage,
+                                  std::string* outError = nullptr);
+
+// Embeds a Windows application icon (RT_GROUP_ICON + RT_ICON) into a PE .exe file.
+// Supports .ico files natively (preserving all frames) and raster images (.png/.jpg/.bmp/.tga)
+// by generating multi-size (16/32/48/64/256) 32-bit DIB icon frames.
+ENGINE_API bool EmbedWindowsExecutableIcon(const std::filesystem::path& exePath,
+                                           const std::filesystem::path& iconPath,
+                                           std::string* outError = nullptr);
 
 // Portable bounded string copy (replaces MSVC-only strcpy_s / strncpy_s).
 template <std::size_t N>

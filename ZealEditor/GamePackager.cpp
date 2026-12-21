@@ -146,6 +146,19 @@ void MakeExecutableIfPossible(const fs::path& filePath) {
         ec);
 }
 
+fs::path ResolveIconSourcePath(const fs::path& projectRoot, const std::string& iconAsset) {
+    if (iconAsset.empty()) return {};
+    const fs::path raw = fs::u8path(iconAsset);
+    if (raw.is_absolute()) {
+        return fs::is_regular_file(raw) ? raw : fs::path{};
+    }
+    const fs::path direct = projectRoot / raw;
+    if (fs::is_regular_file(direct)) return direct;
+    const fs::path underAssets = projectRoot / "Assets" / raw;
+    if (fs::is_regular_file(underAssets)) return underAssets;
+    return {};
+}
+
 } // namespace
 
 PlatformTemplateStatus GamePackager::InspectPlatformAvailability(
@@ -356,6 +369,33 @@ BuildPackageResult GamePackager::Package(
         CopyDirectoryFiltered(shadersDir, outDir / "Shaders");
         result.assetsCopied = CopyDirectoryFiltered(projectRoot / "Assets", outDir / "Assets");
 
+        Zeal::ZealApp packagedApp = spec.app;
+        if (!spec.app.iconAsset.empty()) {
+            const fs::path iconSource = ResolveIconSourcePath(projectRoot, spec.app.iconAsset);
+            if (!iconSource.empty()) {
+                // Ensure the icon file is also available inside the packaged folder for runtime GLFW window icon.
+                const fs::path rawIconRel = fs::u8path(spec.app.iconAsset);
+                const bool alreadyInsideOut =
+                    !rawIconRel.is_absolute() &&
+                    (fs::is_regular_file(outDir / rawIconRel) || fs::is_regular_file(outDir / "Assets" / rawIconRel));
+                if (!alreadyInsideOut) {
+                    const std::string ext = iconSource.extension().u8string();
+                    const std::string bundledRel = "Assets/AppIcon" + (ext.empty() ? std::string(".png") : ext);
+                    CopyFileOverwrite(iconSource, outDir / fs::u8path(bundledRel));
+                    packagedApp.iconAsset = bundledRel;
+                }
+
+                if (spec.platform == Zeal::BuildPlatform::WindowsX64) {
+                    std::string iconErr;
+                    if (!Zeal::Platform::EmbedWindowsExecutableIcon(packagedExe, iconSource, &iconErr)) {
+                        result.warnings.push_back("Could not embed Windows executable icon: " + iconErr);
+                    }
+                }
+            } else {
+                result.warnings.push_back("Configured app icon was not found: " + spec.app.iconAsset);
+            }
+        }
+
         // Copy optional external platform service plugins (e.g. ZealPlatformSteam / ZealPlatformEOS) if relevant
         const char* const pluginNames[2] = { "ZealPlatformSteam", "ZealPlatformEOS" };
         for (int p = 0; p < 2; ++p) {
@@ -386,7 +426,7 @@ BuildPackageResult GamePackager::Package(
             }
         }
 
-        spec.app.Save(outDir / "game.zapp");
+        packagedApp.Save(outDir / "game.zapp");
         spec.ToBootManifest(packagedGameModule).Save(outDir / "game.zboot");
 
         if (spec.platform == Zeal::BuildPlatform::LinuxX64) {

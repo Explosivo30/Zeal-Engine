@@ -5,8 +5,8 @@
 layout(location=0) in vec3 aPosition;
 layout(location=1) in vec2 aUV;
 layout(location=2) in vec3 aNormal;
-layout(location=3) in uvec4 aJoints;  // Integer bone indices (glVertexAttribIPointer)
-layout(location=4) in vec4 aWeights;  // Blend weights for up to 4 bones (sum = 1.0)
+layout(location=4) in uvec4 aJoints;  // Integer bone indices (glVertexAttribIPointer)
+layout(location=5) in vec4 aWeights;  // Blend weights for up to 4 bones (sum = 1.0)
 
 // Per-object uniforms
 uniform mat4 model;       // Object local space -> world space
