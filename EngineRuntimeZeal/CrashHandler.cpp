@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "CrashHandler.h"
 #include "Platform.h"
 
@@ -46,7 +47,7 @@ std::string CurrentTimestampUtc() {
 #else
     gmtime_r(&tt, &utc);
 #endif
-    char buf[32]{};
+    char buf[ZealConstants::Buffers::CrashHandler::BufCapacity]{};
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
                   utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
                   utc.tm_hour, utc.tm_min, utc.tm_sec);

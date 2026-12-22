@@ -1,8 +1,10 @@
+#include "ZealConstants.h"
 #include "PhysicsWorld.h"
 #include "Debug.h"
 #include "JobSystem.h"
 #include "ScriptRunner.h"
 #include "Assets.h"
+#include "ZealTime.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -172,6 +174,17 @@ struct BodyEntry
     bool isTrigger = false;
     glm::vec3 lastWorldPos{ 0.0f };
     glm::quat lastWorldRot{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+    // Selective Time (v1.2 §12 / DEC02) per-body physical clock state
+    float mass = 1.0f;
+    float baseGravityFactor = 1.0f;
+    float baseLinearDamping = 0.05f;
+    float baseAngularDamping = 0.05f;
+    bool isTimeFrozen = false;
+    float lastTimeScale = 1.0f;
+    glm::vec3 logicalLinearVel{ 0.0f };
+    glm::vec3 logicalAngularVel{ 0.0f };
+    glm::vec3 storedFrozenImpulse{ 0.0f };
 };
 
 enum class ContactEventKind
@@ -304,6 +317,7 @@ bool LoadCollisionMeshData(const std::filesystem::path& meshPath,
 JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     const glm::vec3& worldScale,
     const std::filesystem::path& assetRoot,
+    AssetManager* assetManager,
     BodyType& inOutBodyType,
     glm::vec3& outMeshBoundsCenter)
 {
@@ -335,13 +349,50 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     std::vector<glm::vec3> meshPositions;
     glm::vec3 meshMin(-0.5f);
     glm::vec3 meshMax(0.5f);
+    bool loadedRuntimeMesh = false;
+    if (assetManager != nullptr && !object.mesh.empty() && object.mesh != "builtin:cube")
+    {
+        if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh);
+            runtimeMesh != nullptr && !runtimeMesh->vertices.empty())
+        {
+            const std::vector<glm::vec3>* hull = type == ColliderType::ConvexHull
+                ? assetManager->FractureHull(object.mesh) : nullptr;
+            if (hull)
+            {
+                meshPositions = *hull;
+            }
+            else if (!runtimeMesh->indices.empty())
+            {
+                meshPositions.reserve(runtimeMesh->indices.size());
+                for (std::uint32_t idx : runtimeMesh->indices)
+                {
+                    if (idx < runtimeMesh->vertices.size())
+                    {
+                        meshPositions.push_back(runtimeMesh->vertices[idx].position);
+                    }
+                }
+            }
+            else
+            {
+                for (const MeshVertex& v : runtimeMesh->vertices)
+                {
+                    meshPositions.push_back(v.position);
+                }
+            }
+            meshMin = runtimeMesh->boundsMin;
+            meshMax = runtimeMesh->boundsMax;
+            loadedRuntimeMesh = !meshPositions.empty();
+        }
+    }
+
     const bool hasCustomMeshFile =
         !object.mesh.empty() && object.mesh != "builtin:cube" && !assetRoot.empty();
 
-    if ((type == ColliderType::ConvexHull || type == ColliderType::Mesh) && hasCustomMeshFile)
+    if ((type == ColliderType::ConvexHull || type == ColliderType::Mesh) && (loadedRuntimeMesh || hasCustomMeshFile))
     {
-        const std::filesystem::path meshPath = assetRoot / std::filesystem::u8path(object.mesh);
-        if (LoadCollisionMeshData(meshPath, meshPositions, meshMin, meshMax))
+        const bool hasMeshData = loadedRuntimeMesh ||
+            LoadCollisionMeshData(assetRoot / std::filesystem::u8path(object.mesh), meshPositions, meshMin, meshMax);
+        if (hasMeshData)
         {
             if (type == ColliderType::Mesh && meshPositions.size() >= 3)
             {
@@ -511,7 +562,7 @@ struct PhysicsWorld::Impl
     BroadPhaseLayerImpl broadPhase;
     ObjectVsBroadPhaseFilterImpl objectVsBroadPhase;
     ObjectLayerPairFilterImpl objectPairFilter;
-    JPH::TempAllocatorImpl tempAllocator{ 16 * 1024 * 1024 };
+    JPH::TempAllocatorImpl tempAllocator{ ZealConstants::Physics::TempAllocatorBytes };
     ZealJoltJobSystem jobSystem{ JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers };
     JPH::PhysicsSystem system;
 
@@ -520,6 +571,9 @@ struct PhysicsWorld::Impl
     std::unordered_set<uint64_t> disabledCollisionPairs;
     std::vector<PhysicsCommand> commandQueue;
     std::filesystem::path assetRoot;
+    AssetManager* assetManager = nullptr;
+    PhysicsWorld::ContactHookFn contactHook = nullptr;
+    void* contactHookUserData = nullptr;
     std::unordered_map<uint32_t, uint32_t> bodyIdToObjectId;
 
     std::mutex eventMutex;
@@ -651,7 +705,7 @@ struct PhysicsWorld::Impl
         constexpr JPH::uint maxContactConstraints = 16384;
         system.Init(maxBodies, numBodyMutexes, maxBodyPairs, maxContactConstraints,
                     broadPhase, objectVsBroadPhase, objectPairFilter);
-        system.SetGravity(JPH::Vec3(0.0f, -9.81f, 0.0f));
+        system.SetGravity(JPH::Vec3(0.0f, -ZealConstants::Physics::GravityMagnitude, 0.0f));
         system.SetContactListener(&contactListener);
     }
 
@@ -938,9 +992,9 @@ struct PhysicsWorld::Impl
         const glm::mat4 world = scene.WorldMatrix(object.id);
         const glm::vec3 worldPos(world[3]);
         const glm::vec3 worldScale(
-            std::max(0.001f, glm::length(glm::vec3(world[0]))),
-            std::max(0.001f, glm::length(glm::vec3(world[1]))),
-            std::max(0.001f, glm::length(glm::vec3(world[2])))
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[0]))),
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[1]))),
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[2])))
         );
 
         glm::mat3 rotMat(1.0f);
@@ -955,7 +1009,7 @@ struct PhysicsWorld::Impl
 
         glm::vec3 meshBoundsCenter(0.0f);
         const JPH::RefConst<JPH::Shape> shape =
-            CreateShapeForObject(object, worldScale, assetRoot, rb.bodyType, meshBoundsCenter);
+            CreateShapeForObject(object, worldScale, assetRoot, assetManager, rb.bodyType, meshBoundsCenter);
         if (shape == nullptr)
         {
             Debug::LogWarning(("PhysicsWorld: invalid shape for " + object.name).c_str());
@@ -1000,7 +1054,7 @@ struct PhysicsWorld::Impl
                 ? JPH::EMotionQuality::LinearCast
                 : JPH::EMotionQuality::Discrete;
             settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-            settings.mMassPropertiesOverride.mMass = std::max(0.001f, rb.mass);
+            settings.mMassPropertiesOverride.mMass = std::max(ZealConstants::Physics::MinMass, rb.mass);
 
             const JPH::EAllowedDOFs dofs = BuildAllowedDOFs(rb);
             if (dofs == JPH::EAllowedDOFs::None)
@@ -1012,6 +1066,16 @@ struct PhysicsWorld::Impl
             {
                 settings.mAllowedDOFs = dofs;
             }
+        }
+        else if (hasRb && motionType == JPH::EMotionType::Static && shape->GetType() != JPH::EShapeType::Mesh)
+        {
+            // Allow Static rigidbodies (e.g. supported Voronoi fracture chunks) to promote cleanly to Dynamic/Kinematic
+            settings.mAllowDynamicOrKinematic = true;
+            settings.mLinearDamping = rb.linearDamping;
+            settings.mAngularDamping = rb.angularDamping;
+            settings.mGravityFactor = rb.useGravity ? rb.gravityScale : 0.0f;
+            settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            settings.mMassPropertiesOverride.mMass = std::max(ZealConstants::Physics::MinMass, rb.mass);
         }
 
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
@@ -1033,6 +1097,12 @@ struct PhysicsWorld::Impl
         outEntry.isTrigger = isTrigger;
         outEntry.lastWorldPos = worldPos;
         outEntry.lastWorldRot = worldRot;
+        outEntry.mass = std::max(0.001f, rb.mass);
+        outEntry.baseGravityFactor = rb.useGravity ? rb.gravityScale : 0.0f;
+        outEntry.baseLinearDamping = rb.linearDamping;
+        outEntry.baseAngularDamping = rb.angularDamping;
+        outEntry.isTimeFrozen = false;
+        outEntry.lastTimeScale = 1.0f;
         outActivation = activation;
         return true;
     }
@@ -1139,9 +1209,9 @@ struct PhysicsWorld::Impl
             const glm::mat4 world = scene.WorldMatrix(obj->id);
             const glm::vec3 worldPos(world[3]);
             const glm::vec3 ws(
-                std::max(0.001f, glm::length(glm::vec3(world[0]))),
-                std::max(0.001f, glm::length(glm::vec3(world[1]))),
-                std::max(0.001f, glm::length(glm::vec3(world[2])))
+                std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[0]))),
+                std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[1]))),
+                std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[2])))
             );
             glm::mat3 rm(1.0f);
             rm[0] = glm::vec3(world[0]) / ws.x;
@@ -1152,7 +1222,7 @@ struct PhysicsWorld::Impl
 
             const bool movedInScene =
                 glm::length(worldPos - entry.lastWorldPos) > 1e-4f ||
-                std::abs(glm::dot(wRot, entry.lastWorldRot)) < 0.99999f;
+                std::abs(glm::dot(wRot, entry.lastWorldRot)) < ZealConstants::Physics::RotationDotThreshold;
             if (entry.bodyType == BodyType::Static || movedInScene)
             {
                 const glm::vec3 bodyPos = worldPos + wRot * (entry.colliderCenter * entry.worldScale);
@@ -1227,6 +1297,17 @@ void PhysicsWorld::Clear()
     
 }
 
+void PhysicsWorld::SetAssetManager(AssetManager* assets)
+{
+    impl->assetManager = assets;
+}
+
+void PhysicsWorld::SetContactHook(ContactHookFn hook, void* userData)
+{
+    impl->contactHook = hook;
+    impl->contactHookUserData = userData;
+}
+
 void PhysicsWorld::BuildFromScene(const Scene& scene, const std::filesystem::path& assetRoot)
 {
     impl->ClearBodies();
@@ -1276,6 +1357,82 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     impl->SyncSceneTopology(scene);
     JPH::BodyInterface& bodyInterface = impl->system.GetBodyInterface();
 
+    // Selective Time (v1.2 §12 / DEC02): synchronize per-body timeChannel * timeScale before commands & step
+    constexpr float kFreezeScaleThreshold = 0.02f;
+    for (auto& pair : impl->bodies)
+    {
+        BodyEntry& entry = pair.second;
+        if (entry.bodyType != BodyType::Dynamic) continue;
+        const GameObject* obj = scene.Find(entry.objectId);
+        if (!obj) continue;
+
+        const float s = std::max(0.0f, Time::EffectiveScale(obj->timeChannel, obj->timeScale));
+        if (s <= kFreezeScaleThreshold)
+        {
+            if (!entry.isTimeFrozen)
+            {
+                const float invPrev = (entry.lastTimeScale > kFreezeScaleThreshold) ? (1.0f / entry.lastTimeScale) : 1.0f;
+                const JPH::Vec3 jv = bodyInterface.GetLinearVelocity(entry.bodyId);
+                const JPH::Vec3 jw = bodyInterface.GetAngularVelocity(entry.bodyId);
+                entry.logicalLinearVel = glm::vec3(jv.GetX(), jv.GetY(), jv.GetZ()) * invPrev;
+                entry.logicalAngularVel = glm::vec3(jw.GetX(), jw.GetY(), jw.GetZ()) * invPrev;
+                bodyInterface.SetLinearAndAngularVelocity(entry.bodyId, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+                bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Kinematic, JPH::EActivation::DontActivate);
+                entry.isTimeFrozen = true;
+                entry.lastTimeScale = 0.0f;
+            }
+        }
+        else
+        {
+            if (entry.isTimeFrozen)
+            {
+                entry.isTimeFrozen = false;
+                bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Dynamic, JPH::EActivation::Activate);
+                entry.logicalLinearVel += entry.storedFrozenImpulse / std::max(0.001f, entry.mass);
+                entry.storedFrozenImpulse = glm::vec3(0.0f);
+
+                const glm::vec3 jv = entry.logicalLinearVel * s;
+                const glm::vec3 jw = entry.logicalAngularVel * s;
+                bodyInterface.SetLinearAndAngularVelocity(
+                    entry.bodyId, JPH::Vec3(jv.x, jv.y, jv.z), JPH::Vec3(jw.x, jw.y, jw.z));
+                bodyInterface.SetGravityFactor(entry.bodyId, entry.baseGravityFactor * s * s);
+                {
+                    JPH::BodyLockWrite lock(impl->system.GetBodyLockInterface(), entry.bodyId);
+                    if (lock.Succeeded() && lock.GetBody().GetMotionProperties())
+                    {
+                        lock.GetBody().GetMotionProperties()->SetLinearDamping(entry.baseLinearDamping * s);
+                        lock.GetBody().GetMotionProperties()->SetAngularDamping(entry.baseAngularDamping * s);
+                    }
+                }
+                entry.lastTimeScale = s;
+            }
+            else if (std::fabs(s - entry.lastTimeScale) > 1e-4f)
+            {
+                const float invPrev = (entry.lastTimeScale > kFreezeScaleThreshold) ? (1.0f / entry.lastTimeScale) : 1.0f;
+                const JPH::Vec3 curV = bodyInterface.GetLinearVelocity(entry.bodyId);
+                const JPH::Vec3 curW = bodyInterface.GetAngularVelocity(entry.bodyId);
+                entry.logicalLinearVel = glm::vec3(curV.GetX(), curV.GetY(), curV.GetZ()) * invPrev;
+                entry.logicalAngularVel = glm::vec3(curW.GetX(), curW.GetY(), curW.GetZ()) * invPrev;
+
+                const glm::vec3 jv = entry.logicalLinearVel * s;
+                const glm::vec3 jw = entry.logicalAngularVel * s;
+                bodyInterface.SetLinearAndAngularVelocity(
+                    entry.bodyId, JPH::Vec3(jv.x, jv.y, jv.z), JPH::Vec3(jw.x, jw.y, jw.z));
+                bodyInterface.SetGravityFactor(entry.bodyId, entry.baseGravityFactor * s * s);
+                {
+                    JPH::BodyLockWrite lock(impl->system.GetBodyLockInterface(), entry.bodyId);
+                    if (lock.Succeeded() && lock.GetBody().GetMotionProperties())
+                    {
+                        lock.GetBody().GetMotionProperties()->SetLinearDamping(entry.baseLinearDamping * s);
+                        lock.GetBody().GetMotionProperties()->SetAngularDamping(entry.baseAngularDamping * s);
+                    }
+                }
+                bodyInterface.ActivateBody(entry.bodyId);
+                entry.lastTimeScale = s;
+            }
+        }
+    }
+
     // Flush queued physics commands on the physics boundary before stepping Jolt
     for (std::size_t i = 0; i < impl->commandQueue.size(); i++)
     {
@@ -1286,30 +1443,49 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
             continue;
         }
 
-        const BodyEntry& entry = it->second;
+        BodyEntry& entry = it->second;
         const JPH::Vec3 v(cmd.value.x, cmd.value.y, cmd.value.z);
+        const float ts = entry.lastTimeScale;
 
         switch (cmd.kind)
         {
         case PhysicsCommandKind::AddForce:
             if (entry.bodyType == BodyType::Dynamic)
             {
-                bodyInterface.AddForce(entry.bodyId, v);
-                bodyInterface.ActivateBody(entry.bodyId);
+                if (entry.isTimeFrozen)
+                {
+                    entry.storedFrozenImpulse += glm::vec3(cmd.value.x, cmd.value.y, cmd.value.z) * fixedDeltaTime;
+                }
+                else
+                {
+                    bodyInterface.AddForce(entry.bodyId, v * (ts * ts));
+                    bodyInterface.ActivateBody(entry.bodyId);
+                }
             }
             break;
         case PhysicsCommandKind::AddImpulse:
             if (entry.bodyType == BodyType::Dynamic)
             {
-                bodyInterface.AddImpulse(entry.bodyId, v);
-                bodyInterface.ActivateBody(entry.bodyId);
+                if (entry.isTimeFrozen)
+                {
+                    entry.storedFrozenImpulse += glm::vec3(cmd.value.x, cmd.value.y, cmd.value.z);
+                }
+                else
+                {
+                    bodyInterface.AddImpulse(entry.bodyId, v * ts);
+                    bodyInterface.ActivateBody(entry.bodyId);
+                }
             }
             break;
         case PhysicsCommandKind::SetVelocity:
             if (entry.bodyType == BodyType::Dynamic)
             {
-                bodyInterface.SetLinearVelocity(entry.bodyId, v);
-                bodyInterface.ActivateBody(entry.bodyId);
+                entry.logicalLinearVel = glm::vec3(cmd.value.x, cmd.value.y, cmd.value.z);
+                if (!entry.isTimeFrozen)
+                {
+                    bodyInterface.SetLinearVelocity(entry.bodyId, v * ts);
+                    bodyInterface.ActivateBody(entry.bodyId);
+                }
             }
             break;
         case PhysicsCommandKind::MovePosition:
@@ -1386,13 +1562,22 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     for (auto& pair : impl->bodies)
     {
         BodyEntry& entry = pair.second;
-        if (entry.bodyType == BodyType::Static)
+        if (entry.bodyType == BodyType::Static || entry.isTimeFrozen)
         {
             continue;
         }
         if (scene.Find(entry.objectId) == nullptr)
         {
             continue;
+        }
+
+        if (entry.bodyType == BodyType::Dynamic && entry.lastTimeScale > kFreezeScaleThreshold)
+        {
+            const float invS = 1.0f / entry.lastTimeScale;
+            const JPH::Vec3 jv = bodyInterface.GetLinearVelocity(entry.bodyId);
+            const JPH::Vec3 jw = bodyInterface.GetAngularVelocity(entry.bodyId);
+            entry.logicalLinearVel = glm::vec3(jv.GetX(), jv.GetY(), jv.GetZ()) * invS;
+            entry.logicalAngularVel = glm::vec3(jw.GetX(), jw.GetY(), jw.GetZ()) * invS;
         }
 
         const JPH::RVec3 jPos = bodyInterface.GetPosition(entry.bodyId);
@@ -1419,6 +1604,24 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     {
         std::lock_guard<std::mutex> lock(impl->eventMutex);
         events.swap(impl->pendingEvents);
+    }
+
+    // Invoke optional internal contact hook (e.g. DestructionWorld automatic impact triggers)
+    if (impl->contactHook != nullptr && !events.empty())
+    {
+        for (const ContactEvent& ev : events)
+        {
+            if (ev.kind != ContactEventKind::CollisionEnter || ev.isTrigger) continue;
+            CollisionContact contactA{};
+            contactA.otherObjectId = ev.objectB;
+            contactA.point = ev.point;
+            contactA.normal = ev.normalAB * -1.0f;
+            contactA.penetrationDepth = ev.penetrationDepth;
+            contactA.impulse = ev.impulse;
+            contactA.relativeVelocity = ev.relativeVelocityAB;
+            contactA.isTrigger = false;
+            impl->contactHook(ev.objectA, ev.objectB, contactA, impl->contactHookUserData);
+        }
     }
 
     ScriptRunner* activeRunner = (runner != nullptr) ? runner : ScriptRunner::Active();
@@ -1627,6 +1830,64 @@ Vector3 PhysicsWorld::GetVelocity(uint32_t objectId) const
     }
     const JPH::Vec3 v = impl->system.GetBodyInterface().GetLinearVelocity(it->second.bodyId);
     return Vector3(v.GetX(), v.GetY(), v.GetZ());
+}
+
+Vector3 PhysicsWorld::GetLogicalVelocity(uint32_t objectId) const
+{
+    const auto it = impl->bodies.find(objectId);
+    if (it == impl->bodies.end())
+    {
+        return {};
+    }
+    if (it->second.isTimeFrozen || it->second.lastTimeScale != 1.0f)
+    {
+        return Vector3(it->second.logicalLinearVel.x, it->second.logicalLinearVel.y, it->second.logicalLinearVel.z);
+    }
+    const JPH::Vec3 v = impl->system.GetBodyInterface().GetLinearVelocity(it->second.bodyId);
+    return Vector3(v.GetX(), v.GetY(), v.GetZ());
+}
+
+bool PhysicsWorld::IsTimeFrozen(uint32_t objectId) const
+{
+    const auto it = impl->bodies.find(objectId);
+    return (it != impl->bodies.end()) && it->second.isTimeFrozen;
+}
+
+void PhysicsWorld::SetBodyMotionType(uint32_t objectId, BodyType type)
+{
+    const auto it = impl->bodies.find(objectId);
+    if (it == impl->bodies.end()) return;
+    BodyEntry& entry = it->second;
+    if (entry.bodyType == type) return;
+
+    if (type != BodyType::Static)
+    {
+        JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(), entry.bodyId);
+        if (!lock.Succeeded() || lock.GetBody().GetMotionPropertiesUnchecked() == nullptr)
+        {
+            return; // Pure static collider without MotionProperties cannot become Dynamic/Kinematic
+        }
+    }
+
+    entry.bodyType = type;
+
+    JPH::BodyInterface& bodyInterface = impl->system.GetBodyInterface();
+    if (type == BodyType::Dynamic)
+    {
+        bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Dynamic, JPH::EActivation::Activate);
+        bodyInterface.SetObjectLayer(entry.bodyId, kLayerMoving);
+    }
+    else if (type == BodyType::Kinematic)
+    {
+        bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Kinematic, JPH::EActivation::Activate);
+        bodyInterface.SetObjectLayer(entry.bodyId, kLayerMoving);
+    }
+    else
+    {
+        bodyInterface.SetLinearAndAngularVelocity(entry.bodyId, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+        bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Static, JPH::EActivation::DontActivate);
+        bodyInterface.SetObjectLayer(entry.bodyId, kLayerNonMoving);
+    }
 }
 
 bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, float maxDistance,
@@ -1869,7 +2130,7 @@ std::size_t PhysicsWorld::RaycastAllNonAlloc(const Vector3& origin, const Vector
 bool PhysicsWorld::SphereCast(const Vector3& origin, float radius, const Vector3& direction, float maxDistance,
     RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers) const
 {
-    if (!std::isfinite(radius) || radius <= 0.001f) return false;
+    if (!std::isfinite(radius) || radius <= ZealConstants::Physics::MinQueryRadius) return false;
     const JPH::SphereShape shape(radius);
     const JPH::RMat44 start = JPH::RMat44::sTranslation(JPH::RVec3(origin.x, origin.y, origin.z));
     return CastShapeClosest(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
@@ -1880,7 +2141,7 @@ bool PhysicsWorld::CapsuleCast(const Vector3& point1, const Vector3& point2, flo
     const Vector3& direction, float maxDistance, RaycastHit& outHit,
     std::uint32_t layerMask, bool ignoreTriggers) const
 {
-    if (!std::isfinite(radius) || radius <= 0.001f) return false;
+    if (!std::isfinite(radius) || radius <= ZealConstants::Physics::MinQueryRadius) return false;
     const glm::vec3 p1(point1.x, point1.y, point1.z);
     const glm::vec3 p2(point2.x, point2.y, point2.z);
     const glm::vec3 seg = p2 - p1;
@@ -1915,9 +2176,9 @@ bool PhysicsWorld::BoxCast(const Vector3& center, const Vector3& halfExtents, co
     const Vector3& direction, float maxDistance, RaycastHit& outHit,
     std::uint32_t layerMask, bool ignoreTriggers) const
 {
-    const float hx = std::max(0.005f, std::fabs(halfExtents.x));
-    const float hy = std::max(0.005f, std::fabs(halfExtents.y));
-    const float hz = std::max(0.005f, std::fabs(halfExtents.z));
+    const float hx = std::max(ZealConstants::Physics::MinHalfExtent, std::fabs(halfExtents.x));
+    const float hy = std::max(ZealConstants::Physics::MinHalfExtent, std::fabs(halfExtents.y));
+    const float hz = std::max(ZealConstants::Physics::MinHalfExtent, std::fabs(halfExtents.z));
     const JPH::BoxShape shape(JPH::Vec3(hx, hy, hz), std::min({ hx, hy, hz, 0.05f }) * 0.5f);
     const glm::quat q = glm::normalize(glm::quat(orientation.w, orientation.x, orientation.y, orientation.z));
     const JPH::RMat44 start = JPH::RMat44::sRotationTranslation(
@@ -1929,7 +2190,7 @@ bool PhysicsWorld::BoxCast(const Vector3& center, const Vector3& halfExtents, co
 std::size_t PhysicsWorld::OverlapSphereNonAlloc(const Vector3& center, float radius,
     uint32_t* outObjectIds, std::size_t maxResults, std::uint32_t layerMask, bool ignoreTriggers) const
 {
-    if (!std::isfinite(radius) || radius <= 0.001f) return 0;
+    if (!std::isfinite(radius) || radius <= ZealConstants::Physics::MinQueryRadius) return 0;
     const JPH::SphereShape shape(radius);
     const JPH::RMat44 xform = JPH::RMat44::sTranslation(JPH::RVec3(center.x, center.y, center.z));
     return OverlapShapeNonAllocImpl(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
@@ -1939,9 +2200,9 @@ std::size_t PhysicsWorld::OverlapSphereNonAlloc(const Vector3& center, float rad
 std::size_t PhysicsWorld::OverlapBoxNonAlloc(const Vector3& center, const Vector3& halfExtents, const Quaternion& orientation,
     uint32_t* outObjectIds, std::size_t maxResults, std::uint32_t layerMask, bool ignoreTriggers) const
 {
-    const float hx = std::max(0.005f, std::fabs(halfExtents.x));
-    const float hy = std::max(0.005f, std::fabs(halfExtents.y));
-    const float hz = std::max(0.005f, std::fabs(halfExtents.z));
+    const float hx = std::max(ZealConstants::Physics::MinHalfExtent, std::fabs(halfExtents.x));
+    const float hy = std::max(ZealConstants::Physics::MinHalfExtent, std::fabs(halfExtents.y));
+    const float hz = std::max(ZealConstants::Physics::MinHalfExtent, std::fabs(halfExtents.z));
     const JPH::BoxShape shape(JPH::Vec3(hx, hy, hz), std::min({ hx, hy, hz, 0.05f }) * 0.5f);
     const glm::quat q = glm::normalize(glm::quat(orientation.w, orientation.x, orientation.y, orientation.z));
     const JPH::RMat44 xform = JPH::RMat44::sRotationTranslation(
@@ -1991,6 +2252,16 @@ Vector3 Physics::GetVelocity(uint32_t objectId)
     return (g_activeWorld != nullptr) ? g_activeWorld->GetVelocity(objectId) : Vector3{};
 }
 
+Vector3 Physics::GetLogicalVelocity(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetLogicalVelocity(objectId) : Vector3{};
+}
+
+bool Physics::IsTimeFrozen(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) && g_activeWorld->IsTimeFrozen(objectId);
+}
+
 void Physics::MovePosition(uint32_t objectId, const Vector3& position)
 {
     if (g_activeWorld != nullptr)
@@ -2009,7 +2280,7 @@ void Physics::SetGravity(const Vector3& gravity)
 
 Vector3 Physics::GetGravity()
 {
-    return (g_activeWorld != nullptr) ? g_activeWorld->GetGravity() : Vector3(0.0f, -9.81f, 0.0f);
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetGravity() : Vector3(0.0f, -ZealConstants::Physics::GravityMagnitude, 0.0f);
 }
 
 void Physics::BreakJoint(uint32_t objectId)

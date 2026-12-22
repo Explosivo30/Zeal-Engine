@@ -1,4 +1,5 @@
 #pragma once
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "../EngineRuntimeZeal/Platform.h"
 #include <imgui.h>
 #include <json.hpp>
@@ -32,13 +33,13 @@ struct EditorPreferences {
     ThemePreset themePreset = ThemePreset::Crimson;
     ImVec4 accent{0.82f, 0.10f, 0.19f, 1.0f}; // Zeal signature crimson (#D11A30)
     float surfaceLift = 0.0f;                 // -0.025 .. +0.055 background brightness adjustment
-    float rounding = 5.0f;                    // 2 .. 8 px
-    float thumbnailSize = 96.0f;              // 64 .. 160 px
+    float rounding = ZealConstants::Editor::Preferences::DefaultRounding;                    // 2 .. 8 px
+    float thumbnailSize = ZealConstants::Editor::Preferences::DefaultThumbnailSize;              // 64 .. 160 px
     std::string externalCodeEditor;           // Optional custom code editor executable path (UTF-8)
     bool playModeTintEnabled = true;
     ImVec4 playModeTint{0.14f, 0.36f, 0.24f, 1.0f};
     bool autosaveEnabled = true;
-    int autosaveIntervalMinutes = 5;
+    int autosaveIntervalMinutes = ZealConstants::Editor::Preferences::DefaultAutosaveIntervalMinutes;
     bool consoleClearOnPlay = false;
     bool consoleCollapse = false;
     bool assetListView = false;

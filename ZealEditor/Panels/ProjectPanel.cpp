@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "../AssetOperations.h"
 #include "EditorPanel.h"
@@ -93,7 +94,7 @@ void Editor::DrawProjectPanel(bool* pOpen) {
             draw->AddText({rowMin.x + 28.0f, cy - textSz.y * 0.5f},
                           ImGui::GetColorU32(active ? ImVec4{1, 1, 1, 1} : pal.textPrimary), label);
 
-            char countBuf[16];
+            char countBuf[ZealConstants::Buffers::ProjectPanel::CountBufCapacity];
             std::snprintf(countBuf, sizeof(countBuf), "%d", counts[i]);
             const ImVec2 cntSz = ImGui::CalcTextSize(countBuf);
             draw->AddText({rowMin.x + rowW - cntSz.x - 7.0f, cy - cntSz.y * 0.5f},
@@ -201,7 +202,7 @@ void Editor::DrawProjectPanel(bool* pOpen) {
             ImGui::TextColored(pal.textMuted, "%s", TR("Size:", "Tam:"));
             ImGui::SameLine(0.0f, 4.0f);
             ImGui::SetNextItemWidth(104.0f);
-            if (ImGui::SliderFloat("##ThumbSize", &prefs.thumbnailSize, 68.0f, 156.0f, "%.0f px")) {
+            if (ImGui::SliderFloat("##ThumbSize", &prefs.thumbnailSize, ZealConstants::Editor::ProjectPanel::MinThumbSize, ZealConstants::Editor::ProjectPanel::MaxThumbSize, "%.0f px")) {
                 prefs.Save();
             }
         }

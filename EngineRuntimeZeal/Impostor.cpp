@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Impostor.h"
 #include "Platform.h"
 
@@ -157,7 +158,7 @@ std::string ImpostorStemForMesh(const std::string& meshKey)
 
     const std::filesystem::path p(meshKey);
     const std::string stem = SanitizeImpostorToken(p.stem().string());
-    char hashBuf[16]{};
+    char hashBuf[ZealConstants::Buffers::Impostor::HashBufCapacity]{};
     std::snprintf(hashBuf, sizeof(hashBuf), "%08x", Fnv1aHash(meshKey));
     return stem + "_" + hashBuf;
 }

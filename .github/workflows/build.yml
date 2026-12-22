@@ -25,6 +25,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path Templates/win-x64 | Out-Null
           Copy-Item build/win64/bin/Release/ZealPlayer.exe Templates/win-x64/
           Copy-Item build/win64/bin/Release/EngineRuntimeZeal.dll Templates/win-x64/
+          Copy-Item build/win64/bin/Release/NVIDIA-Blast-LICENSE.txt Templates/win-x64/
           Copy-Item build/win64/bin/Release/glew32.dll Templates/win-x64/
 
       - name: Upload Windows x64 Template
@@ -67,6 +68,7 @@ jobs:
           mkdir -p Templates/linux-x64
           cp build/linux64/bin/ZealPlayer Templates/linux-x64/
           cp build/linux64/bin/libEngineRuntimeZeal.so Templates/linux-x64/
+          cp build/linux64/bin/NVIDIA-Blast-LICENSE.txt Templates/linux-x64/
           chmod +x Templates/linux-x64/ZealPlayer
 
       - name: Upload Linux x64 Template

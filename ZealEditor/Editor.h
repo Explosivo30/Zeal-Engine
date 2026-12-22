@@ -1,4 +1,5 @@
 #pragma once
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "Renderer.h"
 #include "Component.h"
 #include "ViewportInput.h"
@@ -18,6 +19,7 @@
 #include "ToastManager.h"
 #include "Panels/BuildGameDialog.h"
 #include "Panels/EditorPanel.h"
+#include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Audio.h"
@@ -95,7 +97,7 @@ public:
     bool SaveObjectAsPrefab(uint32_t objectId);
     void DropSelectionToGround();
     void ImportDroppedFiles(const std::vector<std::filesystem::path>& paths);
-    void Notify(const std::string& text, ToastKind kind = ToastKind::Info, float duration = 3.0f);
+    void Notify(const std::string& text, ToastKind kind = ToastKind::Info, float duration = ZealConstants::Editor::ToastSeconds);
     std::string WindowTitle() const;
     bool IsDirty() const { return dirty; }
     void SelectAssetForInspector(const std::string& key);
@@ -168,12 +170,12 @@ private:
     ToastManager toasts;
     BuildGameDialog buildGameDialog;
     bool commandPaletteOpen = false;
-    char commandPaletteFilter[128]{};
+    char commandPaletteFilter[ZealConstants::Buffers::Editor::CommandPaletteFilterCapacity]{};
     bool inspectorLocked = false;
     uint32_t inspectorLockedId = 0;
     std::string inspectedAssetKey;
     uint32_t hierarchyRenamingId = 0;
-    char hierarchyRenameBuf[128]{};
+    char hierarchyRenameBuf[ZealConstants::Buffers::Editor::HierarchyRenameBufCapacity]{};
     bool hierarchyRenameFocus = false;
     bool hierarchyScrollToActive = false;
     uint32_t hierarchyLastClickedId = 0;
@@ -182,14 +184,14 @@ private:
     ImVec2 marqueeEnd{};
     float cameraSpeedHudTimer = 0.0f;
     float autosaveTimer = 0.0f;
-    char consoleSearch[128]{};
+    char consoleSearch[ZealConstants::Buffers::Editor::ConsoleSearchCapacity]{};
     std::string projectRenamingKey;
-    char projectRenameBuf[128]{};
+    char projectRenameBuf[ZealConstants::Buffers::Editor::ProjectRenameBufCapacity]{};
     bool projectRenameFocus = false;
     std::string projectDeleteKey;
     bool projectDeleteModal = false;
     int projectCreateKind = 0; // 1=Folder, 2=Material, 3=Script, 4=Scene
-    char projectCreateBuf[128]{};
+    char projectCreateBuf[ZealConstants::Buffers::Editor::ProjectCreateBufCapacity]{};
     bool projectCreateModal = false;
     std::optional<PendingSnapshot> pendingSnapshot;
     Scene playScene;
@@ -207,6 +209,7 @@ private:
   
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
+    DestructionWorld destructionWorld;
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;
@@ -228,7 +231,7 @@ private:
     InputState scriptInput;
     GlfwInputReader inputReader;
     bool scriptCursorLocked = false;
-    char newScriptName[64]{};
+    char newScriptName[ZealConstants::Buffers::Editor::NewScriptNameCapacity]{};
     EditorCamera editCamera;
     bool playing = false, paused = false, stepOneFrame = false;
     bool interactiveLoading=false,preloadNeeded=false,loadCancelled=false;
@@ -246,12 +249,12 @@ private:
     std::filesystem::path pendingProjectFolder;
     void RequestNewProject(const std::filesystem::path& folder);
     bool projectChangeApproved = false;
-    char sceneName[128]="Principal";
-    char prefabName[128]="MyPrefab";
-    char hierarchyFilter[128] = {};
-    char filter[128]="";
-    char addComponentFilter[64]{};
-    char assetPickerFilter[64]{};
+    char sceneName[ZealConstants::Buffers::Editor::SceneNameCapacity]="Principal";
+    char prefabName[ZealConstants::Buffers::Editor::PrefabNameCapacity]="MyPrefab";
+    char hierarchyFilter[ZealConstants::Buffers::Editor::HierarchyFilterCapacity] = {};
+    char filter[ZealConstants::Buffers::Editor::FilterCapacity]="";
+    char addComponentFilter[ZealConstants::Buffers::Editor::AddComponentFilterCapacity]{};
+    char assetPickerFilter[ZealConstants::Buffers::Editor::AssetPickerFilterCapacity]{};
     bool dirty=false,snap=false,local=false,resetLayout=false,gizmoWasUsing=false,navigating=false,showColliders=true;
     int uiDragHandle = -1; // -1=none, 0=move, 1..8=TL,T,TR,R,BR,B,BL,L
     uint32_t uiDragObjectId = 0;
@@ -283,16 +286,16 @@ private:
     CollabServer collabServer;
     CollabPeerBridge peerBridge;
     CollabPeerSettings peerSettings;
-    char collabUserName[48] = "User";
+    char collabUserName[ZealConstants::Buffers::Editor::CollabUserNameCapacity] = "User";
     //Buffer for IMGUI::InputText needs a fixed array
-    char collabHost[64] = "127.0.0.1";
-    char collabJoinCode[64]{};
-    char peerSignalHost[128] = "0.peerjs.com";
-    char peerSignalPath[64] = "/";
-    char peerStunUrl[128] = "stun:stun.l.google.com:19302";
-    char peerTurnUrl[256]{};
-    char peerTurnUser[128]{};
-    char peerTurnCred[128]{};
+    char collabHost[ZealConstants::Buffers::Editor::CollabHostCapacity] = "127.0.0.1";
+    char collabJoinCode[ZealConstants::Buffers::Editor::CollabJoinCodeCapacity]{};
+    char peerSignalHost[ZealConstants::Buffers::Editor::PeerSignalHostCapacity] = "0.peerjs.com";
+    char peerSignalPath[ZealConstants::Buffers::Editor::PeerSignalPathCapacity] = "/";
+    char peerStunUrl[ZealConstants::Buffers::Editor::PeerStunUrlCapacity] = "stun:stun.l.google.com:19302";
+    char peerTurnUrl[ZealConstants::Buffers::Editor::PeerTurnUrlCapacity]{};
+    char peerTurnUser[ZealConstants::Buffers::Editor::PeerTurnUserCapacity]{};
+    char peerTurnCred[ZealConstants::Buffers::Editor::PeerTurnCredCapacity]{};
     int collabMode = 0; // 0 = IP / VPN, 1 = Session Code (PeerJS)
     bool showPeerAdvanced = false;
     bool showCollabCameras = true;
@@ -306,7 +309,7 @@ private:
     glm::vec3 lastPresencePtrPos{0.0f};
     std::string collabError;
     //TCP port InputInt (9876 default, matching EZ Scene Collab)
-    int collabPort = 9876;
+    int collabPort = ZealConstants::Collaboration::DefaultCollabPort;
     ImGuizmo::OPERATION operation=ImGuizmo::TRANSLATE;
     ImVec2 sceneOrigin{},sceneSize{};
     void Demo();
@@ -342,6 +345,7 @@ private:
     void ColliderInspector(GameObject& object);
     void RigidBodyInspector(GameObject& object);
     void JointInspector(GameObject& object);
+    void DestructibleInspector(GameObject& object);
     void SkinnedMeshInspector(GameObject& object);
     void MaterialsInspector(GameObject& object);
     void AnimatorInspector(GameObject& object);

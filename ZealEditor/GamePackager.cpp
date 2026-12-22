@@ -1,4 +1,5 @@
 #include "GamePackager.h"
+#include <NvBlastNotice.h>
 #include "LiveScripts.h"
 #include "../EngineRuntimeZeal/Platform.h"
 
@@ -122,7 +123,8 @@ std::string BuildThirdPartyNotices(const Zeal::ZealApp& app) {
         << "   https://github.com/recastnavigation/recastnavigation\n\n"
         << "10. nlohmann/json — MIT License\n"
         << "    Copyright (c) 2013-2024 Niels Lohmann\n"
-        << "    https://github.com/nlohmann/json\n";
+        << "    https://github.com/nlohmann/json\n\n"
+        << "11. NVIDIA Blast Authoring — BSD 3-Clause\n" << kBlastNotice;
     return out.str();
 }
 

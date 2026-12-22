@@ -50,6 +50,7 @@
 #include <vector>
 
 void RunPhysicsTests(const std::filesystem::path& tempRoot);
+void RunDestructionTests(const std::filesystem::path& tempRoot);
 void RunUITests(const std::filesystem::path& tempRoot);
 void RunCollabTests();
 void RunPrefabTests(const std::filesystem::path& tempRoot);
@@ -2153,7 +2154,8 @@ int main() {
         {"GPU-Driven Culling (std430 Layouts, Frustum Planes & Hi-Z Projection)", [&] { RunGpuCullingTests(); }},
         {"Render v2 (Clustered Forward+, BC1/BC5/BC7 KTX2 & Atmospheric Fog)", [&] { RunRenderV2Tests(tempRoot / "render_v2"); }},
         {"ZealPlayer & Build Game (ZealBoot/ZealApp/BuildSpec, Packager & Notices)", [&] { RunPlayerBuildTests(tempRoot / "player_build"); }},
-        {"Steam Survival (CrashHandler/zeal.log, Video/Remap, Localization & PlatformServices)", [&] { RunSurvivalTests(tempRoot / "survival"); }}
+        {"Steam Survival (CrashHandler/zeal.log, Video/Remap, Localization & PlatformServices)", [&] { RunSurvivalTests(tempRoot / "survival"); }},
+        {"v1.2 Voronoi Destruction (Support Graph, Atomic Swap, DEC03) & Selective Time Physics (DEC02/PR07)", [&] { RunDestructionTests(tempRoot / "destruction"); }}
     };
 
     int passed = 0;

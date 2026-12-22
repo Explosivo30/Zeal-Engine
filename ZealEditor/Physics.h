@@ -1,4 +1,5 @@
 #pragma once
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "Scene.h"
 #include <filesystem>
 #include <memory>
@@ -9,7 +10,7 @@ struct PhysicsBuildProgress {
 };
 struct PlayerInput {
     glm::vec2 move{0.f};
-    float yaw=-90.f;
+    float yaw = ZealConstants::Editor::PlayerInput::DefaultYaw;
     bool jumpPressed=false,crouch=false,walk=false;
 };
 class PlayerController {

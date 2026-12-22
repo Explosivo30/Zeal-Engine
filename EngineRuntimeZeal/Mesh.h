@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "Model.h"
 #include "RHI.h"
@@ -50,7 +51,7 @@ struct MeshAsset
     glm::vec3 boundsMin{ -0.5f };
     glm::vec3 boundsMax{ 0.5f };
     glm::vec3 boundsCenter{ 0.0f };
-    float boundsRadius = 0.866f;
+    float boundsRadius = ZealConstants::MeshAsset::DefaultBoundsRadius;
 };
 
 // Computes AABB and bounding sphere from vertices
@@ -108,7 +109,7 @@ private:
     glm::vec3 boundsMin{ -0.5f };
     glm::vec3 boundsMax{ 0.5f };
     glm::vec3 boundsCenter{ 0.0f };
-    float boundsRadius = 0.866f;
+    float boundsRadius = ZealConstants::GpuMesh::DefaultBoundsRadius;
 };
 
 // Result of camera-based LOD selection 

@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char kBlastNotice[] = R"blast(@ZEAL_BLAST_NOTICE@)blast";

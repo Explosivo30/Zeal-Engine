@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "EditorPreferences.h"
 
 #include <imgui.h>
@@ -94,8 +95,8 @@ private:
     struct Entry {
         std::string text;
         ToastKind kind = ToastKind::Info;
-        float remaining = 3.0f;
-        float duration = 3.0f;
+        float remaining = ZealConstants::Editor::ToastSeconds;
+        float duration = ZealConstants::Editor::ToastSeconds;
     };
 
     std::vector<Entry> items;

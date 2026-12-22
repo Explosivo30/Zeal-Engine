@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "Vector2.h"
 #include "Vector3.h"
@@ -22,9 +23,9 @@ enum class WindowMode : int {
 };
 
 struct DisplayResolution {
-    int width = 1280;
-    int height = 720;
-    int refreshRate = 60;
+    int width = ZealConstants::Display::HdWidth;
+    int height = ZealConstants::Display::HdHeight;
+    int refreshRate = ZealConstants::Display::DefaultRefreshHz;
 };
 
 using VideoSettingsHandler = void (*)(const struct GameSettings& settings, void* userData);
@@ -34,21 +35,21 @@ using SaveValue = std::variant<int, float, bool, std::string, Vector2, Vector3>;
 
 // Portable user settings persisted independently from save slots
 struct GameSettings {
-    int windowWidth = 1920;
-    int windowHeight = 1080;
+    int windowWidth = ZealConstants::Display::FullHdWidth;
+    int windowHeight = ZealConstants::Display::FullHdHeight;
     WindowMode windowMode = WindowMode::Windowed;
     bool fullscreen = false;
     bool vsync = true;
-    float fov = 60.0f;
-    int qualityPreset = 2; // 0 Low, 1 Medium, 2 High, 3 Ultra
+    float fov = ZealConstants::GameSettings::DefaultFov;
+    int qualityPreset = ZealConstants::GameSettings::DefaultQualityPreset; // 0 Low, 1 Medium, 2 High, 3 Ultra
     float renderScale = 1.0f;
 
     float masterVolume = 1.0f;
     float sfxVolume = 1.0f;
-    float musicVolume = 0.8f;
+    float musicVolume = ZealConstants::GameSettings::DefaultMusicVolume;
     float voiceVolume = 1.0f;
 
-    float mouseSensitivity = 0.16f;
+    float mouseSensitivity = ZealConstants::GameSettings::DefaultMouseSensitivity;
     bool invertY = false;
     std::string language = "en";
     std::map<std::string, std::string> keyBindings;

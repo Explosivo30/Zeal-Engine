@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "BlastSteel",
+  "shader": "StandardPBR",
+  "albedoColor": [0.48, 0.66, 0.82, 1.0],
+  "metallic": 0.58,
+  "roughness": 0.32,
+  "rimColor": [0.68, 0.88, 1.0],
+  "rimStrength": 0.35
+}

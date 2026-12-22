@@ -1,0 +1,1379 @@
+{
+  "dayNight": {
+    "angle": 0.0,
+    "duration": 60.0,
+    "enabled": false,
+    "moon": 0,
+    "moonVisual": 0,
+    "radius": 40.0,
+    "sun": 0,
+    "sunVisual": 0
+  },
+  "editorView": {
+    "camera": {
+      "far": 500.0,
+      "fov": 50.0,
+      "near": 0.10000000149011612,
+      "pitch": -11.5,
+      "position": [
+        0.5,
+        4.400000095367432,
+        14.800000190734863
+      ],
+      "yaw": -90.0
+    },
+    "highlightSelection": true,
+    "showGrid": true,
+    "showHelpers": true
+  },
+  "format": "zeal-scene",
+  "lighting": {
+    "ambientColor": [
+      0.8500000238418579,
+      0.9100000262260437,
+      1.0
+    ],
+    "ambientIntensity": 0.23999999463558197,
+    "background": [
+      0.10000000149011612,
+      0.14000000059604645,
+      0.2199999988079071
+    ],
+    "fog": {
+      "baseHeight": 0.0,
+      "color": [
+        0.6000000238418579,
+        0.699999988079071,
+        0.8399999737739563
+      ],
+      "density": 0.014000000432133675,
+      "enabled": false,
+      "heightFalloff": 0.07999999821186066,
+      "maxOpacity": 0.9200000166893005,
+      "skyFogBlend": 0.6499999761581421,
+      "startDistance": 12.0,
+      "sunScatterColor": [
+        1.0,
+        0.8799999952316284,
+        0.6800000071525574
+      ],
+      "sunScatterIntensity": 0.44999998807907104
+    },
+    "mode": "editor",
+    "position": [
+      0.3499999940395355,
+      0.8500000238418579,
+      0.550000011920929
+    ]
+  },
+  "objects": [
+    {
+      "alphaCutoff": 0.0,
+      "camera": {
+        "enabled": true,
+        "far": 500.0,
+        "focalLengthMm": 35.0,
+        "fov": 50.0,
+        "main": true,
+        "moveSpeed": 8.0,
+        "near": 0.10000000149011612,
+        "sensorHeightMm": 24.0,
+        "usePhysicalLens": false
+      },
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 1,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "MainCamera",
+      "parent": 0,
+      "tag": "MainCamera",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.5,
+          4.400000095367432,
+          14.800000190734863
+        ],
+        "rotation": [
+          -11.5,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        0.9599999785423279,
+        0.8999999761581421,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 2,
+      "includeInNavMesh": true,
+      "light": {
+        "color": [
+          1.0,
+          0.9599999785423279,
+          0.8999999761581421
+        ],
+        "enabled": true,
+        "followCamera": false,
+        "innerAngle": 18.0,
+        "intensity": 2.4000000953674316,
+        "outerAngle": 28.0,
+        "range": 40.0,
+        "type": "directional"
+      },
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "SunLight",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          6.0,
+          12.0,
+          10.0
+        ],
+        "rotation": [
+          -48.0,
+          32.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.20000000298023224,
+        0.23000000417232513,
+        0.27000001072883606,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 3,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Floor",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          -0.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          42.0,
+          1.0,
+          42.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.14000000059604645,
+        0.17000000178813934,
+        0.2199999988079071,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 4,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "BackWall",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          1.0,
+          3.0,
+          -7.5
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          34.0,
+          6.0,
+          0.5
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.7799999713897705,
+        0.2199999988079071,
+        0.1599999964237213,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 5,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Pad_1_WallRim",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -6.5,
+          0.009999999776482582,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          4.400000095367432,
+          0.019999999552965164,
+          2.200000047683716
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.8799999952316284,
+        0.5600000023841858,
+        0.1599999964237213,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 6,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Pad_2_Pillar",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -1.600000023841858,
+          0.009999999776482582,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          2.799999952316284,
+          0.019999999552965164,
+          2.799999952316284
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.18000000715255737,
+        0.7200000286102295,
+        0.8799999952316284,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 7,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Pad_3_TimeFreeze",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          3.200000047683716,
+          0.009999999776482582,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          3.200000047683716,
+          0.019999999552965164,
+          3.200000047683716
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.699999988079071,
+        0.2800000011920929,
+        0.8199999928474426,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 8,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Pad_4_SlowMo",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          8.600000381469727,
+          0.009999999776482582,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          5.800000190734863,
+          0.019999999552965164,
+          2.799999952316284
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.44999998807907104,
+        0.8500000238418579,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 9,
+      "includeInNavMesh": true,
+      "light": {
+        "color": [
+          0.3499999940395355,
+          0.8799999952316284,
+          1.0
+        ],
+        "enabled": true,
+        "followCamera": false,
+        "innerAngle": 18.0,
+        "intensity": 6.5,
+        "outerAngle": 28.0,
+        "range": 10.0,
+        "type": "point"
+      },
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "AccentLight_Effects",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          3.200000047683716,
+          4.199999809265137,
+          2.200000047683716
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.6800000071525574,
+        0.7200000286102295,
+        0.7599999904632568,
+        1.0
+      ],
+      "destructible": {
+        "anchor": 7,
+        "bakedAsset": "",
+        "chunks": 28,
+        "colliderShrink": 0.9900000095367432,
+        "density": 80.0,
+        "enabled": true,
+        "forceMultiplier": 1.0,
+        "fractureToughness": 0.0,
+        "impactThreshold": 5.0,
+        "inheritTimeScale": true,
+        "insideMaterial": "Assets/Materials/Temp_v1_2_CoreRed.zealmat",
+        "internalStrength": 40.0,
+        "maxActiveDebris": 128,
+        "maxTimerDestruction": 18.0,
+        "outsideMaterial": "Assets/Materials/Temp_v1_2_Concrete.zealmat",
+        "seed": 101
+      },
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 10,
+      "includeInNavMesh": true,
+      "materials": [
+        "Assets/Materials/Temp_v1_2_Concrete.zealmat"
+      ],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Wall_AnchoredRim",
+      "parent": 0,
+      "scripts": [
+        "Temp_v1_2_DestructionListener"
+      ],
+      "tag": "Destructible",
+      "texture": "",
+      "transform": {
+        "position": [
+          -6.5,
+          2.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          3.5999999046325684,
+          4.0,
+          0.550000011920929
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.7599999904632568,
+        0.6899999976158142,
+        0.5799999833106995,
+        1.0
+      ],
+      "destructible": {
+        "anchor": 4,
+        "bakedAsset": "",
+        "chunks": 24,
+        "colliderShrink": 0.9900000095367432,
+        "density": 90.0,
+        "enabled": true,
+        "forceMultiplier": 1.0,
+        "fractureToughness": 0.0,
+        "impactThreshold": 5.0,
+        "inheritTimeScale": true,
+        "insideMaterial": "Assets/Materials/Temp_v1_2_CoreAmber.zealmat",
+        "internalStrength": 35.0,
+        "maxActiveDebris": 128,
+        "maxTimerDestruction": 18.0,
+        "outsideMaterial": "Assets/Materials/Temp_v1_2_Stone.zealmat",
+        "seed": 202
+      },
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 11,
+      "includeInNavMesh": true,
+      "materials": [
+        "Assets/Materials/Temp_v1_2_Stone.zealmat"
+      ],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Pillar_BaseCollapse",
+      "parent": 0,
+      "scripts": [
+        "Temp_v1_2_DestructionListener"
+      ],
+      "tag": "Destructible",
+      "texture": "",
+      "transform": {
+        "position": [
+          -1.600000023841858,
+          2.4000000953674316,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.5,
+          4.800000190734863,
+          1.5
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.20000000298023224,
+        0.7799999713897705,
+        0.9200000166893005,
+        1.0
+      ],
+      "destructible": {
+        "anchor": 0,
+        "bakedAsset": "",
+        "chunks": 22,
+        "colliderShrink": 0.9900000095367432,
+        "density": 50.0,
+        "enabled": true,
+        "forceMultiplier": 1.2000000476837158,
+        "fractureToughness": 0.0,
+        "impactThreshold": 2.0,
+        "inheritTimeScale": true,
+        "insideMaterial": "Assets/Materials/Temp_v1_2_CoreIce.zealmat",
+        "internalStrength": 0.0,
+        "maxActiveDebris": 128,
+        "maxTimerDestruction": 25.0,
+        "outsideMaterial": "Assets/Materials/Temp_v1_2_CyanGlass.zealmat",
+        "seed": 303
+      },
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 12,
+      "includeInNavMesh": true,
+      "materials": [
+        "Assets/Materials/Temp_v1_2_CyanGlass.zealmat"
+      ],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Block_FrozenExplosion",
+      "parent": 0,
+      "scripts": [
+        "Temp_v1_2_DestructionListener"
+      ],
+      "tag": "Destructible",
+      "texture": "",
+      "timeChannel": 3,
+      "transform": {
+        "position": [
+          3.200000047683716,
+          2.4000000953674316,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          18.0,
+          0.0
+        ],
+        "scale": [
+          2.0,
+          2.0,
+          2.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.7799999713897705,
+        0.30000001192092896,
+        0.8999999761581421,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 13,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "SlowMo_Box_1",
+      "parent": 0,
+      "rigidbody": {
+        "angularDamping": 0.05000000074505806,
+        "bodyType": "dynamic",
+        "continuousCollision": false,
+        "enabled": true,
+        "freezePosX": false,
+        "freezePosY": false,
+        "freezePosZ": false,
+        "freezeRotX": false,
+        "freezeRotY": false,
+        "freezeRotZ": false,
+        "friction": 0.550000011920929,
+        "gravityScale": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "mass": 2.0,
+        "restitution": 0.15000000596046448,
+        "useGravity": true
+      },
+      "tag": "",
+      "texture": "",
+      "timeChannel": 2,
+      "transform": {
+        "position": [
+          7.199999809265137,
+          0.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.9200000166893005,
+        0.41999998688697815,
+        0.8500000238418579,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 14,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "SlowMo_Box_2",
+      "parent": 0,
+      "rigidbody": {
+        "angularDamping": 0.05000000074505806,
+        "bodyType": "dynamic",
+        "continuousCollision": false,
+        "enabled": true,
+        "freezePosX": false,
+        "freezePosY": false,
+        "freezePosZ": false,
+        "freezeRotX": false,
+        "freezeRotY": false,
+        "freezeRotZ": false,
+        "friction": 0.550000011920929,
+        "gravityScale": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "mass": 2.0,
+        "restitution": 0.15000000596046448,
+        "useGravity": true
+      },
+      "tag": "",
+      "texture": "",
+      "timeChannel": 2,
+      "transform": {
+        "position": [
+          7.199999809265137,
+          1.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        1.0,
+        0.6200000047683716,
+        0.8600000143051147,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 15,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "SlowMo_Box_3",
+      "parent": 0,
+      "rigidbody": {
+        "angularDamping": 0.05000000074505806,
+        "bodyType": "dynamic",
+        "continuousCollision": false,
+        "enabled": true,
+        "freezePosX": false,
+        "freezePosY": false,
+        "freezePosZ": false,
+        "freezeRotX": false,
+        "freezeRotY": false,
+        "freezeRotZ": false,
+        "friction": 0.550000011920929,
+        "gravityScale": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "mass": 2.0,
+        "restitution": 0.15000000596046448,
+        "useGravity": true
+      },
+      "tag": "",
+      "texture": "",
+      "timeChannel": 2,
+      "transform": {
+        "position": [
+          7.199999809265137,
+          2.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.30000001192092896,
+        0.3400000035762787,
+        0.4000000059604645,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 16,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Striker_Shelf",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          10.800000190734863,
+          0.8500000238418579,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.2999999523162842,
+          0.10000000149011612,
+          1.2999999523162842
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 1.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "sphere",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.949999988079071,
+        0.2199999988079071,
+        0.2199999988079071,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.20000000298023224,
+      "id": 17,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Striker_NormalTime",
+      "parent": 0,
+      "rigidbody": {
+        "angularDamping": 0.03999999910593033,
+        "bodyType": "dynamic",
+        "continuousCollision": true,
+        "enabled": true,
+        "freezePosX": false,
+        "freezePosY": false,
+        "freezePosZ": false,
+        "freezeRotX": false,
+        "freezeRotY": false,
+        "freezeRotZ": false,
+        "friction": 0.44999998807907104,
+        "gravityScale": 1.0,
+        "linearDamping": 0.019999999552965164,
+        "mass": 6.0,
+        "restitution": 0.25,
+        "useGravity": true
+      },
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          10.800000190734863,
+          1.3300000429153442,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.8500000238418579,
+          0.8500000238418579,
+          0.8500000238418579
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 18,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "UI_DemoCanvas",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "uiCanvas": {
+        "blocksGameplayInput": false,
+        "enabled": true,
+        "matchWidthOrHeight": 0.5,
+        "referenceResolution": [
+          1920.0,
+          1080.0
+        ],
+        "scaleMode": "ScaleWithScreenSize",
+        "sortOrder": 10
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 19,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "UI_StatusPanel",
+      "parent": 18,
+      "rectTransform": {
+        "anchorMax": [
+          0.0,
+          0.0
+        ],
+        "anchorMin": [
+          0.0,
+          0.0
+        ],
+        "anchoredPosition": [
+          24.0,
+          24.0
+        ],
+        "pivot": [
+          0.0,
+          0.0
+        ],
+        "sizeDelta": [
+          490.0,
+          320.0
+        ]
+      },
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "uiImage": {
+        "borderColor": [
+          0.3499999940395355,
+          0.6499999761581421,
+          0.949999988079071,
+          0.550000011920929
+        ],
+        "borderWidth": 2.0,
+        "color": [
+          0.05999999865889549,
+          0.07999999821186066,
+          0.11999999731779099,
+          0.800000011920929
+        ],
+        "cornerRadius": 10.0,
+        "enabled": true,
+        "fillAmount": 1.0,
+        "fillMethod": "None",
+        "raycastTarget": false,
+        "texture": ""
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 20,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "UI_StatusText",
+      "parent": 19,
+      "rectTransform": {
+        "anchorMax": [
+          1.0,
+          1.0
+        ],
+        "anchorMin": [
+          0.0,
+          0.0
+        ],
+        "anchoredPosition": [
+          0.0,
+          0.0
+        ],
+        "pivot": [
+          0.5,
+          0.5
+        ],
+        "sizeDelta": [
+          -32.0,
+          -28.0
+        ]
+      },
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "uiText": {
+        "alignment": "Left",
+        "color": [
+          0.9200000166893005,
+          0.9599999785423279,
+          1.0,
+          1.0
+        ],
+        "enabled": true,
+        "fontAsset": "",
+        "fontSize": 20.0,
+        "text": "ZEAL v1.2 DEMO (Temp - safe to delete)\n[1] Punch Wall (Rim Anchored / 0 drift)\n[2] Blast Pillar Base (BFS Collapse)\n[3] Shatter Effects Block (PR07)\n[4] Launch 1.0x Striker vs Slow-Mo (DEC02)\n[5] Radial Explosion (All Stations)\n[F] Freeze Effects   [G] Cycle Effects\n[T] Cycle Enemies    [WASD/QE] Move Cam\n-------------------------------------\nPress Play to interact.",
+        "wordWrap": true
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 21,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "",
+      "meshVisible": false,
+      "name": "ShowcaseController",
+      "parent": 0,
+      "scriptFields": {
+        "Temp_v1_2_ShowcaseController": {
+          "camSpeed": {
+            "type": "float",
+            "value": 8.0
+          },
+          "camera": {
+            "type": "object",
+            "value": 1
+          },
+          "frozenBlock": {
+            "type": "object",
+            "value": 12
+          },
+          "pillar": {
+            "type": "object",
+            "value": 11
+          },
+          "statusText": {
+            "type": "object",
+            "value": 20
+          },
+          "striker": {
+            "type": "object",
+            "value": 17
+          },
+          "wall": {
+            "type": "object",
+            "value": 10
+          }
+        }
+      },
+      "scripts": [
+        "Temp_v1_2_ShowcaseController"
+      ],
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    }
+  ],
+  "version": 1
+}

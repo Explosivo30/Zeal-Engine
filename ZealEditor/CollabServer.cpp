@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "CollabServer.h"
 #include "CollabFrame.h"
 #include <asio.hpp>
@@ -29,7 +30,7 @@ struct CollabServer::Impl : public std::enable_shared_from_this<CollabServer::Im
 
         std::uint32_t PeerId() const { return peerId; }
         const std::string& Name() const { return peerName; }
-        void SetName(const std::string& n) { if (!n.empty()) peerName = n.substr(0, 48); }
+        void SetName(const std::string& n) { if (!n.empty()) peerName = n.substr(0, ZealConstants::Collaboration::MaxPeerNameLength); }
         double LastActivityTime() const { return lastActivityTime; }
         void Touch(double nowSeconds) { lastActivityTime = nowSeconds; }
 

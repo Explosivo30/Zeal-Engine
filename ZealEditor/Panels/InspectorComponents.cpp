@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "../ComponentInspectorDrawer.h"
 #include "EditorPanelHelpers.h"
@@ -103,6 +104,85 @@ void Editor::JointInspector(GameObject& object) {
         [this]() { history.BreakMergeChain(); },
         [](GameObject&, const std::string&) {},
         [](GameObject&) {},
+        [](GameObject&) {});
+}
+
+void Editor::DestructibleInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<DestructibleComponent>(
+        scene, object, &GameObject::destructible, "Destructible",
+        TR("Destructible (Voronoi)", "Destructible (Voronoi)"), RebelUI::Icon::Cube,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.destructible) return;
+            DestructibleComponent& ds = *obj.destructible;
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", TR("Anchor Faces", "Caras Ancladas"));
+            const std::string beforeJson = Scene::EncodeObjectJson(obj);
+            auto anchorBtn = [&](const char* label, std::uint32_t flag) {
+                bool on = (ds.anchor & flag) != 0u;
+                if (ImGui::Checkbox(label, &on)) {
+                    if (on) ds.anchor |= flag;
+                    else ds.anchor &= ~flag;
+                    const std::string afterJson = Scene::EncodeObjectJson(obj);
+                    if (afterJson != beforeJson) {
+                        std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                        deltas.push_back({ obj.id, beforeJson, afterJson });
+                        PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Edit Destructible Anchor", std::move(deltas)));
+                        SendObjectToCollab(obj.id);
+                    }
+                }
+            };
+            anchorBtn("Bottom##Anc", AnchorBottom); ImGui::SameLine();
+            anchorBtn("Top##Anc", AnchorTop);       ImGui::SameLine();
+            anchorBtn("Left##Anc", AnchorLeft);
+            anchorBtn("Right##Anc", AnchorRight);   ImGui::SameLine();
+            anchorBtn("Front##Anc", AnchorFront);   ImGui::SameLine();
+            anchorBtn("Back##Anc", AnchorBack);
+
+            ImGui::Spacing();
+            if (RebelUI::Button(TR("Bake Fracture (.zealfracture)", "Hornear Fractura (.zealfracture)"),
+                                { -1.0f, 26.0f }, RebelUI::Kind::Secondary)) {
+                VoronoiFractureSettings s;
+                s.chunks = ds.chunks;
+                s.seed = ds.seed;
+                s.anchor = ds.anchor;
+                s.density = ds.density;
+                s.internalStrength = ds.internalStrength;
+                s.colliderShrink = ds.colliderShrink;
+
+                FractureAsset baked;
+                if (obj.mesh.empty() || obj.mesh == "builtin:cube") {
+                    baked = VoronoiFracturer::FractureBox(glm::vec3(-0.5f), glm::vec3(0.5f), s);
+                } else if (const MeshAsset* mesh = assets.GetMeshAsset(obj.mesh)) {
+                    baked = VoronoiFracturer::FractureMesh(*mesh, s);
+                }
+                if (baked.chunks.empty()) {
+                    Log(obj.name + TR(": Blast bake failed. Check that the mesh is closed and consistently wound.",
+                                      ": Blast no pudo generar la fractura. Comprueba que la malla esté cerrada y las caras bien orientadas."));
+                    return;
+                }
+                const std::string relPath = "Assets/Fractures/" + obj.name + "_" + std::to_string(obj.id) + ".zealfracture";
+                const std::filesystem::path outPath = assets.Root() / std::filesystem::u8path(relPath);
+                std::filesystem::create_directories(outPath.parent_path());
+                baked.Save(outPath);
+                ds.bakedAsset = relPath;
+                const std::string afterJson = Scene::EncodeObjectJson(obj);
+                if (afterJson != beforeJson) {
+                    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                    deltas.push_back({ obj.id, beforeJson, afterJson });
+                    PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Bake Voronoi Fracture", std::move(deltas)));
+                    SendObjectToCollab(obj.id);
+                }
+                Log("Baked Voronoi fracture (" + std::to_string(baked.chunks.size()) + " chunks, " +
+                    std::to_string(baked.supportEdges.size()) + " edges) -> " + relPath);
+            }
+        },
         [](GameObject&) {});
 }
 
@@ -383,7 +463,7 @@ void Editor::AnimatorInspector(GameObject& object) {
             RebelUI::PropertyLabel(TR("Speed", "Velocidad"));
             float speedVal = anim.speed;
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::DragFloat("##AnimSpeed", &speedVal, 0.05f, -5.0f, 5.0f, "%.2f") && std::isfinite(speedVal)) {
+            if (ImGui::DragFloat("##AnimSpeed", &speedVal, ZealConstants::Editor::InspectorComponents::StepAnimSpeed, ZealConstants::Editor::InspectorComponents::MinAnimSpeed, ZealConstants::Editor::InspectorComponents::MaxAnimSpeed, "%.2f") && std::isfinite(speedVal)) {
                 anim.speed = std::clamp(speedVal, -5.0f, 5.0f);
                 commitAnimator("Edit Animator Speed", CommandHistory::MakeMergeKey(object.id, 601u));
             }
@@ -401,7 +481,7 @@ void Editor::AnimatorInspector(GameObject& object) {
             float scrub = anim.currentTime;
             const float maxScrub = std::max(clipDuration, 0.01f);
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::SliderFloat("##AnimScrub", &scrub, 0.0f, maxScrub, "%.3f s") && std::isfinite(scrub)) {
+            if (ImGui::SliderFloat("##AnimScrub", &scrub, ZealConstants::Editor::InspectorComponents::MinAnimScrub, maxScrub, "%.3f s") && std::isfinite(scrub)) {
                 anim.currentTime = std::clamp(scrub, 0.0f, maxScrub);
                 commitAnimator("Scrub Animator", CommandHistory::MakeMergeKey(object.id, 602u));
             }
@@ -409,7 +489,7 @@ void Editor::AnimatorInspector(GameObject& object) {
             RebelUI::PropertyLabel(TR("CrossFade", "CrossFade"));
             float fadeVal = anim.defaultCrossFade;
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::DragFloat("##AnimCrossFade", &fadeVal, 0.01f, 0.0f, 3.0f, "%.2f s") && std::isfinite(fadeVal)) {
+            if (ImGui::DragFloat("##AnimCrossFade", &fadeVal, ZealConstants::Editor::InspectorComponents::StepAnimCrossFade, ZealConstants::Editor::InspectorComponents::MinAnimCrossFade, ZealConstants::Editor::InspectorComponents::MaxAnimCrossFade, "%.2f s") && std::isfinite(fadeVal)) {
                 anim.defaultCrossFade = std::clamp(fadeVal, 0.0f, 3.0f);
                 commitAnimator("Edit Animator CrossFade", CommandHistory::MakeMergeKey(object.id, 603u));
             }
@@ -434,7 +514,7 @@ void Editor::AnimatorInspector(GameObject& object) {
         for (std::size_t i = 0; i < anim.events.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
             AnimatorClipEvent& ev = anim.events[i];
-            char nameBuf[96]{};
+            char nameBuf[ZealConstants::Buffers::InspectorComponents::NameBufCapacity]{};
             Zeal::Platform::CopyString(nameBuf, ev.name);
             ImGui::SetNextItemWidth(110.0f);
             if (ImGui::InputText("##EvName", nameBuf, sizeof(nameBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -444,13 +524,13 @@ void Editor::AnimatorInspector(GameObject& object) {
             ImGui::SameLine();
             float t = ev.time;
             ImGui::SetNextItemWidth(68.0f);
-            if (ImGui::DragFloat("##EvTime", &t, 0.01f, 0.0f, std::max(clipDuration, 10.0f), "%.2fs") &&
+            if (ImGui::DragFloat("##EvTime", &t, ZealConstants::Editor::InspectorComponents::StepEvTime, ZealConstants::Editor::InspectorComponents::MinEvTime, std::max(clipDuration, 10.0f), "%.2fs") &&
                 std::isfinite(t)) {
                 ev.time = std::max(0.0f, t);
                 commitAnimator("Edit Animation Event Time", CommandHistory::MakeMergeKey(object.id, 610u + static_cast<uint32_t>(i)));
             }
             ImGui::SameLine();
-            char clipBuf[64]{};
+            char clipBuf[ZealConstants::Buffers::InspectorComponents::ClipBufCapacity]{};
             Zeal::Platform::CopyString(clipBuf, ev.clipName);
             ImGui::SetNextItemWidth(76.0f);
             if (ImGui::InputText("##EvClip", clipBuf, sizeof(clipBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {

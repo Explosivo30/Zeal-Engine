@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Material.h"
 #include "Platform.h"
 
@@ -125,18 +126,18 @@ MaterialAsset MaterialAsset::Load(const std::filesystem::path& path)
     mat.metallicRoughnessMap = data.value("metallicRoughnessMap", std::string());
     mat.aoMap = data.value("aoMap", std::string());
     mat.emissiveMap = data.value("emissiveMap", std::string());
-    mat.metallic = std::clamp(data.value("metallic", 0.0f), 0.0f, 1.0f);
-    mat.roughness = std::clamp(data.value("roughness", 0.5f), 0.04f, 1.0f);
-    mat.aoStrength = std::clamp(data.value("aoStrength", 1.0f), 0.0f, 1.0f);
-    mat.normalScale = std::clamp(data.value("normalScale", 1.0f), 0.0f, 4.0f);
+    mat.metallic = std::clamp(data.value("metallic", ZealConstants::MaterialAsset::DefaultMetallic), ZealConstants::MaterialAsset::MinMetallic, ZealConstants::MaterialAsset::MaxMetallic);
+    mat.roughness = std::clamp(data.value("roughness", ZealConstants::MaterialAsset::DefaultRoughness), ZealConstants::MaterialAsset::MinRoughness, ZealConstants::MaterialAsset::MaxRoughness);
+    mat.aoStrength = std::clamp(data.value("aoStrength", ZealConstants::MaterialAsset::DefaultAoStrength), ZealConstants::MaterialAsset::MinAoStrength, ZealConstants::MaterialAsset::MaxAoStrength);
+    mat.normalScale = std::clamp(data.value("normalScale", ZealConstants::MaterialAsset::DefaultNormalScale), ZealConstants::MaterialAsset::MinNormalScale, ZealConstants::MaterialAsset::MaxNormalScale);
     mat.emissiveColor = ReadVec3(data, "emissiveColor", mat.emissiveColor);
     mat.emissiveIntensity = std::max(data.value("emissiveIntensity", 0.0f), 0.0f);
-    mat.alphaCutoff = std::clamp(data.value("alphaCutoff", 0.5f), 0.0f, 1.0f);
+    mat.alphaCutoff = std::clamp(data.value("alphaCutoff", ZealConstants::MaterialAsset::DefaultAlphaCutoff), ZealConstants::MaterialAsset::MinAlphaCutoff, ZealConstants::MaterialAsset::MaxAlphaCutoff);
     mat.doubleSided = data.value("doubleSided", false);
-    mat.toonSteps = std::clamp(data.value("toonSteps", 3), 1, 12);
-    mat.toonSmoothness = std::clamp(data.value("toonSmoothness", 0.06f), 0.001f, 0.5f);
+    mat.toonSteps = std::clamp(data.value("toonSteps", ZealConstants::MaterialAsset::DefaultToonSteps), ZealConstants::MaterialAsset::MinToonSteps, ZealConstants::MaterialAsset::MaxToonSteps);
+    mat.toonSmoothness = std::clamp(data.value("toonSmoothness", ZealConstants::MaterialAsset::DefaultToonSmoothness), ZealConstants::MaterialAsset::MinToonSmoothness, ZealConstants::MaterialAsset::MaxToonSmoothness);
     mat.rimColor = ReadVec3(data, "rimColor", mat.rimColor);
-    mat.rimStrength = std::clamp(data.value("rimStrength", 0.25f), 0.0f, 2.0f);
+    mat.rimStrength = std::clamp(data.value("rimStrength", ZealConstants::MaterialAsset::DefaultRimStrength), ZealConstants::MaterialAsset::MinRimStrength, ZealConstants::MaterialAsset::MaxRimStrength);
     mat.customVertexShader = data.value("customVertexShader", std::string());
     mat.customFragmentShader = data.value("customFragmentShader", std::string());
     return mat;

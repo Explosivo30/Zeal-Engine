@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 
 #include <glm.hpp>
@@ -12,25 +13,25 @@
 
 struct ImpostorBakeSettings
 {
-    int gridSize = 8;
-    int atlasSize = 1024;
+    int gridSize = ZealConstants::ImpostorBakeSettings::DefaultGridSize;
+    int atlasSize = ZealConstants::ImpostorBakeSettings::DefaultAtlasSize;
     bool hemiOctahedron = true;
     bool compressKtx2 = false;
-    int dilationPixels = 4;
-    float screenSizeThreshold = 0.08f;
+    int dilationPixels = ZealConstants::ImpostorBakeSettings::DefaultDilationPixels;
+    float screenSizeThreshold = ZealConstants::ImpostorBakeSettings::DefaultScreenSizeThreshold;
 };
 
 struct ImpostorAsset
 {
     std::string sourceMeshKey;
-    int gridSize = 8;
-    int atlasSize = 1024;
+    int gridSize = ZealConstants::ImpostorAsset::DefaultGridSize;
+    int atlasSize = ZealConstants::ImpostorAsset::DefaultAtlasSize;
     bool hemiOctahedron = true;
     glm::vec3 boundsCenter{ 0.0f };
-    float boundsRadius = 0.866f;
-    float roughness = 0.65f;
+    float boundsRadius = ZealConstants::ImpostorAsset::DefaultBoundsRadius;
+    float roughness = ZealConstants::ImpostorAsset::DefaultRoughness;
     float metallic = 0.0f;
-    float screenSizeThreshold = 0.08f;
+    float screenSizeThreshold = ZealConstants::ImpostorAsset::DefaultScreenSizeThreshold;
     std::string albedoAtlasKey;
     std::string normalDepthAtlasKey;
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 
 #include <glm.hpp>
@@ -39,19 +40,19 @@ struct MaterialAsset
     std::string emissiveMap;
 
     float metallic = 0.0f;
-    float roughness = 0.5f;
+    float roughness = ZealConstants::MaterialAsset::DefaultRoughness;
     float aoStrength = 1.0f;
     float normalScale = 1.0f;
     glm::vec3 emissiveColor{ 0.0f, 0.0f, 0.0f };
     float emissiveIntensity = 0.0f;
-    float alphaCutoff = 0.5f;
+    float alphaCutoff = ZealConstants::MaterialAsset::DefaultAlphaCutoff;
     bool doubleSided = false;
 
     // StylizedToon properties
-    int toonSteps = 3;
-    float toonSmoothness = 0.06f;
+    int toonSteps = ZealConstants::MaterialAsset::DefaultToonSteps;
+    float toonSmoothness = ZealConstants::MaterialAsset::DefaultToonSmoothness;
     glm::vec3 rimColor{ 1.0f, 1.0f, 1.0f };
-    float rimStrength = 0.25f;
+    float rimStrength = ZealConstants::MaterialAsset::DefaultRimStrength;
 
     // Custom shader paths (relative to project root or Shaders folder when shader == Custom)
     std::string customVertexShader;

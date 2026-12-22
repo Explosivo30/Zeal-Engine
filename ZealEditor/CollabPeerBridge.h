@@ -1,4 +1,5 @@
 #pragma once
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -8,7 +9,7 @@
 struct CollabPeerSettings
 {
     std::string signalingHost = "0.peerjs.com";
-    int signalingPort = 443;
+    int signalingPort = ZealConstants::Editor::CollabPeerSettings::DefaultSignalingPort;
     std::string signalingPath = "/";
     bool secure = true;
     std::string stunUrl = "stun:stun.l.google.com:19302";

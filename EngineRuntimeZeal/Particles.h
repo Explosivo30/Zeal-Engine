@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "ZealTime.h"
 
@@ -20,7 +21,7 @@ enum class EmitterShape : std::uint8_t
 struct ParticleBurst
 {
     float time = 0.0f;
-    int count = 20;
+    int count = ZealConstants::ParticleBurst::DefaultCount;
 };
 
 // Serializable emitter configuration attached to a GameObject
@@ -29,27 +30,27 @@ struct ParticleSystemComponent
     bool enabled = true;
     bool playing = true;
     bool loop = true;
-    float duration = 5.0f;
-    int maxParticles = 256;
-    float emissionRate = 25.0f; // Particles per second
+    float duration = ZealConstants::ParticleSystem::DefaultDuration;
+    int maxParticles = ZealConstants::ParticleSystem::DefaultMaxParticles;
+    float emissionRate = ZealConstants::ParticleSystem::DefaultEmissionRate; // Particles per second
     std::vector<ParticleBurst> bursts;
 
     EmitterShape shape = EmitterShape::Cone;
-    float shapeRadius = 0.35f;
-    float shapeAngleDegrees = 25.0f; // Used when shape == Cone
+    float shapeRadius = ZealConstants::ParticleSystem::DefaultShapeRadius;
+    float shapeAngleDegrees = ZealConstants::ParticleSystem::DefaultShapeAngleDegrees; // Used when shape == Cone
     glm::vec3 shapeBoxExtents{ 0.5f, 0.5f, 0.5f };
 
-    float startLifetimeMin = 0.8f;
-    float startLifetimeMax = 1.6f;
-    float startSpeedMin = 1.5f;
-    float startSpeedMax = 3.5f;
-    float gravity = -4.5f;
+    float startLifetimeMin = ZealConstants::ParticleSystem::DefaultStartLifetimeMin;
+    float startLifetimeMax = ZealConstants::ParticleSystem::DefaultStartLifetimeMax;
+    float startSpeedMin = ZealConstants::ParticleSystem::DefaultStartSpeedMin;
+    float startSpeedMax = ZealConstants::ParticleSystem::DefaultStartSpeedMax;
+    float gravity = ZealConstants::ParticleSystem::DefaultGravity;
 
-    float startSize = 0.25f;
-    float endSize = 0.05f;
+    float startSize = ZealConstants::ParticleSystem::DefaultStartSize;
+    float endSize = ZealConstants::ParticleSystem::DefaultEndSize;
     glm::vec4 startColor{ 1.0f, 0.75f, 0.25f, 1.0f };
     glm::vec4 endColor{ 1.0f, 0.15f, 0.02f, 0.0f };
-    float emissiveBoost = 2.5f; // Multiplier > 1.0 triggers HDR Bloom on sparks/fire
+    float emissiveBoost = ZealConstants::ParticleSystem::DefaultEmissiveBoost; // Multiplier > 1.0 triggers HDR Bloom on sparks/fire
 
     std::string texture;
     int flipbookCols = 1;

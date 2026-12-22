@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "LiveScripts.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
@@ -40,7 +41,7 @@ namespace {
 
 #if defined(_WIN32)
 fs::path FindScriptBuilder() {
-    wchar_t overridePath[32768];
+    wchar_t overridePath[ZealConstants::Buffers::LiveScripts::OverridePathCapacity];
     const DWORD count = GetEnvironmentVariableW(L"ZEAL_MSBUILD_PATH", overridePath, 32768);
     if (count > 0 && count < 32768 && fs::is_regular_file(overridePath)) return overridePath;
 
@@ -54,7 +55,7 @@ fs::path FindScriptBuilder() {
             FILE* pipe = _wpopen(command.c_str(), L"rb");
             if (pipe) {
                 std::string result;
-                char buffer[1024];
+                char buffer[ZealConstants::Buffers::LiveScripts::BufferCapacity];
                 while (fgets(buffer, sizeof(buffer), pipe)) result += buffer;
                 const int status = _pclose(pipe);
                 const auto last = result.find_last_not_of("\r\n");

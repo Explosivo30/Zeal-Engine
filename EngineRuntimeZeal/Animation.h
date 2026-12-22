@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "ZealTime.h"
 
@@ -144,7 +145,7 @@ class AnimatorInstance
 {
 public:
     ENGINE_API void Play(const char* clipName, bool loop = true, float speed = 1.0f);
-    ENGINE_API void CrossFade(const char* clipName, float fadeDuration = 0.25f, bool loop = true);
+    ENGINE_API void CrossFade(const char* clipName, float fadeDuration = ZealConstants::Animation::CrossFadeSeconds, bool loop = true);
     ENGINE_API void Stop();
     void SetSpeed(float playbackSpeed) { speed = playbackSpeed; }
     float Speed() const { return speed; }
@@ -205,7 +206,7 @@ namespace Animator
     ENGINE_API void Unbind();
 
     ENGINE_API bool Play(std::uint32_t objectId, const char* clipName, bool loop = true, float speed = 1.0f);
-    ENGINE_API bool CrossFade(std::uint32_t objectId, const char* clipName, float fadeDuration = 0.25f, bool loop = true);
+    ENGINE_API bool CrossFade(std::uint32_t objectId, const char* clipName, float fadeDuration = ZealConstants::Animation::CrossFadeSeconds, bool loop = true);
     ENGINE_API void Stop(std::uint32_t objectId);
     ENGINE_API void SetSpeed(std::uint32_t objectId, float speed);
     ENGINE_API bool IsPlaying(std::uint32_t objectId);

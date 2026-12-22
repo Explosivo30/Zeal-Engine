@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include <glm.hpp>
 #include <gtc/matrix_transform.hpp>
 
@@ -38,14 +39,14 @@ struct CameraView
     glm::mat4 viewProjection{ 1.0f };
     glm::mat4 prevViewProjection{ 1.0f };
 
-    float fovDegrees = 55.0f;
-    float nearPlane = 0.05f;
-    float farPlane = 1000.0f;
+    float fovDegrees = ZealConstants::CameraView::DefaultFovDegrees;
+    float nearPlane = ZealConstants::CameraView::DefaultNearPlane;
+    float farPlane = ZealConstants::CameraView::DefaultFarPlane;
     float sensorHeightMm = kDefaultSensorHeightMm;
 
     // Cinematic / post-processing hooks (used later by Director's Viewfinder, DoF & TAA)
-    float focusDistance = 10.0f;
-    float aperture = 2.8f;
+    float focusDistance = ZealConstants::CameraView::DefaultFocusDistance;
+    float aperture = ZealConstants::CameraView::DefaultAperture;
     glm::vec2 jitter{ 0.0f, 0.0f };
     glm::vec2 viewportSize{ 1.0f, 1.0f };
 

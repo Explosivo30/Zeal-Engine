@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "EditCommand.h"
 
 #include <algorithm>
@@ -41,7 +42,7 @@ bool SceneViewEquals(const SceneView& a, const SceneView& b) {
 int HierarchyDepth(const Scene& scene, uint32_t id) {
     int depth = 0;
     const GameObject* cur = scene.Find(id);
-    while (cur != nullptr && cur->parent != 0 && depth < 128) {
+    while (cur != nullptr && cur->parent != 0 && depth < ZealConstants::Scene::MaxHierarchyDepth) {
         cur = scene.Find(cur->parent);
         ++depth;
     }
@@ -69,7 +70,7 @@ void UpsertDecodedParentFirst(Scene& scene, std::vector<GameObject>& decoded) {
     auto depthInBatch = [&](uint32_t id) {
         int depth = 0;
         uint32_t cur = id;
-        while (depth < 128) {
+        while (depth < ZealConstants::Scene::MaxHierarchyDepth) {
             const auto it = byId.find(cur);
             if (it == byId.end()) {
                 break;

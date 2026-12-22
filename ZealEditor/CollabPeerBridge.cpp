@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "CollabPeerBridge.h"
 #include <asio.hpp>
 #include <json.hpp>
@@ -522,7 +523,7 @@ struct CollabPeerBridge::Impl : public std::enable_shared_from_this<CollabPeerBr
                 return;
             }
             while (static_cast<int>(extraBody.size()) < contentLen) {
-                char chunk[512];
+                char chunk[ZealConstants::Buffers::CollabPeerBridge::ChunkCapacity];
                 const std::size_t need = static_cast<std::size_t>(contentLen) - extraBody.size();
                 const std::size_t n = sock->read_some(asio::buffer(chunk, std::min(need, sizeof(chunk))), ec);
                 if (ec || n == 0) break;

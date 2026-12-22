@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Platform.h"
 
 #include <algorithm>
@@ -353,7 +354,7 @@ std::filesystem::path UserDataDirectory(const std::string& appName) {
 
 std::filesystem::path ExecutablePath() {
 #if defined(_WIN32)
-    wchar_t path[32768];
+    wchar_t path[ZealConstants::Buffers::Platform::PathCapacity];
     const DWORD n = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
     if (n == 0 || n == std::size(path)) {
         throw std::runtime_error("Could not locate the executable.");
@@ -517,7 +518,7 @@ std::optional<std::filesystem::path> ShowOpenFileDialog(
     const FileDialogFilter& filter,
     std::string* outError) {
 #if defined(_WIN32)
-    wchar_t selectedPath[32768] = {};
+    wchar_t selectedPath[ZealConstants::Buffers::Platform::SelectedPathCapacity] = {};
     const std::wstring wTitle = Utf8ToWide(title);
     const std::wstring wFilter = BuildWin32Filter(filter);
     OPENFILENAMEW dialog = {};
@@ -549,7 +550,7 @@ std::optional<std::filesystem::path> ShowSaveFileDialog(
     const std::string& defaultExtension,
     std::string* outError) {
 #if defined(_WIN32)
-    wchar_t selectedPath[32768] = {};
+    wchar_t selectedPath[ZealConstants::Buffers::Platform::SelectedPathCapacity] = {};
     const std::wstring wTitle = Utf8ToWide(title);
     const std::wstring wFilter = BuildWin32Filter(filter);
     const std::wstring wDefExt = Utf8ToWide(defaultExtension);

@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "ScriptRunner.h"
 #include "ZealTime.h"
 
@@ -61,7 +62,7 @@ void ScriptRunner::Step(float deltaTime)
 	{
 		fixedAccumulator += deltaTime;
 		int steps = 0;
-		while (fixedAccumulator >= fixedStep && steps < 8)
+		while (fixedAccumulator >= fixedStep && steps < ZealConstants::Time::MaxStepsPerFrame)
 		{
 			for (std::size_t i = 0; i < entries.size(); i++)
 			{

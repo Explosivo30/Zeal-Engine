@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Scene.h"
 #include "EngineAPI.h"
 #include "Platform.h"
@@ -398,6 +399,29 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.destructible)
+    {
+        const DestructibleComponent& ds = *o.destructible;
+        data["destructible"] = {
+            { "enabled", ds.enabled },
+            { "anchor", ds.anchor },
+            { "chunks", ds.chunks },
+            { "seed", ds.seed },
+            { "density", ds.density },
+            { "internalStrength", ds.internalStrength },
+            { "impactThreshold", ds.impactThreshold },
+            { "forceMultiplier", ds.forceMultiplier },
+            { "fractureToughness", ds.fractureToughness },
+            { "colliderShrink", ds.colliderShrink },
+            { "maxTimerDestruction", ds.maxTimerDestruction },
+            { "maxActiveDebris", ds.maxActiveDebris },
+            { "insideMaterial", ds.insideMaterial },
+            { "outsideMaterial", ds.outsideMaterial },
+            { "bakedAsset", ds.bakedAsset },
+            { "inheritTimeScale", ds.inheritTimeScale }
+        };
+    }
+
     if (o.skinnedMesh)
     {
         const SkinnedMeshRendererComponent& sm = *o.skinnedMesh;
@@ -623,10 +647,10 @@ GameObject Decode(const Json& j)
     o.meshVisible = j.value("meshVisible", true);
     o.includeInNavMesh = j.value("includeInNavMesh", true);
     o.doubleSided = j.value("doubleSided", true);
-    o.alphaCutoff = Number(j, "alphaCutoff", 0.0f, 0.0f, 1.0f);
-    o.emission = Number(j, "emission", 0.0f, 0.0f, 100.0f);
+    o.alphaCutoff = Number(j, "alphaCutoff", ZealConstants::GameObject::DefaultAlphaCutoff, ZealConstants::GameObject::MinAlphaCutoff, ZealConstants::GameObject::MaxAlphaCutoff);
+    o.emission = Number(j, "emission", ZealConstants::GameObject::DefaultEmission, ZealConstants::GameObject::MinEmission, ZealConstants::GameObject::MaxEmission);
     o.timeChannel = j.value("timeChannel", std::uint32_t{0});
-    o.timeScale = Number(j, "timeScale", 1.0f, 0.0f, 100.0f);
+    o.timeScale = Number(j, "timeScale", ZealConstants::GameObject::DefaultTimeScale, ZealConstants::GameObject::MinTimeScale, ZealConstants::GameObject::MaxTimeScale);
 
     if (o.name.size() > 127 || o.tag.size() > 127 || o.mesh.size() > 1024 || o.texture.size() > 1024)
     {
@@ -640,7 +664,7 @@ GameObject Decode(const Json& j)
 
     for (int i = 0; i < 3; ++i)
     {
-        if (o.transform.scale[i] < MinimumScale || o.transform.scale[i] > 10000.0f)
+        if (o.transform.scale[i] < MinimumScale || o.transform.scale[i] > ZealConstants::Scene::MaxScale)
         {
             throw std::runtime_error("Scale is outside the allowed range.");
         }
@@ -694,10 +718,10 @@ GameObject Decode(const Json& j)
             }
         }
 
-        light.intensity = Number(data, "intensity", 1.0f, 0.0f, 1000.0f);
-        light.range = Number(data, "range", 15.0f, 0.01f, 100000.0f);
-        light.innerAngle = Number(data, "innerAngle", 10.0f, 0.1f, 89.8f);
-        light.outerAngle = Number(data, "outerAngle", 15.0f, light.innerAngle, 89.9f);
+        light.intensity = Number(data, "intensity", ZealConstants::Light::DefaultIntensity, ZealConstants::Light::MinIntensity, ZealConstants::Light::MaxIntensity);
+        light.range = Number(data, "range", ZealConstants::Light::DefaultRange, ZealConstants::Light::MinRange, ZealConstants::Light::MaxRange);
+        light.innerAngle = Number(data, "innerAngle", ZealConstants::Light::DefaultInnerAngle, ZealConstants::Light::MinInnerAngle, ZealConstants::Light::MaxInnerAngle);
+        light.outerAngle = Number(data, "outerAngle", ZealConstants::Light::DefaultOuterAngle, light.innerAngle, ZealConstants::Light::MaxOuterAngle);
         light.enabled = data.value("enabled", true);
         light.followCamera = data.value("followCamera", false);
         o.light = light;
@@ -709,13 +733,13 @@ GameObject Decode(const Json& j)
         CameraComponent camera;
         camera.enabled = data.value("enabled", true);
         camera.main = data.value("main", true);
-        camera.fov = Number(data, "fov", 60.0f, 10.0f, 120.0f);
-        camera.nearPlane = Number(data, "near", 0.1f, 0.00001f, 1000.0f);
-        camera.farPlane = Number(data, "far", 100.0f, camera.nearPlane + 0.00001f, 100000.0f);
-        camera.moveSpeed = Number(data, "moveSpeed", 3.0f, 0.01f, 1000.0f);
+        camera.fov = Number(data, "fov", ZealConstants::Camera::DefaultFov, ZealConstants::Camera::MinFov, ZealConstants::Camera::MaxFov);
+        camera.nearPlane = Number(data, "near", ZealConstants::Camera::DefaultNearPlane, ZealConstants::Camera::MinNearPlane, ZealConstants::Camera::MaxNearPlane);
+        camera.farPlane = Number(data, "far", ZealConstants::Camera::DefaultFarPlane, camera.nearPlane + 0.00001f, ZealConstants::Camera::MaxFarPlane);
+        camera.moveSpeed = Number(data, "moveSpeed", ZealConstants::Camera::DefaultMoveSpeed, ZealConstants::Camera::MinMoveSpeed, ZealConstants::Camera::MaxMoveSpeed);
         camera.usePhysicalLens = data.value("usePhysicalLens", false);
-        camera.focalLengthMm = Number(data, "focalLengthMm", 35.0f, 8.0f, 300.0f);
-        camera.sensorHeightMm = Number(data, "sensorHeightMm", 24.0f, 4.0f, 70.0f);
+        camera.focalLengthMm = Number(data, "focalLengthMm", ZealConstants::Camera::DefaultFocalLengthMm, ZealConstants::Camera::MinFocalLengthMm, ZealConstants::Camera::MaxFocalLengthMm);
+        camera.sensorHeightMm = Number(data, "sensorHeightMm", ZealConstants::Camera::DefaultSensorHeightMm, ZealConstants::Camera::MinSensorHeightMm, ZealConstants::Camera::MaxSensorHeightMm);
         o.camera = camera;
     }
 
@@ -753,8 +777,8 @@ GameObject Decode(const Json& j)
         c.enabled = d.value("enabled", true);
         c.useMeshBounds = d.value("useMeshBounds", true);
         c.isTrigger = d.value("isTrigger", false);
-        c.radius = Number(d, "radius", c.radius, 0.01f, 1000.0f);
-        c.height = Number(d, "height", c.height, 0.02f, 1000.0f);
+        c.radius = Number(d, "radius", c.radius, ZealConstants::Collider::MinRadius, ZealConstants::Collider::MaxRadius);
+        c.height = Number(d, "height", c.height, ZealConstants::Collider::MinHeight, ZealConstants::Collider::MaxHeight);
         c.layer = std::min<std::uint32_t>(d.value("layer", 0u), 31u);
         c.layerMask = d.value("layerMask", 0xFFFFFFFFu);
 
@@ -784,24 +808,24 @@ GameObject Decode(const Json& j)
         const Json& d = j.at("player");
         PlayerComponent p;
         p.enabled = d.value("enabled", true);
-        p.radius = Number(d, "radius", p.radius, 0.1f, 1.0f);
-        p.height = Number(d, "height", p.height, 2.0f * p.radius + 0.02f, 4.0f);
+        p.radius = Number(d, "radius", p.radius, ZealConstants::PlayerController::MinRadius, ZealConstants::PlayerController::MaxRadius);
+        p.height = Number(d, "height", p.height, 2.0f * p.radius + 0.02f, ZealConstants::PlayerController::MaxHeight);
         p.crouchHeight = Number(d, "crouchHeight", p.crouchHeight, 2.0f * p.radius + 0.02f, p.height);
-        p.eyeHeight = Number(d, "eyeHeight", p.eyeHeight, 0.1f, p.height);
-        p.crouchEyeHeight = Number(d, "crouchEyeHeight", p.crouchEyeHeight, 0.1f, p.crouchHeight);
-        p.speed = Number(d, "speed", p.speed, 0.1f, 30.0f);
-        p.walkSpeed = Number(d, "walkSpeed", p.walkSpeed, 0.1f, p.speed);
-        p.crouchSpeed = Number(d, "crouchSpeed", p.crouchSpeed, 0.1f, p.speed);
-        p.groundAcceleration = Number(d, "groundAcceleration", p.groundAcceleration, 0.1f, 100.0f);
-        p.airAcceleration = Number(d, "airAcceleration", p.airAcceleration, 0.0f, 100.0f);
-        p.airSpeedCap = Number(d, "airSpeedCap", p.airSpeedCap, 0.0f, 30.0f);
-        p.friction = Number(d, "friction", p.friction, 0.0f, 30.0f);
-        p.stopSpeed = Number(d, "stopSpeed", p.stopSpeed, 0.0f, 10.0f);
-        p.gravity = Number(d, "gravity", p.gravity, 1.0f, 60.0f);
-        p.jumpSpeed = Number(d, "jumpSpeed", p.jumpSpeed, 0.0f, 20.0f);
-        p.stepHeight = Number(d, "stepHeight", p.stepHeight, 0.0f, 0.7f);
-        p.maxSlope = Number(d, "maxSlope", p.maxSlope, 0.0f, 80.0f);
-        p.sensitivity = Number(d, "sensitivity", p.sensitivity, 0.01f, 2.0f);
+        p.eyeHeight = Number(d, "eyeHeight", p.eyeHeight, ZealConstants::PlayerController::MinEyeHeight, p.height);
+        p.crouchEyeHeight = Number(d, "crouchEyeHeight", p.crouchEyeHeight, ZealConstants::PlayerController::MinCrouchEyeHeight, p.crouchHeight);
+        p.speed = Number(d, "speed", p.speed, ZealConstants::PlayerController::MinSpeed, ZealConstants::PlayerController::MaxSpeed);
+        p.walkSpeed = Number(d, "walkSpeed", p.walkSpeed, ZealConstants::PlayerController::MinWalkSpeed, p.speed);
+        p.crouchSpeed = Number(d, "crouchSpeed", p.crouchSpeed, ZealConstants::PlayerController::MinCrouchSpeed, p.speed);
+        p.groundAcceleration = Number(d, "groundAcceleration", p.groundAcceleration, ZealConstants::PlayerController::MinGroundAcceleration, ZealConstants::PlayerController::MaxGroundAcceleration);
+        p.airAcceleration = Number(d, "airAcceleration", p.airAcceleration, ZealConstants::PlayerController::MinAirAcceleration, ZealConstants::PlayerController::MaxAirAcceleration);
+        p.airSpeedCap = Number(d, "airSpeedCap", p.airSpeedCap, ZealConstants::PlayerController::MinAirSpeedCap, ZealConstants::PlayerController::MaxAirSpeedCap);
+        p.friction = Number(d, "friction", p.friction, ZealConstants::PlayerController::MinFriction, ZealConstants::PlayerController::MaxFriction);
+        p.stopSpeed = Number(d, "stopSpeed", p.stopSpeed, ZealConstants::PlayerController::MinStopSpeed, ZealConstants::PlayerController::MaxStopSpeed);
+        p.gravity = Number(d, "gravity", p.gravity, ZealConstants::PlayerController::MinGravity, ZealConstants::PlayerController::MaxGravity);
+        p.jumpSpeed = Number(d, "jumpSpeed", p.jumpSpeed, ZealConstants::PlayerController::MinJumpSpeed, ZealConstants::PlayerController::MaxJumpSpeed);
+        p.stepHeight = Number(d, "stepHeight", p.stepHeight, ZealConstants::PlayerController::MinStepHeight, ZealConstants::PlayerController::MaxStepHeight);
+        p.maxSlope = Number(d, "maxSlope", p.maxSlope, ZealConstants::PlayerController::SlopeFloor, ZealConstants::PlayerController::SlopeCeiling);
+        p.sensitivity = Number(d, "sensitivity", p.sensitivity, ZealConstants::PlayerController::MinSensitivity, ZealConstants::PlayerController::MaxSensitivity);
         o.player = p;
     }
 
@@ -816,12 +840,12 @@ GameObject Decode(const Json& j)
         else throw std::runtime_error("Unknown rigidbody bodyType.");
 
         rb.enabled = d.value("enabled", true);
-        rb.mass = Number(d, "mass", rb.mass, 0.001f, 100000.0f);
-        rb.linearDamping = Number(d, "linearDamping", rb.linearDamping, 0.0f, 100.0f);
-        rb.angularDamping = Number(d, "angularDamping", rb.angularDamping, 0.0f, 100.0f);
-        rb.gravityScale = Number(d, "gravityScale", rb.gravityScale, -10.0f, 10.0f);
-        rb.friction = Number(d, "friction", rb.friction, 0.0f, 10.0f);
-        rb.restitution = Number(d, "restitution", rb.restitution, 0.0f, 1.0f);
+        rb.mass = Number(d, "mass", rb.mass, ZealConstants::RigidBody::MinMass, ZealConstants::RigidBody::MaxMass);
+        rb.linearDamping = Number(d, "linearDamping", rb.linearDamping, ZealConstants::RigidBody::MinLinearDamping, ZealConstants::RigidBody::MaxLinearDamping);
+        rb.angularDamping = Number(d, "angularDamping", rb.angularDamping, ZealConstants::RigidBody::MinAngularDamping, ZealConstants::RigidBody::MaxAngularDamping);
+        rb.gravityScale = Number(d, "gravityScale", rb.gravityScale, ZealConstants::RigidBody::MinGravityScale, ZealConstants::RigidBody::MaxGravityScale);
+        rb.friction = Number(d, "friction", rb.friction, ZealConstants::RigidBody::MinFriction, ZealConstants::RigidBody::MaxFriction);
+        rb.restitution = Number(d, "restitution", rb.restitution, ZealConstants::RigidBody::MinRestitution, ZealConstants::RigidBody::MaxRestitution);
         rb.useGravity = d.value("useGravity", true);
         rb.continuousCollision = d.value("continuousCollision", false);
         rb.freezePosX = d.value("freezePosX", false);
@@ -853,17 +877,40 @@ GameObject Decode(const Json& j)
         if (d.contains("axis")) jt.axis = ReadVec(d.at("axis"));
         if (d.contains("secondaryAxis")) jt.secondaryAxis = ReadVec(d.at("secondaryAxis"));
         jt.useLimits = d.value("useLimits", false);
-        jt.limitMin = Number(d, "limitMin", jt.limitMin, -100000.0f, 100000.0f);
-        jt.limitMax = Number(d, "limitMax", jt.limitMax, -100000.0f, 100000.0f);
+        jt.limitMin = Number(d, "limitMin", jt.limitMin, ZealConstants::Joint::MinLimitMin, ZealConstants::Joint::MaxLimitMin);
+        jt.limitMax = Number(d, "limitMax", jt.limitMax, ZealConstants::Joint::MinLimitMax, ZealConstants::Joint::MaxLimitMax);
         jt.useSpring = d.value("useSpring", false);
-        jt.springFrequency = Number(d, "springFrequency", jt.springFrequency, 0.0f, 1000.0f);
-        jt.springDamping = Number(d, "springDamping", jt.springDamping, 0.0f, 100.0f);
+        jt.springFrequency = Number(d, "springFrequency", jt.springFrequency, ZealConstants::Joint::MinSpringFrequency, ZealConstants::Joint::MaxSpringFrequency);
+        jt.springDamping = Number(d, "springDamping", jt.springDamping, ZealConstants::Joint::MinSpringDamping, ZealConstants::Joint::MaxSpringDamping);
         jt.useMotor = d.value("useMotor", false);
-        jt.motorTargetVelocity = Number(d, "motorTargetVelocity", jt.motorTargetVelocity, -10000.0f, 10000.0f);
-        jt.motorMaxForce = Number(d, "motorMaxForce", jt.motorMaxForce, 0.0f, 1000000.0f);
-        jt.breakForce = Number(d, "breakForce", jt.breakForce, 0.0f, 10000000.0f);
+        jt.motorTargetVelocity = Number(d, "motorTargetVelocity", jt.motorTargetVelocity, ZealConstants::Joint::MinMotorTargetVelocity, ZealConstants::Joint::MaxMotorTargetVelocity);
+        jt.motorMaxForce = Number(d, "motorMaxForce", jt.motorMaxForce, ZealConstants::Joint::MinMotorMaxForce, ZealConstants::Joint::MaxMotorMaxForce);
+        jt.breakForce = Number(d, "breakForce", jt.breakForce, ZealConstants::Joint::MinBreakForce, ZealConstants::Joint::MaxBreakForce);
         jt.collideConnected = d.value("collideConnected", false);
         o.joint = jt;
+    }
+
+    if (j.contains("destructible"))
+    {
+        const Json& d = j.at("destructible");
+        DestructibleComponent ds;
+        ds.enabled = d.value("enabled", true);
+        ds.anchor = d.value("anchor", static_cast<std::uint32_t>(AnchorBottom));
+        ds.chunks = std::clamp(d.value("chunks", 24), 2, 512);
+        ds.seed = d.value("seed", 1337);
+        ds.density = Number(d, "density", ds.density, 0.1f, 50000.0f);
+        ds.internalStrength = Number(d, "internalStrength", ds.internalStrength, 0.0f, 1000000.0f);
+        ds.impactThreshold = Number(d, "impactThreshold", ds.impactThreshold, 0.0f, 1000000.0f);
+        ds.forceMultiplier = Number(d, "forceMultiplier", ds.forceMultiplier, 0.0f, 100.0f);
+        ds.fractureToughness = Number(d, "fractureToughness", ds.fractureToughness, 0.0f, 1000000.0f);
+        ds.colliderShrink = Number(d, "colliderShrink", ds.colliderShrink, 0.85f, 1.0f);
+        ds.maxTimerDestruction = Number(d, "maxTimerDestruction", ds.maxTimerDestruction, 0.0f, 3600.0f);
+        ds.maxActiveDebris = std::clamp(d.value("maxActiveDebris", 128), 1, 2048);
+        ds.insideMaterial = d.value("insideMaterial", std::string());
+        ds.outsideMaterial = d.value("outsideMaterial", std::string());
+        ds.bakedAsset = d.value("bakedAsset", std::string());
+        ds.inheritTimeScale = d.value("inheritTimeScale", true);
+        o.destructible = ds;
     }
 
     if (j.contains("skinnedMesh"))
@@ -890,9 +937,9 @@ GameObject Decode(const Json& j)
         anim.enabled = d.value("enabled", true);
         anim.playing = d.value("playing", true);
         anim.loop = d.value("loop", true);
-        anim.speed = Number(d, "speed", anim.speed, -10.0f, 10.0f);
-        anim.currentTime = Number(d, "currentTime", anim.currentTime, 0.0f, 100000.0f);
-        anim.defaultCrossFade = Number(d, "defaultCrossFade", anim.defaultCrossFade, 0.0f, 10.0f);
+        anim.speed = Number(d, "speed", anim.speed, ZealConstants::Animator::MinSpeed, ZealConstants::Animator::MaxSpeed);
+        anim.currentTime = Number(d, "currentTime", anim.currentTime, ZealConstants::Animator::MinCurrentTime, ZealConstants::Animator::MaxCurrentTime);
+        anim.defaultCrossFade = Number(d, "defaultCrossFade", anim.defaultCrossFade, ZealConstants::Animator::MinDefaultCrossFade, ZealConstants::Animator::MaxDefaultCrossFade);
         anim.clipName = d.value("clipName", std::string());
         anim.timeChannel = d.value("timeChannel", 0u);
         if (d.contains("events") && d.at("events").is_array())
@@ -901,7 +948,7 @@ GameObject Decode(const Json& j)
             {
                 AnimatorClipEvent ev;
                 ev.clipName = evJson.value("clipName", std::string());
-                ev.time = Number(evJson, "time", 0.0f, 0.0f, 100000.0f);
+                ev.time = Number(evJson, "time", ZealConstants::AnimationEvent::DefaultTime, ZealConstants::AnimationEvent::MinTime, ZealConstants::AnimationEvent::MaxTime);
                 ev.name = evJson.value("name", std::string());
                 if (!ev.name.empty())
                 {
@@ -926,8 +973,8 @@ GameObject Decode(const Json& j)
                 d["color"][2].get<float>(),
                 d["color"][3].get<float>());
         }
-        dc.opacity = Number(d, "opacity", dc.opacity, 0.0f, 1.0f);
-        dc.normalAngleFade = Number(d, "normalAngleFade", dc.normalAngleFade, -1.0f, 1.0f);
+        dc.opacity = Number(d, "opacity", dc.opacity, ZealConstants::Decal::MinOpacity, ZealConstants::Decal::MaxOpacity);
+        dc.normalAngleFade = Number(d, "normalAngleFade", dc.normalAngleFade, ZealConstants::Decal::MinNormalAngleFade, ZealConstants::Decal::MaxNormalAngleFade);
         dc.sortOrder = d.value("sortOrder", 0);
         o.decal = dc;
     }
@@ -965,35 +1012,35 @@ GameObject Decode(const Json& j)
         ps.enabled = d.value("enabled", true);
         ps.playing = d.value("playing", true);
         ps.loop = d.value("loop", true);
-        ps.duration = Number(d, "duration", ps.duration, 0.05f, 10000.0f);
-        ps.maxParticles = std::clamp(d.value("maxParticles", 256), 1, 10000);
-        ps.emissionRate = Number(d, "emissionRate", ps.emissionRate, 0.0f, 5000.0f);
+        ps.duration = Number(d, "duration", ps.duration, ZealConstants::ParticleSystem::MinDuration, ZealConstants::ParticleSystem::MaxDuration);
+        ps.maxParticles = std::clamp(d.value("maxParticles", ZealConstants::ParticleSystem::DefaultMaxParticles), 1, ZealConstants::ParticleSystem::CapacityLimit);
+        ps.emissionRate = Number(d, "emissionRate", ps.emissionRate, ZealConstants::ParticleSystem::MinEmissionRate, ZealConstants::ParticleSystem::MaxEmissionRate);
         if (d.contains("bursts") && d["bursts"].is_array())
         {
             for (const Json& bj : d["bursts"])
             {
                 ParticleBurst b;
-                b.time = Number(bj, "time", 0.0f, 0.0f, 10000.0f);
+                b.time = Number(bj, "time", ZealConstants::ParticleBurst::DefaultTime, ZealConstants::ParticleBurst::MinTime, ZealConstants::ParticleBurst::MaxTime);
                 b.count = std::clamp(bj.value("count", 10), 1, 5000);
                 ps.bursts.push_back(b);
             }
         }
         ps.shape = EmitterShapeFromString(d.value("shape", std::string("Cone")));
-        ps.shapeRadius = Number(d, "shapeRadius", ps.shapeRadius, 0.0f, 100.0f);
-        ps.shapeAngleDegrees = Number(d, "shapeAngleDegrees", ps.shapeAngleDegrees, 0.0f, 89.0f);
+        ps.shapeRadius = Number(d, "shapeRadius", ps.shapeRadius, ZealConstants::ParticleSystem::MinShapeRadius, ZealConstants::ParticleSystem::MaxShapeRadius);
+        ps.shapeAngleDegrees = Number(d, "shapeAngleDegrees", ps.shapeAngleDegrees, ZealConstants::ParticleSystem::MinShapeAngleDegrees, ZealConstants::ParticleSystem::MaxShapeAngleDegrees);
         if (d.contains("shapeBoxExtents")) ps.shapeBoxExtents = ReadVec(d.at("shapeBoxExtents"));
-        ps.startLifetimeMin = Number(d, "startLifetimeMin", ps.startLifetimeMin, 0.02f, 100.0f);
-        ps.startLifetimeMax = Number(d, "startLifetimeMax", ps.startLifetimeMax, 0.02f, 100.0f);
-        ps.startSpeedMin = Number(d, "startSpeedMin", ps.startSpeedMin, 0.0f, 200.0f);
-        ps.startSpeedMax = Number(d, "startSpeedMax", ps.startSpeedMax, 0.0f, 200.0f);
-        ps.gravity = Number(d, "gravity", ps.gravity, -100.0f, 100.0f);
-        ps.startSize = Number(d, "startSize", ps.startSize, 0.005f, 50.0f);
-        ps.endSize = Number(d, "endSize", ps.endSize, 0.005f, 50.0f);
+        ps.startLifetimeMin = Number(d, "startLifetimeMin", ps.startLifetimeMin, ZealConstants::ParticleSystem::MinStartLifetimeMin, ZealConstants::ParticleSystem::MaxStartLifetimeMin);
+        ps.startLifetimeMax = Number(d, "startLifetimeMax", ps.startLifetimeMax, ZealConstants::ParticleSystem::MinStartLifetimeMax, ZealConstants::ParticleSystem::MaxStartLifetimeMax);
+        ps.startSpeedMin = Number(d, "startSpeedMin", ps.startSpeedMin, ZealConstants::ParticleSystem::MinStartSpeedMin, ZealConstants::ParticleSystem::MaxStartSpeedMin);
+        ps.startSpeedMax = Number(d, "startSpeedMax", ps.startSpeedMax, ZealConstants::ParticleSystem::MinStartSpeedMax, ZealConstants::ParticleSystem::MaxStartSpeedMax);
+        ps.gravity = Number(d, "gravity", ps.gravity, ZealConstants::ParticleSystem::MinGravity, ZealConstants::ParticleSystem::MaxGravity);
+        ps.startSize = Number(d, "startSize", ps.startSize, ZealConstants::ParticleSystem::MinStartSize, ZealConstants::ParticleSystem::MaxStartSize);
+        ps.endSize = Number(d, "endSize", ps.endSize, ZealConstants::ParticleSystem::MinEndSize, ZealConstants::ParticleSystem::MaxEndSize);
         if (d.contains("startColor") && d["startColor"].is_array() && d["startColor"].size() >= 4)
             ps.startColor = glm::vec4(d["startColor"][0].get<float>(), d["startColor"][1].get<float>(), d["startColor"][2].get<float>(), d["startColor"][3].get<float>());
         if (d.contains("endColor") && d["endColor"].is_array() && d["endColor"].size() >= 4)
             ps.endColor = glm::vec4(d["endColor"][0].get<float>(), d["endColor"][1].get<float>(), d["endColor"][2].get<float>(), d["endColor"][3].get<float>());
-        ps.emissiveBoost = Number(d, "emissiveBoost", ps.emissiveBoost, 0.0f, 50.0f);
+        ps.emissiveBoost = Number(d, "emissiveBoost", ps.emissiveBoost, ZealConstants::ParticleSystem::MinEmissiveBoost, ZealConstants::ParticleSystem::MaxEmissiveBoost);
         ps.texture = d.value("texture", std::string());
         ps.flipbookCols = std::clamp(d.value("flipbookCols", 1), 1, 32);
         ps.flipbookRows = std::clamp(d.value("flipbookRows", 1), 1, 32);
@@ -1007,7 +1054,7 @@ GameObject Decode(const Json& j)
         const Json& d = j.at("audioListener");
         AudioListenerComponent al;
         al.enabled = d.value("enabled", true);
-        al.masterGain = Number(d, "masterGain", 1.0f, 0.0f, 2.0f);
+        al.masterGain = Number(d, "masterGain", ZealConstants::AudioListener::DefaultMasterGain, ZealConstants::AudioListener::MinMasterGain, ZealConstants::AudioListener::MaxMasterGain);
         o.audioListener = al;
     }
 
@@ -1027,15 +1074,15 @@ GameObject Decode(const Json& j)
 
         const std::string modeStr = d.value("loadMode", std::string("Memory"));
         as.loadMode = (modeStr == "Stream") ? AudioLoadMode::Stream : AudioLoadMode::Memory;
-        as.priority = std::clamp(d.value("priority", 128), 0, 255);
+        as.priority = std::clamp(d.value("priority", ZealConstants::AudioSource::DefaultPriority), 0, ZealConstants::Audio::LowestPriority);
 
-        as.volume = Number(d, "volume", 1.0f, 0.0f, 2.0f);
-        as.pitch = Number(d, "pitch", 1.0f, 0.1f, 4.0f);
+        as.volume = Number(d, "volume", ZealConstants::AudioSource::DefaultVolume, ZealConstants::AudioSource::MinVolume, ZealConstants::AudioSource::MaxVolume);
+        as.pitch = Number(d, "pitch", ZealConstants::AudioSource::DefaultPitch, ZealConstants::AudioSource::MinPitch, ZealConstants::AudioSource::MaxPitch);
         as.loop = d.value("loop", false);
         as.playOnAwake = d.value("playOnAwake", false);
-        as.spatialBlend = Number(d, "spatialBlend", 1.0f, 0.0f, 1.0f);
-        as.minDistance = Number(d, "minDistance", 1.0f, 0.01f, 10000.0f);
-        as.maxDistance = Number(d, "maxDistance", 35.0f, as.minDistance + 0.01f, 10000.0f);
+        as.spatialBlend = Number(d, "spatialBlend", ZealConstants::AudioSource::DefaultSpatialBlend, ZealConstants::AudioSource::MinSpatialBlend, ZealConstants::AudioSource::MaxSpatialBlend);
+        as.minDistance = Number(d, "minDistance", ZealConstants::AudioSource::DefaultMinDistance, ZealConstants::AudioSource::NearDistanceFloor, ZealConstants::AudioSource::NearDistanceCeiling);
+        as.maxDistance = Number(d, "maxDistance", ZealConstants::AudioSource::DefaultMaxDistance, as.minDistance + 0.01f, ZealConstants::AudioSource::FarDistanceCeiling);
 
         const std::string rolloffStr = d.value("rolloff", std::string("Inverse"));
         if (rolloffStr == "Linear") as.rolloff = AudioRolloff::Linear;
@@ -1043,8 +1090,8 @@ GameObject Decode(const Json& j)
         else as.rolloff = AudioRolloff::Inverse;
 
         as.occlusionEnabled = d.value("occlusionEnabled", false);
-        as.occlusionLowPassHz = Number(d, "occlusionLowPassHz", 800.0f, 100.0f, 20000.0f);
-        as.occlusionVolumeScale = Number(d, "occlusionVolumeScale", 0.45f, 0.05f, 1.0f);
+        as.occlusionLowPassHz = Number(d, "occlusionLowPassHz", ZealConstants::AudioSource::DefaultOcclusionLowPassHz, ZealConstants::AudioSource::MinOcclusionLowPassHz, ZealConstants::AudioSource::MaxOcclusionLowPassHz);
+        as.occlusionVolumeScale = Number(d, "occlusionVolumeScale", ZealConstants::AudioSource::DefaultOcclusionVolumeScale, ZealConstants::AudioSource::MinOcclusionVolumeScale, ZealConstants::AudioSource::MaxOcclusionVolumeScale);
 
         o.audioSource = as;
     }
@@ -1230,7 +1277,7 @@ void Scene::SetIdNamespace(uint32_t peerNamespace)
 
 uint32_t Scene::Add(GameObject object)
 {
-    if (objects.size() >= 10000)
+    if (objects.size() >= ZealConstants::Scene::MaxObjects)
     {
         throw std::runtime_error("Object limit reached.");
     }
@@ -1306,7 +1353,7 @@ bool Scene::Upsert(GameObject object)
         int depth = 0;
         while (ancestor)
         {
-            if (ancestor->id == object.id || ++depth >= 128)
+            if (ancestor->id == object.id || ++depth >= ZealConstants::Scene::MaxHierarchyDepth)
             {
                 return false;
             }
@@ -1328,7 +1375,7 @@ bool Scene::Upsert(GameObject object)
         return true;
     }
 
-    if (objects.size() >= 10000)
+    if (objects.size() >= ZealConstants::Scene::MaxObjects)
     {
         return false;
     }
@@ -1392,7 +1439,7 @@ bool Scene::IsVisible(uint32_t id) const
 
     while (object)
     {
-        if (++depth > 128)
+        if (++depth > ZealConstants::Scene::MaxHierarchyDepth)
         {
             return false;
         }
@@ -1460,7 +1507,7 @@ bool Scene::SetParent(uint32_t id, uint32_t parent)
     int depth = 0;
     while (ancestor)
     {
-        if (ancestor->id == id || ++depth >= 128)
+        if (ancestor->id == id || ++depth >= ZealConstants::Scene::MaxHierarchyDepth)
         {
             return false;
         }
@@ -1767,7 +1814,7 @@ Scene Scene::FromJsonString(const std::string& text)
     }
 
     const Json& list = data.at("objects");
-    if (!list.is_array() || list.size() > 10000)
+    if (!list.is_array() || list.size() > ZealConstants::Scene::MaxObjects)
     {
         throw std::runtime_error("Invalid object list.");
     }
@@ -1804,13 +1851,13 @@ Scene Scene::FromJsonString(const std::string& text)
             scene.lighting.fog.enabled = f.value("enabled", scene.lighting.fog.enabled);
             if (f.contains("color")) scene.lighting.fog.color = ReadVec(f.at("color"));
             if (f.contains("sunScatterColor")) scene.lighting.fog.sunScatterColor = ReadVec(f.at("sunScatterColor"));
-            scene.lighting.fog.density = Number(f, "density", scene.lighting.fog.density, 0.0f, 2.0f);
-            scene.lighting.fog.startDistance = Number(f, "startDistance", scene.lighting.fog.startDistance, 0.0f, 1000.0f);
-            scene.lighting.fog.heightFalloff = Number(f, "heightFalloff", scene.lighting.fog.heightFalloff, 0.0f, 4.0f);
-            scene.lighting.fog.baseHeight = Number(f, "baseHeight", scene.lighting.fog.baseHeight, -1000.0f, 1000.0f);
-            scene.lighting.fog.maxOpacity = Number(f, "maxOpacity", scene.lighting.fog.maxOpacity, 0.0f, 1.0f);
-            scene.lighting.fog.sunScatterIntensity = Number(f, "sunScatterIntensity", scene.lighting.fog.sunScatterIntensity, 0.0f, 4.0f);
-            scene.lighting.fog.skyFogBlend = Number(f, "skyFogBlend", scene.lighting.fog.skyFogBlend, 0.0f, 1.0f);
+            scene.lighting.fog.density = Number(f, "density", scene.lighting.fog.density, ZealConstants::SceneFog::MinDensity, ZealConstants::SceneFog::MaxDensity);
+            scene.lighting.fog.startDistance = Number(f, "startDistance", scene.lighting.fog.startDistance, ZealConstants::SceneFog::MinStartDistance, ZealConstants::SceneFog::MaxStartDistance);
+            scene.lighting.fog.heightFalloff = Number(f, "heightFalloff", scene.lighting.fog.heightFalloff, ZealConstants::SceneFog::MinHeightFalloff, ZealConstants::SceneFog::MaxHeightFalloff);
+            scene.lighting.fog.baseHeight = Number(f, "baseHeight", scene.lighting.fog.baseHeight, ZealConstants::SceneFog::MinBaseHeight, ZealConstants::SceneFog::MaxBaseHeight);
+            scene.lighting.fog.maxOpacity = Number(f, "maxOpacity", scene.lighting.fog.maxOpacity, ZealConstants::SceneFog::OpacityFloor, ZealConstants::SceneFog::OpacityCeiling);
+            scene.lighting.fog.sunScatterIntensity = Number(f, "sunScatterIntensity", scene.lighting.fog.sunScatterIntensity, ZealConstants::SceneFog::MinSunScatterIntensity, ZealConstants::SceneFog::MaxSunScatterIntensity);
+            scene.lighting.fog.skyFogBlend = Number(f, "skyFogBlend", scene.lighting.fog.skyFogBlend, ZealConstants::SceneFog::MinSkyFogBlend, ZealConstants::SceneFog::MaxSkyFogBlend);
         }
 
         for (int i = 0; i < 3; ++i)
@@ -1834,10 +1881,10 @@ Scene Scene::FromJsonString(const std::string& text)
         {
             const Json& c = v.at("camera");
             scene.view.position = ReadVec(c.at("position"));
-            scene.view.yaw = Number(c, "yaw", -125.0f, -100000.0f, 100000.0f);
-            scene.view.pitch = Number(c, "pitch", -22.0f, -89.0f, 89.0f);
-            scene.view.fov = Number(c, "fov", 55.0f, 10.0f, 120.0f);
-            scene.view.nearPlane = Number(c, "near", 0.05f, 0.00001f, 1000.0f);
+            scene.view.yaw = Number(c, "yaw", ZealConstants::SceneView::DefaultYaw, ZealConstants::SceneView::MinYaw, ZealConstants::SceneView::MaxYaw);
+            scene.view.pitch = Number(c, "pitch", ZealConstants::SceneView::DefaultPitch, -ZealConstants::Camera::PitchLimitDegrees, ZealConstants::Camera::PitchLimitDegrees);
+            scene.view.fov = Number(c, "fov", ZealConstants::SceneView::DefaultFov, ZealConstants::SceneView::MinFov, ZealConstants::SceneView::MaxFov);
+            scene.view.nearPlane = Number(c, "near", ZealConstants::SceneView::DefaultNearPlane, ZealConstants::SceneView::MinNearPlane, ZealConstants::SceneView::MaxNearPlane);
             scene.view.farPlane = Number(
                 c,
                 "far",
@@ -1853,9 +1900,9 @@ Scene Scene::FromJsonString(const std::string& text)
     {
         const Json& c = data.at("dayNight");
         scene.dayNight.enabled = c.value("enabled", false);
-        scene.dayNight.angle = Number(c, "angle", 0.0f, 0.0f, 360.0f);
-        scene.dayNight.duration = Number(c, "duration", 60.0f, 0.1f, 100000.0f);
-        scene.dayNight.radius = Number(c, "radius", 40.0f, 0.01f, 100000.0f);
+        scene.dayNight.angle = Number(c, "angle", ZealConstants::DayNightCycle::DefaultAngle, ZealConstants::DayNightCycle::MinAngle, ZealConstants::DayNightCycle::MaxAngle);
+        scene.dayNight.duration = Number(c, "duration", ZealConstants::DayNightCycle::DefaultDuration, ZealConstants::DayNightCycle::MinDuration, ZealConstants::DayNightCycle::MaxDuration);
+        scene.dayNight.radius = Number(c, "radius", ZealConstants::DayNightCycle::DefaultRadius, ZealConstants::DayNightCycle::MinRadius, ZealConstants::DayNightCycle::MaxRadius);
         scene.dayNight.sun = Id(c, "sun");
         scene.dayNight.moon = Id(c, "moon");
         scene.dayNight.sunVisual = Id(c, "sunVisual");
@@ -2159,7 +2206,7 @@ void Scene::RebuildIndex()
 const  Scene::WorldMatrixCache& Scene::ResolveWorldMatrix(uint32_t id, int depth) const
 {
     //A max cicle depth too long and this shiit will take decades to find something
-    if (depth > 128)
+    if (depth > ZealConstants::Scene::MaxHierarchyDepth)
     {
        throw std::runtime_error("Hierarchy contains a cycle or is nested too deeply");
     }

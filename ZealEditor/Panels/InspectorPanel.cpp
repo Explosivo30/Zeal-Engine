@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "EditorPanel.h"
 #include "EditorPanelHelpers.h"
@@ -139,7 +140,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
         ImGui::SameLine(0.0f, 6.0f);
 
-        char name[128];
+        char name[ZealConstants::Buffers::InspectorPanel::NameCapacity];
         Zeal::Platform::CopyString(name, object->name);
         const float actionBtnsW = 28.0f * 2.0f + 4.0f + 6.0f;
         ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - actionBtnsW));
@@ -172,7 +173,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         ImGui::TextColored(pal.textMuted, "%s", TR("Tag", "Etiqueta"));
         ImGui::SameLine(0.0f, 8.0f);
 
-        char tagBuf[64];
+        char tagBuf[ZealConstants::Buffers::InspectorPanel::TagBufCapacity];
         Zeal::Platform::CopyString(tagBuf, object->tag);
         ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x));
         if (ImGui::InputTextWithHint("##ObjectTag", TR("Untagged", "Sin etiqueta"), tagBuf, sizeof(tagBuf))) {
@@ -360,14 +361,14 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
 
                 RebelUI::PropertyLabel(TR("Emission", "Emisión"));
                 float emission = object->emission;
-                if (ImGui::SliderFloat("##Emission", &emission, 0.0f, 10.0f, "%.2f") && std::isfinite(emission)) {
+                if (ImGui::SliderFloat("##Emission", &emission, ZealConstants::Editor::InspectorPanel::MinEmission, ZealConstants::Editor::InspectorPanel::MaxEmission, "%.2f") && std::isfinite(emission)) {
                     object->emission = std::clamp(emission, 0.0f, 100.0f);
                     commitObjectEdit("Edit Emission", CommandHistory::MakeMergeKey(object->id, 302u));
                 }
 
                 RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
                 float cutoff = object->alphaCutoff;
-                if (ImGui::SliderFloat("##AlphaCutoff", &cutoff, 0.0f, 1.0f, "%.2f")) {
+                if (ImGui::SliderFloat("##AlphaCutoff", &cutoff, ZealConstants::Editor::InspectorPanel::MinAlphaCutoff, ZealConstants::Editor::InspectorPanel::MaxAlphaCutoff, "%.2f")) {
                     object->alphaCutoff = cutoff;
                     commitObjectEdit("Edit Alpha Cutoff", CommandHistory::MakeMergeKey(object->id, 303u));
                 }
@@ -439,6 +440,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     if (object->collider) ColliderInspector(*object);
     if (object->rigidBody) RigidBodyInspector(*object);
     if (object->joint) JointInspector(*object);
+    if (object->destructible) DestructibleInspector(*object);
     if (object->player) PlayerInspector(*object);
 
     // Scripts
@@ -555,6 +557,11 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             ImGui::MenuItem(TR("Physics Joint", "Articulación Física"))) {
             object->joint = JointComponent{};
             commitObjectEdit("Add Physics Joint");
+        }
+        if (!object->destructible && matches("Destructible Voronoi Fracture Romper Destruccion Fisica") &&
+            ImGui::MenuItem(TR("Destructible (Voronoi)", "Destructible (Voronoi)"))) {
+            object->destructible = DestructibleComponent{};
+            commitObjectEdit("Add Destructible (Voronoi)");
         }
         if (!object->camera && matches("Camera Camara") && ImGui::MenuItem(TR("Camera", "Cámara"))) {
             object->camera = CameraComponent{};

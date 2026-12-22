@@ -1,4 +1,5 @@
 #pragma once
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "Assets.h"
 #include "Scene.h"
 #include "CameraView.h"
@@ -53,7 +54,12 @@ struct VramStats {
 
 struct EditorCamera {
     glm::vec3 position{10.f,8.f,14.f};
-    float yaw=-125.f, pitch=-22.f, speed=7.f, fov=55.f,nearPlane=.05f,farPlane=1000.f;
+    float yaw = ZealConstants::Editor::Camera::DefaultYaw;
+    float pitch = ZealConstants::Editor::Camera::DefaultPitch;
+    float speed = ZealConstants::Editor::Camera::DefaultSpeed;
+    float fov = ZealConstants::Editor::Camera::DefaultFov;
+    float nearPlane = ZealConstants::Editor::Camera::DefaultNearPlane;
+    float farPlane = ZealConstants::Editor::Camera::DefaultFarPlane;
     glm::vec3 Forward() const;
     glm::mat4 View() const;
     glm::mat4 Projection(float aspect) const;
@@ -98,9 +104,9 @@ public:
     const GraphicsCapabilities& Capabilities() const { return capabilities; }
 
     bool ssaoEnabled = true;
-    float ssaoRadius = 0.65f;
-    float ssaoBias = 0.025f;
-    float ssaoPower = 1.4f;
+    float ssaoRadius = ZealConstants::Editor::Renderer::DefaultSsaoRadius;
+    float ssaoBias = ZealConstants::Editor::Renderer::DefaultSsaoBias;
+    float ssaoPower = ZealConstants::Editor::Renderer::DefaultSsaoPower;
 
     bool shadowsEnabled = true;
     bool skyboxEnabled = true;
@@ -117,7 +123,7 @@ public:
     bool clusterHeatmap = false;
     float exposure = 1.0f;
     float bloomThreshold = 1.0f;
-    float bloomIntensity = 0.35f;
+    float bloomIntensity = ZealConstants::Editor::Renderer::DefaultBloomIntensity;
     const RenderStats& Stats() const { return stats; }
     VramStats QueryVramStats() const;
 

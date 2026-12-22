@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "ComponentReflection.h"
 
 #include <algorithm>
@@ -49,14 +50,14 @@ void ReflectComponent(FieldVisual& fields, LightComponent& light) {
     fields.ColorField("color", "Color", col);
     light.color = ToVec3Color(col);
 
-    fields.FloatRange("intensity", "Intensity", light.intensity, 0.0f, 100.0f);
+    fields.FloatRange("intensity", "Intensity", light.intensity, ZealConstants::Light::MinIntensity, ZealConstants::Light::Inspector::MaxIntensity);
     if (light.type != LightType::Directional) {
-        fields.FloatRange("range", "Range", light.range, 0.01f, 10000.0f);
+        fields.FloatRange("range", "Range", light.range, ZealConstants::Light::MinRange, ZealConstants::Light::Inspector::MaxRange);
     }
     if (light.type == LightType::Spot) {
         const float maxInner = std::min(light.outerAngle, 89.8f);
-        fields.FloatRange("innerAngle", "Inner Cone", light.innerAngle, 0.1f, maxInner);
-        fields.FloatRange("outerAngle", "Outer Cone", light.outerAngle, light.innerAngle, 89.9f);
+        fields.FloatRange("innerAngle", "Inner Cone", light.innerAngle, ZealConstants::Light::MinInnerAngle, maxInner);
+        fields.FloatRange("outerAngle", "Outer Cone", light.outerAngle, light.innerAngle, ZealConstants::Light::MaxOuterAngle);
         fields.Bool("followCamera", "Follow Cam", light.followCamera);
     }
 }
@@ -65,17 +66,17 @@ void ReflectComponent(FieldVisual& fields, CameraComponent& camera) {
     fields.Bool("main", "Main Camera", camera.main);
     fields.Bool("usePhysicalLens", "Physical Lens (mm)", camera.usePhysicalLens);
     if (camera.usePhysicalLens) {
-        fields.FloatRange("focalLengthMm", "Focal Length (mm)", camera.focalLengthMm, 12.0f, 200.0f);
-        fields.FloatRange("sensorHeightMm", "Sensor Height (mm)", camera.sensorHeightMm, 8.0f, 50.0f);
+        fields.FloatRange("focalLengthMm", "Focal Length (mm)", camera.focalLengthMm, ZealConstants::Camera::Inspector::MinFocalLengthMm, ZealConstants::Camera::Inspector::MaxFocalLengthMm);
+        fields.FloatRange("sensorHeightMm", "Sensor Height (mm)", camera.sensorHeightMm, ZealConstants::Camera::Inspector::MinSensorHeightMm, ZealConstants::Camera::Inspector::MaxSensorHeightMm);
     } else {
-        fields.FloatRange("fov", "Field of View", camera.fov, 10.0f, 120.0f);
+        fields.FloatRange("fov", "Field of View", camera.fov, ZealConstants::Camera::MinFov, ZealConstants::Camera::MaxFov);
     }
-    fields.FloatRange("moveSpeed", "Move Speed", camera.moveSpeed, 0.01f, 1000.0f);
+    fields.FloatRange("moveSpeed", "Move Speed", camera.moveSpeed, ZealConstants::Camera::MinMoveSpeed, ZealConstants::Camera::MaxMoveSpeed);
 
     const float maxNear = std::max(0.02f, camera.farPlane - 0.1f);
-    fields.FloatRange("nearPlane", "Near Plane", camera.nearPlane, 0.01f, maxNear);
+    fields.FloatRange("nearPlane", "Near Plane", camera.nearPlane, ZealConstants::Camera::Inspector::MinNearPlane, maxNear);
     const float minFar = camera.nearPlane + 0.1f;
-    fields.FloatRange("farPlane", "Far Plane", camera.farPlane, minFar, 10000.0f);
+    fields.FloatRange("farPlane", "Far Plane", camera.farPlane, minFar, ZealConstants::Camera::Inspector::MaxFarPlane);
 }
 
 void ReflectComponent(FieldVisual& fields, DecalComponent& decal) {
@@ -87,8 +88,8 @@ void ReflectComponent(FieldVisual& fields, DecalComponent& decal) {
     fields.ColorField("color", "Color", col);
     decal.color = ToVec4Color(col);
 
-    fields.FloatRange("opacity", "Opacity", decal.opacity, 0.0f, 1.0f);
-    fields.FloatRange("normalAngleFade", "Angle Fade", decal.normalAngleFade, -0.5f, 0.9f);
+    fields.FloatRange("opacity", "Opacity", decal.opacity, ZealConstants::Decal::MinOpacity, ZealConstants::Decal::MaxOpacity);
+    fields.FloatRange("normalAngleFade", "Angle Fade", decal.normalAngleFade, ZealConstants::Decal::Inspector::MinNormalAngleFade, ZealConstants::Decal::Inspector::MaxNormalAngleFade);
     fields.Int("sortOrder", "Sort Order", decal.sortOrder);
 }
 
@@ -98,16 +99,16 @@ void ReflectComponent(FieldVisual& fields, RigidBodyComponent& rb) {
     fields.EnumField("bodyType", "Body Type", bodyIdx, kBodyTypes, 3);
     rb.bodyType = static_cast<BodyType>(std::clamp(bodyIdx, 0, 2));
 
-    fields.FloatRange("friction", "Friction", rb.friction, 0.0f, 10.0f);
-    fields.FloatRange("restitution", "Restitution", rb.restitution, 0.0f, 1.0f);
+    fields.FloatRange("friction", "Friction", rb.friction, ZealConstants::RigidBody::MinFriction, ZealConstants::RigidBody::MaxFriction);
+    fields.FloatRange("restitution", "Restitution", rb.restitution, ZealConstants::RigidBody::MinRestitution, ZealConstants::RigidBody::MaxRestitution);
 
     if (rb.bodyType == BodyType::Dynamic) {
-        fields.FloatRange("mass", "Mass", rb.mass, 0.01f, 100000.0f);
-        fields.FloatRange("linearDamping", "Linear Damp", rb.linearDamping, 0.0f, 100.0f);
-        fields.FloatRange("angularDamping", "Angular Damp", rb.angularDamping, 0.0f, 100.0f);
+        fields.FloatRange("mass", "Mass", rb.mass, ZealConstants::RigidBody::Inspector::MinMass, ZealConstants::RigidBody::MaxMass);
+        fields.FloatRange("linearDamping", "Linear Damp", rb.linearDamping, ZealConstants::RigidBody::MinLinearDamping, ZealConstants::RigidBody::MaxLinearDamping);
+        fields.FloatRange("angularDamping", "Angular Damp", rb.angularDamping, ZealConstants::RigidBody::MinAngularDamping, ZealConstants::RigidBody::MaxAngularDamping);
         fields.Bool("useGravity", "Use Gravity", rb.useGravity);
         if (rb.useGravity) {
-            fields.FloatRange("gravityScale", "Gravity Scale", rb.gravityScale, -10.0f, 10.0f);
+            fields.FloatRange("gravityScale", "Gravity Scale", rb.gravityScale, ZealConstants::RigidBody::MinGravityScale, ZealConstants::RigidBody::MaxGravityScale);
         }
         fields.Bool("continuousCollision", "CCD (Fast)", rb.continuousCollision);
         fields.Bool("freezePosX", "Freeze Pos X", rb.freezePosX);
@@ -157,8 +158,8 @@ void ReflectComponent(FieldVisual& fields, JointComponent& joint) {
     if (joint.type == JointType::Hinge || joint.type == JointType::Slider || joint.type == JointType::Distance) {
         fields.Bool("useSpring", "Use Spring", joint.useSpring);
         if (joint.useSpring) {
-            fields.FloatRange("springFrequency", "Spring Freq (Hz)", joint.springFrequency, 0.0f, 100.0f);
-            fields.FloatRange("springDamping", "Spring Damping", joint.springDamping, 0.0f, 10.0f);
+            fields.FloatRange("springFrequency", "Spring Freq (Hz)", joint.springFrequency, ZealConstants::Joint::MinSpringFrequency, ZealConstants::Joint::Inspector::MaxSpringFrequency);
+            fields.FloatRange("springDamping", "Spring Damping", joint.springDamping, ZealConstants::Joint::MinSpringDamping, ZealConstants::Joint::Inspector::MaxSpringDamping);
         }
     }
 
@@ -166,12 +167,38 @@ void ReflectComponent(FieldVisual& fields, JointComponent& joint) {
         fields.Bool("useMotor", "Use Motor", joint.useMotor);
         if (joint.useMotor) {
             fields.Float("motorTargetVelocity", "Target Velocity", joint.motorTargetVelocity);
-            fields.FloatRange("motorMaxForce", "Max Force / Torque", joint.motorMaxForce, 0.0f, 100000.0f);
+            fields.FloatRange("motorMaxForce", "Max Force / Torque", joint.motorMaxForce, ZealConstants::Joint::MinMotorMaxForce, ZealConstants::Joint::Inspector::MaxMotorMaxForce);
         }
     }
 
-    fields.FloatRange("breakForce", "Break Force (0=None)", joint.breakForce, 0.0f, 1000000.0f);
+    fields.FloatRange("breakForce", "Break Force (0=None)", joint.breakForce, ZealConstants::Joint::MinBreakForce, ZealConstants::Joint::Inspector::MaxBreakForce);
     fields.Bool("collideConnected", "Collide Connected", joint.collideConnected);
+}
+
+void ReflectComponent(FieldVisual& fields, DestructibleComponent& ds) {
+    fields.Int("chunks", "Chunks (Voronoi)", ds.chunks);
+    ds.chunks = std::clamp(ds.chunks, 2, 512);
+    fields.Int("seed", "Seed", ds.seed);
+    fields.FloatRange("density", "Density", ds.density, 0.1f, 10000.0f);
+    fields.FloatRange("internalStrength", "Internal Strength", ds.internalStrength, 0.0f, 100000.0f);
+    fields.FloatRange("impactThreshold", "Impact Threshold", ds.impactThreshold, 0.0f, 100000.0f);
+    fields.FloatRange("forceMultiplier", "Force Multiplier", ds.forceMultiplier, 0.0f, 20.0f);
+    fields.FloatRange("fractureToughness", "Toughness (0=Instant)", ds.fractureToughness, 0.0f, 100000.0f);
+    fields.FloatRange("colliderShrink", "Collider Shrink", ds.colliderShrink, 0.90f, 1.0f);
+    fields.FloatRange("maxTimerDestruction", "Debris Lifetime (s)", ds.maxTimerDestruction, 0.0f, 600.0f);
+    fields.Int("maxActiveDebris", "Max Active Debris", ds.maxActiveDebris);
+    ds.maxActiveDebris = std::clamp(ds.maxActiveDebris, 1, 2048);
+    fields.Bool("inheritTimeScale", "Inherit TimeScale", ds.inheritTimeScale);
+
+    AssetReference inMat{ ds.insideMaterial, AssetRefKind::Material };
+    fields.Asset("insideMaterial", "Inside Material", inMat);
+    ds.insideMaterial = inMat.key;
+
+    AssetReference outMat{ ds.outsideMaterial, AssetRefKind::Material };
+    fields.Asset("outsideMaterial", "Outside Material", outMat);
+    ds.outsideMaterial = outMat.key;
+
+    fields.String("bakedAsset", "Baked (.zealfracture)", ds.bakedAsset);
 }
 
 void ReflectComponent(FieldVisual& fields, ColliderComponent& collider) {
@@ -198,20 +225,20 @@ void ReflectComponent(FieldVisual& fields, ColliderComponent& collider) {
             collider.size = glm::clamp(FromVector3(size), glm::vec3(0.001f), glm::vec3(10000.0f));
         }
     } else if (collider.type == ColliderType::Sphere) {
-        fields.FloatRange("radius", "Radius", collider.radius, 0.01f, 1000.0f);
+        fields.FloatRange("radius", "Radius", collider.radius, ZealConstants::Collider::MinRadius, ZealConstants::Collider::MaxRadius);
     } else if (collider.type == ColliderType::Capsule) {
-        fields.FloatRange("radius", "Radius", collider.radius, 0.01f, 1000.0f);
+        fields.FloatRange("radius", "Radius", collider.radius, ZealConstants::Collider::MinRadius, ZealConstants::Collider::MaxRadius);
         const float minH = std::max(0.02f, collider.radius * 2.0f + 0.02f);
-        fields.FloatRange("height", "Height", collider.height, minH, 1000.0f);
+        fields.FloatRange("height", "Height", collider.height, minH, ZealConstants::Collider::MaxHeight);
     }
 }
 
 void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
     fields.Bool("playing", "Playing", ps.playing);
     fields.Bool("loop", "Loop", ps.loop);
-    fields.FloatRange("emissionRate", "Rate / sec", ps.emissionRate, 0.0f, 2000.0f);
+    fields.FloatRange("emissionRate", "Rate / sec", ps.emissionRate, ZealConstants::ParticleSystem::MinEmissionRate, ZealConstants::ParticleSystem::Inspector::MaxEmissionRate);
     fields.Int("maxParticles", "Max Particles", ps.maxParticles);
-    ps.maxParticles = std::clamp(ps.maxParticles, 1, 10000);
+    ps.maxParticles = std::clamp(ps.maxParticles, 1, ZealConstants::ParticleSystem::CapacityLimit);
 
     static const char* kShapes[] = {"Point", "Sphere", "Cone", "Box"};
     int shapeIdx = static_cast<int>(ps.shape);
@@ -219,10 +246,10 @@ void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
     ps.shape = static_cast<EmitterShape>(std::clamp(shapeIdx, 0, 3));
 
     if (ps.shape == EmitterShape::Sphere || ps.shape == EmitterShape::Cone) {
-        fields.FloatRange("shapeRadius", "Radius", ps.shapeRadius, 0.0f, 50.0f);
+        fields.FloatRange("shapeRadius", "Radius", ps.shapeRadius, ZealConstants::ParticleSystem::MinShapeRadius, ZealConstants::ParticleSystem::Inspector::MaxShapeRadius);
     }
     if (ps.shape == EmitterShape::Cone) {
-        fields.FloatRange("shapeAngleDegrees", "Cone Angle", ps.shapeAngleDegrees, 0.0f, 89.0f);
+        fields.FloatRange("shapeAngleDegrees", "Cone Angle", ps.shapeAngleDegrees, ZealConstants::ParticleSystem::MinShapeAngleDegrees, ZealConstants::ParticleSystem::MaxShapeAngleDegrees);
     }
     if (ps.shape == EmitterShape::Box) {
         Vector3 box = ToVector3(ps.shapeBoxExtents);
@@ -230,13 +257,13 @@ void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
         ps.shapeBoxExtents = glm::clamp(FromVector3(box), glm::vec3(0.01f), glm::vec3(50.0f));
     }
 
-    fields.FloatRange("startLifetimeMin", "Min Lifetime", ps.startLifetimeMin, 0.05f, 60.0f);
-    fields.FloatRange("startLifetimeMax", "Max Lifetime", ps.startLifetimeMax, ps.startLifetimeMin, 60.0f);
-    fields.FloatRange("startSpeedMin", "Min Speed", ps.startSpeedMin, 0.0f, 200.0f);
-    fields.FloatRange("startSpeedMax", "Max Speed", ps.startSpeedMax, ps.startSpeedMin, 200.0f);
-    fields.FloatRange("gravity", "Gravity", ps.gravity, -50.0f, 50.0f);
-    fields.FloatRange("startSize", "Start Size", ps.startSize, 0.01f, 20.0f);
-    fields.FloatRange("endSize", "End Size", ps.endSize, 0.01f, 20.0f);
+    fields.FloatRange("startLifetimeMin", "Min Lifetime", ps.startLifetimeMin, ZealConstants::ParticleSystem::Inspector::MinStartLifetimeMin, ZealConstants::ParticleSystem::Inspector::MaxStartLifetimeMin);
+    fields.FloatRange("startLifetimeMax", "Max Lifetime", ps.startLifetimeMax, ps.startLifetimeMin, ZealConstants::ParticleSystem::Inspector::MaxStartLifetimeMax);
+    fields.FloatRange("startSpeedMin", "Min Speed", ps.startSpeedMin, ZealConstants::ParticleSystem::MinStartSpeedMin, ZealConstants::ParticleSystem::MaxStartSpeedMin);
+    fields.FloatRange("startSpeedMax", "Max Speed", ps.startSpeedMax, ps.startSpeedMin, ZealConstants::ParticleSystem::MaxStartSpeedMax);
+    fields.FloatRange("gravity", "Gravity", ps.gravity, ZealConstants::ParticleSystem::Inspector::MinGravity, ZealConstants::ParticleSystem::Inspector::MaxGravity);
+    fields.FloatRange("startSize", "Start Size", ps.startSize, ZealConstants::ParticleSystem::Inspector::MinStartSize, ZealConstants::ParticleSystem::Inspector::MaxStartSize);
+    fields.FloatRange("endSize", "End Size", ps.endSize, ZealConstants::ParticleSystem::Inspector::MinEndSize, ZealConstants::ParticleSystem::Inspector::MaxEndSize);
 
     Color startCol = ToColor(ps.startColor);
     fields.ColorField("startColor", "Start Color", startCol);
@@ -246,7 +273,7 @@ void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
     fields.ColorField("endColor", "End Color", endCol);
     ps.endColor = ToVec4Color(endCol);
 
-    fields.FloatRange("emissiveBoost", "HDR Glow", ps.emissiveBoost, 0.0f, 20.0f);
+    fields.FloatRange("emissiveBoost", "HDR Glow", ps.emissiveBoost, ZealConstants::ParticleSystem::MinEmissiveBoost, ZealConstants::ParticleSystem::Inspector::MaxEmissiveBoost);
     fields.Bool("additiveBlend", "Additive", ps.additiveBlend);
 
     AssetReference texRef{ps.texture, AssetRefKind::Texture};
@@ -260,33 +287,33 @@ void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
 }
 
 void ReflectComponent(FieldVisual& fields, PlayerComponent& p) {
-    fields.FloatRange("speed", "Speed", p.speed, 0.1f, 30.0f);
+    fields.FloatRange("speed", "Speed", p.speed, ZealConstants::PlayerController::MinSpeed, ZealConstants::PlayerController::MaxSpeed);
     p.walkSpeed = std::min(p.walkSpeed, p.speed);
     p.crouchSpeed = std::min(p.crouchSpeed, p.speed);
-    fields.FloatRange("walkSpeed", "Walk (Shift)", p.walkSpeed, 0.1f, p.speed);
-    fields.FloatRange("crouchSpeed", "Crouch (Ctrl)", p.crouchSpeed, 0.1f, p.speed);
-    fields.FloatRange("jumpSpeed", "Jump", p.jumpSpeed, 0.0f, 20.0f);
-    fields.FloatRange("sensitivity", "Sensitivity", p.sensitivity, 0.01f, 2.0f);
+    fields.FloatRange("walkSpeed", "Walk (Shift)", p.walkSpeed, ZealConstants::PlayerController::MinWalkSpeed, p.speed);
+    fields.FloatRange("crouchSpeed", "Crouch (Ctrl)", p.crouchSpeed, ZealConstants::PlayerController::MinCrouchSpeed, p.speed);
+    fields.FloatRange("jumpSpeed", "Jump", p.jumpSpeed, ZealConstants::PlayerController::MinJumpSpeed, ZealConstants::PlayerController::MaxJumpSpeed);
+    fields.FloatRange("sensitivity", "Sensitivity", p.sensitivity, ZealConstants::PlayerController::MinSensitivity, ZealConstants::PlayerController::MaxSensitivity);
 
-    fields.FloatRange("gravity", "Gravity", p.gravity, 1.0f, 60.0f);
-    fields.FloatRange("groundAcceleration", "Ground Accel", p.groundAcceleration, 0.1f, 100.0f);
-    fields.FloatRange("airAcceleration", "Air Accel", p.airAcceleration, 0.0f, 100.0f);
-    fields.FloatRange("airSpeedCap", "Air Speed Cap", p.airSpeedCap, 0.0f, 30.0f);
-    fields.FloatRange("friction", "Friction", p.friction, 0.0f, 30.0f);
-    fields.FloatRange("stopSpeed", "Stop Speed", p.stopSpeed, 0.0f, 10.0f);
-    fields.FloatRange("stepHeight", "Max Step", p.stepHeight, 0.0f, 0.7f);
-    fields.FloatRange("maxSlope", "Max Slope", p.maxSlope, 0.0f, 80.0f);
+    fields.FloatRange("gravity", "Gravity", p.gravity, ZealConstants::PlayerController::MinGravity, ZealConstants::PlayerController::MaxGravity);
+    fields.FloatRange("groundAcceleration", "Ground Accel", p.groundAcceleration, ZealConstants::PlayerController::MinGroundAcceleration, ZealConstants::PlayerController::MaxGroundAcceleration);
+    fields.FloatRange("airAcceleration", "Air Accel", p.airAcceleration, ZealConstants::PlayerController::MinAirAcceleration, ZealConstants::PlayerController::MaxAirAcceleration);
+    fields.FloatRange("airSpeedCap", "Air Speed Cap", p.airSpeedCap, ZealConstants::PlayerController::MinAirSpeedCap, ZealConstants::PlayerController::MaxAirSpeedCap);
+    fields.FloatRange("friction", "Friction", p.friction, ZealConstants::PlayerController::MinFriction, ZealConstants::PlayerController::MaxFriction);
+    fields.FloatRange("stopSpeed", "Stop Speed", p.stopSpeed, ZealConstants::PlayerController::MinStopSpeed, ZealConstants::PlayerController::MaxStopSpeed);
+    fields.FloatRange("stepHeight", "Max Step", p.stepHeight, ZealConstants::PlayerController::MinStepHeight, ZealConstants::PlayerController::MaxStepHeight);
+    fields.FloatRange("maxSlope", "Max Slope", p.maxSlope, ZealConstants::PlayerController::SlopeFloor, ZealConstants::PlayerController::SlopeCeiling);
 
-    fields.FloatRange("radius", "Radius", p.radius, 0.1f, 0.49f);
+    fields.FloatRange("radius", "Radius", p.radius, ZealConstants::PlayerController::MinRadius, ZealConstants::PlayerController::Inspector::MaxRadius);
     const float minHeight = 2.0f * p.radius + 0.02f;
     p.height = std::max(p.height, minHeight);
-    fields.FloatRange("height", "Height", p.height, minHeight, 4.0f);
+    fields.FloatRange("height", "Height", p.height, minHeight, ZealConstants::PlayerController::MaxHeight);
     p.crouchHeight = std::clamp(p.crouchHeight, minHeight, p.height);
     fields.FloatRange("crouchHeight", "Crouch Height", p.crouchHeight, minHeight, p.height);
     p.eyeHeight = std::min(p.eyeHeight, p.height - 0.05f);
     p.crouchEyeHeight = std::min(p.crouchEyeHeight, p.crouchHeight - 0.05f);
-    fields.FloatRange("eyeHeight", "Eye Height", p.eyeHeight, 0.1f, p.height - 0.05f);
-    fields.FloatRange("crouchEyeHeight", "Crouch Eyes", p.crouchEyeHeight, 0.1f, p.crouchHeight - 0.05f);
+    fields.FloatRange("eyeHeight", "Eye Height", p.eyeHeight, ZealConstants::PlayerController::MinEyeHeight, p.height - 0.05f);
+    fields.FloatRange("crouchEyeHeight", "Crouch Eyes", p.crouchEyeHeight, ZealConstants::PlayerController::MinCrouchEyeHeight, p.crouchHeight - 0.05f);
 }
 
 void ReflectComponent(FieldVisual& fields, SkinnedMeshRendererComponent& sm) {
@@ -318,7 +345,7 @@ void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp) {
 }
 
 void ReflectComponent(FieldVisual& fields, AudioListenerComponent& listener) {
-    fields.FloatRange("masterGain", "Master Gain", listener.masterGain, 0.0f, 2.0f);
+    fields.FloatRange("masterGain", "Master Gain", listener.masterGain, ZealConstants::AudioListener::MinMasterGain, ZealConstants::AudioListener::MaxMasterGain);
 }
 
 void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
@@ -338,18 +365,18 @@ void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
     src.loadMode = static_cast<AudioLoadMode>(std::clamp(modeIdx, 0, 1));
 
     fields.Int("priority", "Priority (0=High)", src.priority);
-    src.priority = std::clamp(src.priority, 0, 255);
+    src.priority = std::clamp(src.priority, 0, ZealConstants::Audio::LowestPriority);
 
-    fields.FloatRange("volume", "Volume", src.volume, 0.0f, 2.0f);
-    fields.FloatRange("pitch", "Pitch", src.pitch, 0.1f, 4.0f);
+    fields.FloatRange("volume", "Volume", src.volume, ZealConstants::AudioSource::MinVolume, ZealConstants::AudioSource::MaxVolume);
+    fields.FloatRange("pitch", "Pitch", src.pitch, ZealConstants::AudioSource::MinPitch, ZealConstants::AudioSource::MaxPitch);
     fields.Bool("loop", "Loop", src.loop);
     fields.Bool("playOnAwake", "Play On Awake", src.playOnAwake);
 
-    fields.FloatRange("spatialBlend", "Spatial (2D-3D)", src.spatialBlend, 0.0f, 1.0f);
+    fields.FloatRange("spatialBlend", "Spatial (2D-3D)", src.spatialBlend, ZealConstants::AudioSource::MinSpatialBlend, ZealConstants::AudioSource::MaxSpatialBlend);
     if (src.spatialBlend > 0.001f) {
-        fields.FloatRange("minDistance", "Min Distance", src.minDistance, 0.01f, 1000.0f);
+        fields.FloatRange("minDistance", "Min Distance", src.minDistance, ZealConstants::AudioSource::NearDistanceFloor, ZealConstants::AudioSource::Inspector::NearDistanceCeiling);
         const float minMax = src.minDistance + 0.01f;
-        fields.FloatRange("maxDistance", "Max Distance", src.maxDistance, minMax, 10000.0f);
+        fields.FloatRange("maxDistance", "Max Distance", src.maxDistance, minMax, ZealConstants::AudioSource::FarDistanceCeiling);
 
         static const char* kRolloffs[] = {"Inverse", "Linear", "Exponential"};
         int rollIdx = static_cast<int>(src.rolloff);
@@ -358,7 +385,7 @@ void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
 
         fields.Bool("occlusionEnabled", "Raycast Occlusion", src.occlusionEnabled);
         if (src.occlusionEnabled) {
-            fields.FloatRange("occlusionVolumeScale", "Occluded Gain", src.occlusionVolumeScale, 0.05f, 1.0f);
+            fields.FloatRange("occlusionVolumeScale", "Occluded Gain", src.occlusionVolumeScale, ZealConstants::AudioSource::MinOcclusionVolumeScale, ZealConstants::AudioSource::MaxOcclusionVolumeScale);
         }
     }
 }
@@ -373,7 +400,7 @@ void ReflectComponent(FieldVisual& fields, UICanvasComponent& canvas) {
         Vector2 refRes = ToVector2(canvas.referenceResolution);
         fields.Vector2Field("referenceResolution", "Reference Resolution", refRes);
         canvas.referenceResolution = glm::max(glm::vec2(320.0f, 200.0f), FromVector2(refRes));
-        fields.FloatRange("matchWidthOrHeight", "Match Width/Height", canvas.matchWidthOrHeight, 0.0f, 1.0f);
+        fields.FloatRange("matchWidthOrHeight", "Match Width/Height", canvas.matchWidthOrHeight, ZealConstants::Canvas::MinMatchWidthOrHeight, ZealConstants::Canvas::MaxMatchWidthOrHeight);
     }
 
     fields.Int("sortOrder", "Sort Order", canvas.sortOrder);
@@ -412,8 +439,8 @@ void ReflectComponent(FieldVisual& fields, UIImageComponent& img) {
     fields.ColorField("color", "Color", col);
     img.color = ToVec4Color(col);
 
-    fields.FloatRange("cornerRadius", "Corner Radius", img.cornerRadius, 0.0f, 256.0f);
-    fields.FloatRange("borderWidth", "Border Width", img.borderWidth, 0.0f, 32.0f);
+    fields.FloatRange("cornerRadius", "Corner Radius", img.cornerRadius, ZealConstants::Image::MinCornerRadius, ZealConstants::Image::MaxCornerRadius);
+    fields.FloatRange("borderWidth", "Border Width", img.borderWidth, ZealConstants::Image::MinBorderWidth, ZealConstants::Image::MaxBorderWidth);
     if (img.borderWidth > 0.001f) {
         Color borderCol = ToColor(img.borderColor);
         fields.ColorField("borderColor", "Border Color", borderCol);
@@ -425,7 +452,7 @@ void ReflectComponent(FieldVisual& fields, UIImageComponent& img) {
     fields.EnumField("fillMethod", "Fill Method", fillIdx, kFillMethods, 3);
     img.fillMethod = static_cast<UIFillMethod>(std::clamp(fillIdx, 0, 2));
     if (img.fillMethod != UIFillMethod::None) {
-        fields.FloatRange("fillAmount", "Fill Amount", img.fillAmount, 0.0f, 1.0f);
+        fields.FloatRange("fillAmount", "Fill Amount", img.fillAmount, ZealConstants::Image::MinFillAmount, ZealConstants::Image::MaxFillAmount);
     }
 
     fields.Bool("raycastTarget", "Raycast Target", img.raycastTarget);
@@ -434,7 +461,7 @@ void ReflectComponent(FieldVisual& fields, UIImageComponent& img) {
 void ReflectComponent(FieldVisual& fields, UITextComponent& txt) {
     fields.String("text", "Text", txt.text);
     fields.String("fontAsset", "Font Path", txt.fontAsset);
-    fields.FloatRange("fontSize", "Font Size", txt.fontSize, 8.0f, 160.0f);
+    fields.FloatRange("fontSize", "Font Size", txt.fontSize, ZealConstants::Text::MinFontSize, ZealConstants::Text::MaxFontSize);
 
     Color col = ToColor(txt.color);
     fields.ColorField("color", "Color", col);
@@ -514,12 +541,12 @@ void ReflectComponent(FieldVisual& fields, UIToggleComponent& toggle) {
 }
 
 void ReflectComponent(FieldVisual& fields, NavMeshSurfaceComponent& surface) {
-    fields.FloatRange("agentRadius", "Agent Radius", surface.agentRadius, 0.1f, 5.0f);
-    fields.FloatRange("agentHeight", "Agent Height", surface.agentHeight, 0.4f, 10.0f);
-    fields.FloatRange("maxSlope", "Max Slope (deg)", surface.maxSlope, 5.0f, 80.0f);
-    fields.FloatRange("maxClimb", "Max Step Height", surface.maxClimb, 0.05f, 3.0f);
-    fields.FloatRange("cellSize", "Cell Size", surface.cellSize, 0.05f, 1.5f);
-    fields.FloatRange("cellHeight", "Cell Height", surface.cellHeight, 0.05f, 1.0f);
+    fields.FloatRange("agentRadius", "Agent Radius", surface.agentRadius, ZealConstants::NavMeshSurface::MinAgentRadius, ZealConstants::NavMeshSurface::MaxAgentRadius);
+    fields.FloatRange("agentHeight", "Agent Height", surface.agentHeight, ZealConstants::NavMeshSurface::MinAgentHeight, ZealConstants::NavMeshSurface::MaxAgentHeight);
+    fields.FloatRange("maxSlope", "Max Slope (deg)", surface.maxSlope, ZealConstants::NavMeshSurface::SlopeFloor, ZealConstants::NavMeshSurface::SlopeCeiling);
+    fields.FloatRange("maxClimb", "Max Step Height", surface.maxClimb, ZealConstants::NavMeshSurface::ClimbFloor, ZealConstants::NavMeshSurface::ClimbCeiling);
+    fields.FloatRange("cellSize", "Cell Size", surface.cellSize, ZealConstants::NavMeshSurface::MinCellSize, ZealConstants::NavMeshSurface::MaxCellSize);
+    fields.FloatRange("cellHeight", "Cell Height", surface.cellHeight, ZealConstants::NavMeshSurface::MinCellHeight, ZealConstants::NavMeshSurface::MaxCellHeight);
     fields.Bool("useBounds", "Limit To Bounds", surface.useBounds);
     if (surface.useBounds) {
         Vector3 center = ToVector3(surface.boundsCenter);
@@ -535,12 +562,12 @@ void ReflectComponent(FieldVisual& fields, NavMeshSurfaceComponent& surface) {
 }
 
 void ReflectComponent(FieldVisual& fields, NavMeshAgentComponent& agent) {
-    fields.FloatRange("speed", "Speed", agent.speed, 0.0f, 50.0f);
-    fields.FloatRange("acceleration", "Acceleration", agent.acceleration, 0.1f, 100.0f);
-    fields.FloatRange("angularSpeed", "Angular Speed", agent.angularSpeed, 0.0f, 1080.0f);
-    fields.FloatRange("radius", "Radius", agent.radius, 0.1f, 5.0f);
-    fields.FloatRange("height", "Height", agent.height, 0.4f, 10.0f);
-    fields.FloatRange("stoppingDistance", "Stopping Distance", agent.stoppingDistance, 0.0f, 20.0f);
+    fields.FloatRange("speed", "Speed", agent.speed, ZealConstants::NavMeshAgent::MinSpeed, ZealConstants::NavMeshAgent::MaxSpeed);
+    fields.FloatRange("acceleration", "Acceleration", agent.acceleration, ZealConstants::NavMeshAgent::MinAcceleration, ZealConstants::NavMeshAgent::MaxAcceleration);
+    fields.FloatRange("angularSpeed", "Angular Speed", agent.angularSpeed, ZealConstants::NavMeshAgent::MinAngularSpeed, ZealConstants::NavMeshAgent::MaxAngularSpeed);
+    fields.FloatRange("radius", "Radius", agent.radius, ZealConstants::NavMeshAgent::MinRadius, ZealConstants::NavMeshAgent::MaxRadius);
+    fields.FloatRange("height", "Height", agent.height, ZealConstants::NavMeshAgent::MinHeight, ZealConstants::NavMeshAgent::MaxHeight);
+    fields.FloatRange("stoppingDistance", "Stopping Distance", agent.stoppingDistance, ZealConstants::NavMeshAgent::MinStoppingDistance, ZealConstants::NavMeshAgent::MaxStoppingDistance);
     fields.Bool("autoBraking", "Auto Braking", agent.autoBraking);
     fields.Bool("updateRotation", "Update Rotation", agent.updateRotation);
 

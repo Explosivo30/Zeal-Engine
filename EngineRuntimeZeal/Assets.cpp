@@ -269,13 +269,17 @@ const Model& AssetManager::GetModel(const std::string& key) {
 
 const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
 {
-    const std::string resolved = (key == "builtin:cube") ? key : ResolveKey(key);
+    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key.rfind("runtime:", 0) == 0);
+    const std::string resolved = isBuiltinOrRuntime ? key : ResolveKey(key);
     if (resolved.empty())
         return nullptr;
 
     const std::unordered_map<std::string, std::unique_ptr<MeshAsset>>::const_iterator found = meshAssets.find(resolved);
     if (found != meshAssets.end())
         return found->second.get();
+
+    if (key.rfind("runtime:", 0) == 0)
+        return nullptr;
 
     if (!failedGpuMeshes.count(resolved))
     {
@@ -313,7 +317,8 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
 
 const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
 {
-    const std::string resolved = (key == "builtin:cube") ? key : ResolveKey(key);
+    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key.rfind("runtime:", 0) == 0);
+    const std::string resolved = isBuiltinOrRuntime ? key : ResolveKey(key);
     if (resolved.empty())
         return nullptr;
 
@@ -339,6 +344,36 @@ const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
         messages.push_back(e.what());
         return nullptr;
     }
+}
+
+void AssetManager::RegisterRuntimeMesh(const std::string& key, MeshAsset asset)
+{
+    if (key.empty()) return;
+    fractureHulls.erase(key);
+    gpuMeshes.erase(key);
+    failedGpuMeshes.erase(key);
+    meshAssets[key] = std::make_unique<MeshAsset>(std::move(asset));
+}
+
+void AssetManager::RegisterFractureMesh(const std::string& key, const MeshAsset& mesh, const std::vector<glm::vec3>& points)
+{
+    RegisterRuntimeMesh(key, mesh);
+    if (points.size() >= 4) fractureHulls.emplace(key, points);
+}
+
+const std::vector<glm::vec3>* AssetManager::FractureHull(const std::string& key) const
+{
+    const auto it = fractureHulls.find(key);
+    return it == fractureHulls.end() ? nullptr : &it->second;
+}
+
+void AssetManager::UnregisterRuntimeMesh(const std::string& key)
+{
+    if (key.empty()) return;
+    fractureHulls.erase(key);
+    gpuMeshes.erase(key);
+    meshAssets.erase(key);
+    failedGpuMeshes.erase(key);
 }
 
 const SkinnedModelAsset* AssetManager::GetSkinnedAsset(const std::string& key) {

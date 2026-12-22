@@ -1,4 +1,5 @@
 #pragma once
+#include "ZealConstants.h"
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -33,16 +34,22 @@ enum class LightType { Directional, Point, Spot };
 struct LightComponent {
     LightType type=LightType::Directional;
     glm::vec3 color{1.f};
-    float intensity=1.f,range=15.f,innerAngle=10.f,outerAngle=15.f;
+    float intensity = ZealConstants::Light::DefaultIntensity;
+    float range = ZealConstants::Light::DefaultRange;
+    float innerAngle = ZealConstants::Light::DefaultInnerAngle;
+    float outerAngle = ZealConstants::Light::DefaultOuterAngle;
     bool enabled=true,followCamera=false;
 };
 
 struct CameraComponent {
     bool enabled=true,main=true;
-    float fov=60.f,nearPlane=.1f,farPlane=100.f,moveSpeed=3.f;
+    float fov = ZealConstants::Camera::DefaultFov;
+    float nearPlane = ZealConstants::Camera::DefaultNearPlane;
+    float farPlane = ZealConstants::Camera::DefaultFarPlane;
+    float moveSpeed = ZealConstants::Camera::DefaultMoveSpeed;
     bool usePhysicalLens = false;
-    float focalLengthMm = 35.0f;
-    float sensorHeightMm = 24.0f;
+    float focalLengthMm = ZealConstants::Camera::DefaultFocalLengthMm;
+    float sensorHeightMm = ZealConstants::Camera::DefaultSensorHeightMm;
 };
 
 enum class ColliderType { Box, Sphere, Capsule, ConvexHull, Mesh };
@@ -54,18 +61,32 @@ struct ColliderComponent {
     bool isTrigger = false;
     glm::vec3 center{ 0.0f };
     glm::vec3 size{ 1.0f };
-    float radius = 0.5f;
-    float height = 2.0f;
+    float radius = ZealConstants::Collider::DefaultRadius;
+    float height = ZealConstants::Collider::DefaultHeight;
     std::uint32_t layer = 0;               // Collision layer index (0..31)
     std::uint32_t layerMask = 0xFFFFFFFFu; // Bitmask of layers this collider interacts with
 };
 
 struct PlayerComponent {
     bool enabled=true;
-    float radius=.34f,height=1.8f,crouchHeight=1.1f,eyeHeight=1.62f,crouchEyeHeight=1.f;
-    float speed=6.35f,walkSpeed=2.8f,crouchSpeed=1.9f,groundAcceleration=10.f;
-    float airAcceleration=12.f,airSpeedCap=.76f,friction=5.2f,stopSpeed=2.f;
-    float gravity=20.32f,jumpSpeed=6.8f,stepHeight=.3f,maxSlope=46.f,sensitivity=.16f;
+    float radius = ZealConstants::PlayerController::DefaultRadius;
+    float height = ZealConstants::PlayerController::DefaultHeight;
+    float crouchHeight = ZealConstants::PlayerController::DefaultCrouchHeight;
+    float eyeHeight = ZealConstants::PlayerController::DefaultEyeHeight;
+    float crouchEyeHeight = ZealConstants::PlayerController::DefaultCrouchEyeHeight;
+    float speed = ZealConstants::PlayerController::DefaultSpeed;
+    float walkSpeed = ZealConstants::PlayerController::DefaultWalkSpeed;
+    float crouchSpeed = ZealConstants::PlayerController::DefaultCrouchSpeed;
+    float groundAcceleration = ZealConstants::PlayerController::DefaultGroundAcceleration;
+    float airAcceleration = ZealConstants::PlayerController::DefaultAirAcceleration;
+    float airSpeedCap = ZealConstants::PlayerController::DefaultAirSpeedCap;
+    float friction = ZealConstants::PlayerController::DefaultFriction;
+    float stopSpeed = ZealConstants::PlayerController::DefaultStopSpeed;
+    float gravity = ZealConstants::PlayerController::DefaultGravity;
+    float jumpSpeed = ZealConstants::PlayerController::DefaultJumpSpeed;
+    float stepHeight = ZealConstants::PlayerController::DefaultStepHeight;
+    float maxSlope = ZealConstants::PlayerController::DefaultMaxSlope;
+    float sensitivity = ZealConstants::PlayerController::DefaultSensitivity;
 };
 
 enum class BodyType {Static, Kinematic, Dynamic};
@@ -75,11 +96,11 @@ struct RigidBodyComponent
     BodyType bodyType = BodyType::Dynamic;
     bool enabled = true;
     float mass = 1.0f;
-    float linearDamping = 0.05f;
-    float angularDamping = 0.05f;
+    float linearDamping = ZealConstants::RigidBody::DefaultLinearDamping;
+    float angularDamping = ZealConstants::RigidBody::DefaultAngularDamping;
     float gravityScale = 1.0f;
-    float friction = 0.5f;
-    float restitution = 0.1f;
+    float friction = ZealConstants::RigidBody::DefaultFriction;
+    float restitution = ZealConstants::RigidBody::DefaultRestitution;
     bool useGravity = true;
     bool continuousCollision = false;
     bool freezePosX = false, freezePosY = false, freezePosZ = false;
@@ -99,16 +120,48 @@ struct JointComponent
     glm::vec3 axis{ 0.0f, 1.0f, 0.0f };
     glm::vec3 secondaryAxis{ 1.0f, 0.0f, 0.0f };
     bool useLimits = false;
-    float limitMin = -45.0f; // Degrees for Hinge/Cone, meters for Slider/Distance
-    float limitMax = 45.0f;
+    float limitMin = ZealConstants::Joint::DefaultLimitMin; // Degrees for Hinge/Cone, meters for Slider/Distance
+    float limitMax = ZealConstants::Joint::DefaultLimitMax;
     bool useSpring = false;
-    float springFrequency = 2.0f;
-    float springDamping = 0.5f;
+    float springFrequency = ZealConstants::Joint::DefaultSpringFrequency;
+    float springDamping = ZealConstants::Joint::DefaultSpringDamping;
     bool useMotor = false;
     float motorTargetVelocity = 0.0f;
-    float motorMaxForce = 50.0f;
+    float motorMaxForce = ZealConstants::Joint::DefaultMotorMaxForce;
     float breakForce = 0.0f; // 0 = unbreakable; > 0 breaks when constraint force (N) exceeds threshold
     bool collideConnected = false;
+};
+
+// Bitmask flags matching VoronoirShred Anchor faces (Bottom, Top, Left, Right, Front, Back)
+enum FractureAnchor : std::uint32_t
+{
+    AnchorNone   = 0u,
+    AnchorLeft   = 1u << 0,
+    AnchorRight  = 1u << 1,
+    AnchorBottom = 1u << 2,
+    AnchorTop    = 1u << 3,
+    AnchorFront  = 1u << 4,
+    AnchorBack   = 1u << 5
+};
+
+struct DestructibleComponent
+{
+    bool enabled = true;
+    std::uint32_t anchor = AnchorBottom;
+    int chunks = 24;
+    int seed = 1337;
+    float density = 50.0f;
+    float internalStrength = 100.0f;
+    float impactThreshold = 8.0f;
+    float forceMultiplier = 1.0f;
+    float fractureToughness = 0.0f; // > 0 requires cumulative impact damage before first fracture
+    float colliderShrink = 0.99f;
+    float maxTimerDestruction = 30.0f; // Seconds before detached debris despawns (0 = keep forever)
+    int maxActiveDebris = 128;
+    std::string insideMaterial;
+    std::string outsideMaterial;
+    std::string bakedAsset; // Optional pre-baked .zealfracture cache
+    bool inheritTimeScale = true;
 };
 
 struct SkinnedMeshRendererComponent
@@ -133,7 +186,7 @@ struct AnimatorComponent
     bool loop = true;
     float speed = 1.0f;
     float currentTime = 0.0f;
-    float defaultCrossFade = 0.15f;
+    float defaultCrossFade = ZealConstants::Animator::CrossFadeSeconds;
     std::string clipName;
     std::uint32_t timeChannel = 0; // TimeChannels::World for selective time
     std::vector<AnimatorClipEvent> events;
@@ -145,7 +198,7 @@ struct DecalComponent
     std::string texture;
     glm::vec4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
     float opacity = 1.0f;
-    float normalAngleFade = 0.25f; // Fades decal on steep grazing faces
+    float normalAngleFade = ZealConstants::Decal::DefaultNormalAngleFade; // Fades decal on steep grazing faces
     int sortOrder = 0;             // Higher sortOrder renders on top of lower ones
 };
 
@@ -179,6 +232,7 @@ struct GameObject {
     std::optional<PlayerComponent> player;
     std::optional<RigidBodyComponent> rigidBody;
     std::optional<JointComponent> joint;
+    std::optional<DestructibleComponent> destructible;
     std::optional<SkinnedMeshRendererComponent> skinnedMesh;
     std::optional<AnimatorComponent> animator;
     std::optional<DecalComponent> decal;
@@ -202,13 +256,13 @@ struct SceneFog {
     bool enabled = false;
     glm::vec3 color{ 0.60f, 0.70f, 0.84f };
     glm::vec3 sunScatterColor{ 1.0f, 0.88f, 0.68f };
-    float density = 0.014f;
-    float startDistance = 12.0f;
-    float heightFalloff = 0.08f;
+    float density = ZealConstants::SceneFog::DefaultDensity;
+    float startDistance = ZealConstants::SceneFog::DefaultStartDistance;
+    float heightFalloff = ZealConstants::SceneFog::DefaultHeightFalloff;
     float baseHeight = 0.0f;
-    float maxOpacity = 0.92f;
-    float sunScatterIntensity = 0.45f;
-    float skyFogBlend = 0.65f;
+    float maxOpacity = ZealConstants::SceneFog::DefaultMaxOpacity;
+    float sunScatterIntensity = ZealConstants::SceneFog::DefaultSunScatterIntensity;
+    float skyFogBlend = ZealConstants::SceneFog::DefaultSkyFogBlend;
 
     bool operator==(const SceneFog& o) const {
         return enabled == o.enabled && color == o.color && sunScatterColor == o.sunScatterColor &&
@@ -223,20 +277,26 @@ struct SceneLighting {
     glm::vec3 position{0.f,0.f,1.f};
     glm::vec3 background{.055f,.075f,.105f};
     glm::vec3 ambientColor{.93f,.97f,1.f};
-    float ambientIntensity=.18f;
+    float ambientIntensity = ZealConstants::SceneLighting::DefaultAmbientIntensity;
     SceneFog fog;
 };
 
 struct DayNightCycle {
     bool enabled=false;
-    float angle=0.f,duration=60.f,radius=40.f;
+    float angle = ZealConstants::DayNightCycle::DefaultAngle;
+    float duration = ZealConstants::DayNightCycle::DefaultDuration;
+    float radius = ZealConstants::DayNightCycle::DefaultRadius;
     uint32_t sun=0,moon=0,sunVisual=0,moonVisual=0;
 };
 
 struct SceneView {
     bool hasCamera=false,showGrid=true,highlightSelection=true,showHelpers=true;
     glm::vec3 position{10.f,8.f,14.f};
-    float yaw=-125.f,pitch=-22.f,fov=55.f,nearPlane=.05f,farPlane=1000.f;
+    float yaw = ZealConstants::SceneView::DefaultYaw;
+    float pitch = ZealConstants::SceneView::DefaultPitch;
+    float fov = ZealConstants::SceneView::DefaultFov;
+    float nearPlane = ZealConstants::SceneView::DefaultNearPlane;
+    float farPlane = ZealConstants::SceneView::DefaultFarPlane;
 };
 
 // Prefab data holding a root object and all its descendants

@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "EditorPanelHelpers.h"
 #include "../RebelUI.h"
@@ -71,26 +72,26 @@ void DrawMaterialAssetProperties(const std::string& matKey,
         texField("AO Map", "##MatAOMap", edited.aoMap);
         RebelUI::PropertyLabel(TR("Metallic", "Metálico"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatMetallic", &edited.metallic, 0.0f, 1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("##MatMetallic", &edited.metallic, ZealConstants::MaterialAsset::MinMetallic, ZealConstants::MaterialAsset::MaxMetallic, "%.2f");
         RebelUI::PropertyLabel(TR("Roughness", "Rugosidad"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatRoughness", &edited.roughness, 0.04f, 1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("##MatRoughness", &edited.roughness, ZealConstants::MaterialAsset::MinRoughness, ZealConstants::MaterialAsset::MaxRoughness, "%.2f");
     }
     if (edited.shader == MaterialShader::StylizedToon) {
         RebelUI::PropertyLabel(TR("Toon Steps", "Bandas Toon"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderInt("##MatToonSteps", &edited.toonSteps, 1, 12);
+        changed |= ImGui::SliderInt("##MatToonSteps", &edited.toonSteps, ZealConstants::MaterialAsset::MinToonSteps, ZealConstants::MaterialAsset::MaxToonSteps);
         RebelUI::PropertyLabel(TR("Smoothness", "Suavizado"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatToonSmooth", &edited.toonSmoothness, 0.001f, 0.5f, "%.3f");
+        changed |= ImGui::SliderFloat("##MatToonSmooth", &edited.toonSmoothness, ZealConstants::MaterialAsset::MinToonSmoothness, ZealConstants::MaterialAsset::MaxToonSmoothness, "%.3f");
         RebelUI::PropertyLabel(TR("Rim Color", "Color Borde"));
         changed |= ImGui::ColorEdit3("##MatRimColor", &edited.rimColor.x, ImGuiColorEditFlags_NoInputs);
         RebelUI::PropertyLabel(TR("Rim Strength", "Fuerza Borde"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatRimStr", &edited.rimStrength, 0.0f, 2.0f, "%.2f");
+        changed |= ImGui::SliderFloat("##MatRimStr", &edited.rimStrength, ZealConstants::MaterialAsset::MinRimStrength, ZealConstants::MaterialAsset::MaxRimStrength, "%.2f");
     }
     if (edited.shader == MaterialShader::Custom) {
-        char fragBuf[256]{};
+        char fragBuf[ZealConstants::Buffers::MaterialsInspector::FragBufCapacity]{};
         Zeal::Platform::CopyString(fragBuf, edited.customFragmentShader);
         RebelUI::PropertyLabel("Frag Shader");
         ImGui::SetNextItemWidth(-1.0f);
@@ -98,7 +99,7 @@ void DrawMaterialAssetProperties(const std::string& matKey,
             edited.customFragmentShader = fragBuf;
             changed = true;
         }
-        char vertBuf[256]{};
+        char vertBuf[ZealConstants::Buffers::MaterialsInspector::VertBufCapacity]{};
         Zeal::Platform::CopyString(vertBuf, edited.customVertexShader);
         RebelUI::PropertyLabel("Vert Shader");
         ImGui::SetNextItemWidth(-1.0f);
@@ -112,11 +113,11 @@ void DrawMaterialAssetProperties(const std::string& matKey,
     changed |= ImGui::ColorEdit3("##MatEmissive", &edited.emissiveColor.x, ImGuiColorEditFlags_NoInputs);
     RebelUI::PropertyLabel(TR("Emissive Int.", "Int. Emisiva"));
     ImGui::SetNextItemWidth(-1.0f);
-    changed |= ImGui::DragFloat("##MatEmissiveInt", &edited.emissiveIntensity, 0.1f, 0.0f, 50.0f, "%.2f");
+    changed |= ImGui::DragFloat("##MatEmissiveInt", &edited.emissiveIntensity, ZealConstants::Editor::MaterialsInspector::StepMatEmissiveInt, ZealConstants::Editor::MaterialsInspector::MinMatEmissiveInt, ZealConstants::Editor::MaterialsInspector::MaxMatEmissiveInt, "%.2f");
     if (edited.queue == RenderQueue::AlphaCutout) {
         RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatCutoff", &edited.alphaCutoff, 0.0f, 1.0f, "%.2f");
+        changed |= ImGui::SliderFloat("##MatCutoff", &edited.alphaCutoff, ZealConstants::MaterialAsset::MinAlphaCutoff, ZealConstants::MaterialAsset::MaxAlphaCutoff, "%.2f");
     }
     RebelUI::PropertyLabel(TR("Double Sided", "Doble cara"));
     if (RebelUI::ToggleSwitch("##MatDouble", &edited.doubleSided)) {

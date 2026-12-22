@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "ScriptInspector.h"
 #include "Platform.h"
 
@@ -174,7 +175,7 @@ void ScriptInspectorFields::String(const char* key, const char* label, std::stri
 
     TryLoadField<std::string>(object, scriptName, key, value);
 
-    char buffer[256];
+    char buffer[ZealConstants::Buffers::ScriptInspector::BufferCapacity];
     Zeal::Platform::CopyString(buffer, value);
 
     const char* displayLabel = (label != nullptr) ? label : key;

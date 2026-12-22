@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "RHI.h"
 
@@ -57,9 +58,9 @@ private:
     std::vector<std::uint8_t> atlasPixels;
     int atlasWidth = 0;
     int atlasHeight = 0;
-    float basePixelHeight = 48.0f;
-    float ascentPixels = 36.0f;
-    float lineStepPixels = 48.0f;
+    float basePixelHeight = ZealConstants::UIFont::DefaultBasePixelHeight;
+    float ascentPixels = ZealConstants::UIFont::DefaultAscentPixels;
+    float lineStepPixels = ZealConstants::UIFont::DefaultLineStepPixels;
     bool loaded = false;
     bool gpuDirty = false;
     Zeal::RHI::Texture2D atlasTexture;

@@ -132,6 +132,7 @@
     <ClInclude Include="..\ZealEditor\Input.h" />
     <ClInclude Include="..\ZealEditor\InputState.h" />
     <ClInclude Include="EngineAPI.h" />
+    <ClInclude Include="ZealConstants.h" />
     <ClInclude Include="EngineExport.h" />
     <ClInclude Include="Platform.h" />
     <ClInclude Include="Transform.h" />

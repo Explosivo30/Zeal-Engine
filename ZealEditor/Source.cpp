@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -127,7 +128,7 @@ void VerifyOpenGL46Context() {
     GLint major = 0, minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
-    if (major < 4 || (major == 4 && minor < 6)) {
+    if (major < ZealConstants::OpenGL::Major || (major == ZealConstants::OpenGL::Major && minor < ZealConstants::OpenGL::Minor)) {
         throw std::runtime_error("Zeal Engine requires OpenGL 4.6 Core, but the driver provided " +
                                  std::to_string(major) + "." + std::to_string(minor) + ".");
     }
@@ -506,8 +507,8 @@ int main(int argc, char** argv) {
         glfwSetErrorCallback([](int code, const char* message) { std::cerr << "GLFW " << code << ": " << message << '\n'; });
         if (!glfwInit()) throw std::runtime_error("Could not initialize GLFW.");
         runtime.glfw = true;
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, ZealConstants::OpenGL::Major);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, ZealConstants::OpenGL::Minor);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #ifdef _DEBUG

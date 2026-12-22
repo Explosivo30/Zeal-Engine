@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "EditorPanelHelpers.h"
 #include "../RebelUI.h"
@@ -68,7 +69,7 @@ void Editor::DrawMeshImpostorInspector(const std::string& meshKey) {
 
         RebelUI::PropertyLabel(TR("LOD Threshold", "Umbral LOD"));
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::SliderFloat("##ImpThreshold", &settings.screenSizeThreshold, 0.01f, 0.40f, "%.3f");
+        ImGui::SliderFloat("##ImpThreshold", &settings.screenSizeThreshold, ZealConstants::Editor::ImpostorInspector::MinImpThreshold, ZealConstants::Editor::ImpostorInspector::MaxImpThreshold, "%.3f");
 
         RebelUI::PropertyLabel("KTX2 (BC7)");
         RebelUI::ToggleSwitch("##ImpKtx2", &settings.compressKtx2);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 
 #include <glm.hpp>
@@ -54,18 +55,18 @@ struct AudioSourceComponent {
     AudioBus bus = AudioBus::SFX;
     std::string mixerGroup; // Optional hierarchical sub-group under bus (e.g. "SFX/Weapons")
     AudioLoadMode loadMode = AudioLoadMode::Memory;
-    int priority = 128; // 0 = highest priority, 255 = lowest
+    int priority = ZealConstants::AudioSource::DefaultPriority; // 0 = highest priority, 255 = lowest
     float volume = 1.0f;
     float pitch = 1.0f;
     bool loop = false;
     bool playOnAwake = false;
     float spatialBlend = 1.0f; // 0 = pure 2D, 1 = full 3D spatialized
     float minDistance = 1.0f;
-    float maxDistance = 35.0f;
+    float maxDistance = ZealConstants::AudioSource::DefaultMaxDistance;
     AudioRolloff rolloff = AudioRolloff::Inverse;
     bool occlusionEnabled = false;
-    float occlusionLowPassHz = 800.0f;
-    float occlusionVolumeScale = 0.45f;
+    float occlusionLowPassHz = ZealConstants::AudioSource::DefaultOcclusionLowPassHz;
+    float occlusionVolumeScale = ZealConstants::AudioSource::DefaultOcclusionVolumeScale;
 };
 
 // Weighted randomized sound cue asset (.zealcue JSON)
@@ -78,11 +79,11 @@ struct SoundCueAsset {
     std::vector<SoundCueEntry> entries;
     AudioBus bus = AudioBus::SFX;
     std::string mixerGroup;
-    int priority = 128;
-    float volumeMin = 0.9f;
+    int priority = ZealConstants::SoundCueAsset::DefaultPriority;
+    float volumeMin = ZealConstants::SoundCueAsset::DefaultVolumeMin;
     float volumeMax = 1.0f;
-    float pitchMin = 0.95f;
-    float pitchMax = 1.05f;
+    float pitchMin = ZealConstants::SoundCueAsset::DefaultPitchMin;
+    float pitchMax = ZealConstants::SoundCueAsset::DefaultPitchMax;
     float cooldownSeconds = 0.0f;
     std::uint32_t maxConcurrent = 4;
     bool noRepeatLast = true;

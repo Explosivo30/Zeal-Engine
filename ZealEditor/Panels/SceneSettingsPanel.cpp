@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "EditorPanel.h"
 #include "EditorPanelHelpers.h"
@@ -61,7 +62,7 @@ void Editor::SceneSettings() {
 
                 RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
                 float intensity = settings.lighting.ambientIntensity;
-                const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, 0.0f, 4.0f, "%.2f");
+                const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, ZealConstants::Editor::SceneSettingsPanel::MinAmbientIntensity, ZealConstants::Editor::SceneSettingsPanel::MaxAmbientIntensity, "%.2f");
                 if (valueChanged && std::isfinite(intensity)) {
                     const SceneLighting prev = settings.lighting;
                     settings.lighting.ambientIntensity = std::clamp(intensity, 0.0f, 10.0f);
@@ -162,37 +163,37 @@ void Editor::SceneSettings() {
 
                     RebelUI::PropertyLabel(TR("Density", "Densidad"));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##FogDensity", &edited.density, 0.0f, 0.12f, "%.4f"))
+                    if (ImGui::SliderFloat("##FogDensity", &edited.density, ZealConstants::Editor::SceneSettingsPanel::MinFogDensity, ZealConstants::Editor::SceneSettingsPanel::MaxFogDensity, "%.4f"))
                         applyFogEdit("Edit Fog Density", CommandHistory::MakeMergeKey(0u, 9103u), edited);
 
                     RebelUI::PropertyLabel(TR("Start Dist.", "Inicio dist."));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##FogStart", &edited.startDistance, 0.5f, 0.0f, 250.0f, "%.1f m"))
+                    if (ImGui::DragFloat("##FogStart", &edited.startDistance, ZealConstants::Editor::SceneSettingsPanel::StepFogStart, ZealConstants::Editor::SceneSettingsPanel::MinFogStart, ZealConstants::Editor::SceneSettingsPanel::MaxFogStart, "%.1f m"))
                         applyFogEdit("Edit Fog Start", CommandHistory::MakeMergeKey(0u, 9104u), edited);
 
                     RebelUI::PropertyLabel(TR("Height Falloff", "Caída altura"));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##FogFalloff", &edited.heightFalloff, 0.0f, 0.6f, "%.3f"))
+                    if (ImGui::SliderFloat("##FogFalloff", &edited.heightFalloff, ZealConstants::Editor::SceneSettingsPanel::MinFogFalloff, ZealConstants::Editor::SceneSettingsPanel::MaxFogFalloff, "%.3f"))
                         applyFogEdit("Edit Fog Height Falloff", CommandHistory::MakeMergeKey(0u, 9105u), edited);
 
                     RebelUI::PropertyLabel(TR("Base Height", "Altura base"));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##FogBaseH", &edited.baseHeight, 0.25f, -200.0f, 200.0f, "%.1f m"))
+                    if (ImGui::DragFloat("##FogBaseH", &edited.baseHeight, ZealConstants::Editor::SceneSettingsPanel::StepFogBaseHeight, ZealConstants::Editor::SceneSettingsPanel::MinFogBaseHeight, ZealConstants::Editor::SceneSettingsPanel::MaxFogBaseHeight, "%.1f m"))
                         applyFogEdit("Edit Fog Base Height", CommandHistory::MakeMergeKey(0u, 9106u), edited);
 
                     RebelUI::PropertyLabel(TR("Max Opacity", "Opacidad máx."));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##FogMaxOp", &edited.maxOpacity, 0.0f, 1.0f, "%.2f"))
+                    if (ImGui::SliderFloat("##FogMaxOp", &edited.maxOpacity, ZealConstants::Editor::SceneSettingsPanel::MinFogOpacity, ZealConstants::Editor::SceneSettingsPanel::MaxFogOpacity, "%.2f"))
                         applyFogEdit("Edit Fog Max Opacity", CommandHistory::MakeMergeKey(0u, 9107u), edited);
 
                     RebelUI::PropertyLabel(TR("Sun Glow", "Brillo solar"));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##FogSunGlow", &edited.sunScatterIntensity, 0.0f, 2.0f, "%.2f"))
+                    if (ImGui::SliderFloat("##FogSunGlow", &edited.sunScatterIntensity, ZealConstants::Editor::SceneSettingsPanel::MinFogSunGlow, ZealConstants::Editor::SceneSettingsPanel::MaxFogSunGlow, "%.2f"))
                         applyFogEdit("Edit Fog Sun Glow", CommandHistory::MakeMergeKey(0u, 9108u), edited);
 
                     RebelUI::PropertyLabel(TR("Sky Blend", "Mezcla cielo"));
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##FogSkyBlend", &edited.skyFogBlend, 0.0f, 1.0f, "%.2f"))
+                    if (ImGui::SliderFloat("##FogSkyBlend", &edited.skyFogBlend, ZealConstants::Editor::SceneSettingsPanel::MinFogSkyBlend, ZealConstants::Editor::SceneSettingsPanel::MaxFogSkyBlend, "%.2f"))
                         applyFogEdit("Edit Fog Sky Blend", CommandHistory::MakeMergeKey(0u, 9109u), edited);
 
                     ImGui::EndTable();
@@ -230,7 +231,7 @@ void Editor::SceneSettings() {
 
                     RebelUI::PropertyLabel(TR("Sun Angle", "Ángulo solar"));
                     float angle = settings.dayNight.angle;
-                    const bool moved = ImGui::SliderFloat("##Hora", &angle, 0.0f, 360.0f, "%.0f deg");
+                    const bool moved = ImGui::SliderFloat("##Hora", &angle, ZealConstants::Editor::SceneSettingsPanel::MinDayAngleDegrees, ZealConstants::Editor::SceneSettingsPanel::MaxDayAngleDegrees, "%.0f deg");
                     if (ImGui::IsItemActivated())
                         Remember();
                     if (moved && std::isfinite(angle)) {
@@ -241,7 +242,7 @@ void Editor::SceneSettings() {
                     RebelUI::PropertyLabel(TR("Duration", "Duración"));
                     float duration = settings.dayNight.duration;
                     const bool durationChanged =
-                        ImGui::DragFloat("##CycleDur", &duration, 0.5f, 0.1f, 10000.0f, "%.1f s");
+                        ImGui::DragFloat("##CycleDur", &duration, ZealConstants::Editor::SceneSettingsPanel::StepCycleDuration, ZealConstants::Editor::SceneSettingsPanel::MinCycleDuration, ZealConstants::Editor::SceneSettingsPanel::MaxCycleDuration, "%.1f s");
                     if (ImGui::IsItemActivated())
                         Remember();
                     if (durationChanged && std::isfinite(duration))
@@ -350,7 +351,7 @@ void Editor::SceneSettings() {
                     RebelUI::ToggleSwitch("##PipeForceImp", &renderer.forceImpostors);
                     RebelUI::PropertyLabel(TR("Impostor Dist.", "Dist. Impostor"));
                     ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::SliderFloat("##PipeImpDist", &renderer.impostorDistanceScale, 0.25f, 4.0f, "%.2fx");
+                    ImGui::SliderFloat("##PipeImpDist", &renderer.impostorDistanceScale, ZealConstants::Editor::SceneSettingsPanel::MinImpostorDistanceScale, ZealConstants::Editor::SceneSettingsPanel::MaxImpostorDistanceScale, "%.2fx");
                 }
                 RebelUI::PropertyLabel("GPU Culling (MDI)");
                 RebelUI::ToggleSwitch("##PipeGpuDriven", &renderer.gpuDrivenEnabled);
@@ -371,14 +372,14 @@ void Editor::SceneSettings() {
 
                 RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
                 ImGui::SetNextItemWidth(-1.0f);
-                ImGui::SliderFloat("##PipeExposure", &renderer.exposure, 0.2f, 3.0f, "%.2f");
+                ImGui::SliderFloat("##PipeExposure", &renderer.exposure, ZealConstants::Editor::SceneSettingsPanel::MinExposure, ZealConstants::Editor::SceneSettingsPanel::MaxExposure, "%.2f");
                 if (renderer.bloomEnabled) {
                     RebelUI::PropertyLabel("Bloom Thresh");
                     ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::SliderFloat("##PipeBloomTh", &renderer.bloomThreshold, 0.2f, 4.0f, "%.2f");
+                    ImGui::SliderFloat("##PipeBloomTh", &renderer.bloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MinBloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MaxBloomThreshold, "%.2f");
                     RebelUI::PropertyLabel("Bloom Int.");
                     ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::SliderFloat("##PipeBloomInt", &renderer.bloomIntensity, 0.0f, 2.0f, "%.2f");
+                    ImGui::SliderFloat("##PipeBloomInt", &renderer.bloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MinBloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MaxBloomIntensity, "%.2f");
                 }
                 ImGui::EndTable();
             }

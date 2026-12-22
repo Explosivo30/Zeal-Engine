@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 
@@ -34,7 +35,7 @@ void VerifyOpenGL46Context() {
     GLint minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
-    if (major < 4 || (major == 4 && minor < 6)) {
+    if (major < ZealConstants::OpenGL::Major || (major == ZealConstants::OpenGL::Major && minor < ZealConstants::OpenGL::Minor)) {
         throw std::runtime_error(
             "OpenGL 4.6 Core is required, but this GPU driver reported " +
             std::to_string(major) + "." + std::to_string(minor) + ".");
@@ -47,7 +48,7 @@ fs::path ResolveShaderHostRoot(const fs::path& gameDir, const fs::path& exeDir) 
 
     // Fallback for local development runs inside the repository build tree.
     fs::path probe = exeDir;
-    for (int depth = 0; depth < 5; ++depth) {
+    for (int depth = 0; depth < ZealConstants::Player::SearchDepth; ++depth) {
         if (fs::exists(probe / "ZealEditor/Shaders/Scene.vert")) {
             return probe / "ZealEditor";
         }
@@ -113,15 +114,15 @@ void PlayerApp::InitWindowAndOpenGL() {
     }
     glfwInitialized = true;
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, ZealConstants::OpenGL::Major);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, ZealConstants::OpenGL::Minor);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
     glfwWindowHint(GLFW_RESIZABLE, bootConfig.resizable ? GLFW_TRUE : GLFW_FALSE);
     glfwWindowHint(GLFW_VISIBLE, options.smokeTest ? GLFW_FALSE : GLFW_TRUE);
 
-    windowedWidth = std::max(320, bootConfig.windowWidth);
-    windowedHeight = std::max(240, bootConfig.windowHeight);
+    windowedWidth = std::max(ZealConstants::Display::MinBootWidth, bootConfig.windowWidth);
+    windowedHeight = std::max(ZealConstants::Display::MinBootHeight, bootConfig.windowHeight);
 
     GLFWmonitor* monitor = nullptr;
     int createW = windowedWidth;
@@ -267,8 +268,13 @@ void PlayerApp::SetupActiveScene() {
     NavMesh::Bind(&navMeshWorld, &scene);
 
     physicsAccumulator = 0.0f;
+    physicsWorld.SetAssetManager(assets.get());
     physicsWorld.BuildFromScene(scene, assets->Root());
     Physics::SetActiveWorld(&physicsWorld);
+    destructionWorld.Clear(assets.get());
+    destructionWorld.BindPhysics(&physicsWorld);
+    destructionWorld.PrepareScene(scene, *assets);
+    Destruction::Bind(&destructionWorld);
 
     for (const GameObject& object : scene.objects) {
         if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
@@ -340,7 +346,7 @@ void PlayerApp::SetupActiveScene() {
         if (chosen->player && chosen->player->enabled) {
             playerController = std::make_unique<PlayerController>(scene, assets->Root(), chosen->id);
             camera.position = playerController->Eye();
-            camera.nearPlane = 0.05f;
+            camera.nearPlane = ZealConstants::Player::FallbackNearPlane;
             if (!options.smokeTest) {
                 CapturePlayerMouse();
             }
@@ -387,6 +393,8 @@ void PlayerApp::TearDownRuntimeBindings() {
     physicsWorld.Clear();
     Audio::Unbind();
     Animator::Unbind();
+    Destruction::Unbind();
+    destructionWorld.Clear(assets.get());
     audioEngine.StopAll();
     audioEngine.Shutdown();
     GameUI::Unbind();
@@ -405,8 +413,8 @@ void PlayerApp::ApplyVideoSettings(const GameSettings& settings) {
         return;
     }
 
-    const int targetW = std::max(640, settings.windowWidth);
-    const int targetH = std::max(360, settings.windowHeight);
+    const int targetW = std::max(ZealConstants::Display::MinWidth, settings.windowWidth);
+    const int targetH = std::max(ZealConstants::Display::MinHeight, settings.windowHeight);
 
     const bool modeChanged = (settings.windowMode != currentWindowMode);
     const bool sizeChanged = (settings.windowMode != WindowMode::Borderless) &&
@@ -464,7 +472,7 @@ std::vector<DisplayResolution> PlayerApp::QueryAvailableResolutions() const {
         int count = 0;
         const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
         for (int i = 0; i < count; ++i) {
-            if (modes[i].width < 640 || modes[i].height < 360) {
+            if (modes[i].width < ZealConstants::Display::MinWidth || modes[i].height < ZealConstants::Display::MinHeight) {
                 continue;
             }
             bool merged = false;
@@ -485,8 +493,8 @@ std::vector<DisplayResolution> PlayerApp::QueryAvailableResolutions() const {
         return a.height < b.height;
     });
     if (list.empty()) {
-        list.push_back({1280, 720, 60});
-        list.push_back({1920, 1080, 60});
+        list.push_back({ZealConstants::Display::HdWidth, ZealConstants::Display::HdHeight, ZealConstants::Display::DefaultRefreshHz});
+        list.push_back({ZealConstants::Display::FullHdWidth, ZealConstants::Display::FullHdHeight, ZealConstants::Display::DefaultRefreshHz});
     }
     return list;
 }
@@ -625,11 +633,11 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
             glfwGetCursorPos(window, &mx, &my);
             if (rawMouseReady) {
                 const GameSettings& gs = SaveSystem::ActiveSettings();
-                const float sensitivity = std::clamp(gs.mouseSensitivity, 0.01f, 2.0f);
+                const float sensitivity = std::clamp(gs.mouseSensitivity, ZealConstants::Settings::MinMouseSensitivity, ZealConstants::Settings::MaxMouseSensitivity);
                 const float ySign = gs.invertY ? 1.0f : -1.0f;
                 camera.yaw += static_cast<float>(mx - lastMouseX) * sensitivity;
                 camera.pitch = std::clamp(
-                    camera.pitch + static_cast<float>(my - lastMouseY) * sensitivity * ySign, -89.0f, 89.0f);
+                    camera.pitch + static_cast<float>(my - lastMouseY) * sensitivity * ySign, -ZealConstants::Camera::PitchLimitDegrees, ZealConstants::Camera::PitchLimitDegrees);
             }
             lastMouseX = mx;
             lastMouseY = my;
@@ -641,7 +649,7 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
             if (scriptInput.IsActionHeld(cur, "MoveBackward")) move.y -= 1.0f;
             if (scriptInput.IsActionHeld(cur, "MoveRight")) move.x += 1.0f;
             if (scriptInput.IsActionHeld(cur, "MoveLeft")) move.x -= 1.0f;
-            if (cur.hasGamepad && glm::length(move) < 0.01f) {
+            if (cur.hasGamepad && glm::length(move) < ZealConstants::Player::MovementThreshold) {
                 move.x = cur.leftStick.x;
                 move.y = cur.leftStick.y;
             }
@@ -798,7 +806,8 @@ void PlayerApp::TickSimulation(float dt) {
         physicsAccumulator += dt;
         int steps = 0;
         const ScopedScriptInput inputScope(scriptInput);
-        while (physicsAccumulator >= fixedStep && steps < 8) {
+        while (physicsAccumulator >= fixedStep && steps < ZealConstants::Time::MaxStepsPerFrame) {
+            destructionWorld.Step(scene, physicsWorld, *assets, fixedStep, &scriptRunner);
             physicsWorld.Step(scene, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             ++steps;
@@ -900,8 +909,8 @@ int PlayerApp::Run() {
         SaveSystem::SetVideoHandler(nullptr, &PlayerApp::OnQueryResolutions, this);
         SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
         GameSettings initialSettings = SaveSystem::ActiveSettings();
-        initialSettings.windowWidth = std::max(640, bootConfig.windowWidth);
-        initialSettings.windowHeight = std::max(360, bootConfig.windowHeight);
+        initialSettings.windowWidth = std::max(ZealConstants::Display::MinWidth, bootConfig.windowWidth);
+        initialSettings.windowHeight = std::max(ZealConstants::Display::MinHeight, bootConfig.windowHeight);
         initialSettings.fullscreen = bootConfig.fullscreen;
         initialSettings.windowMode = bootConfig.fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
         initialSettings.vsync = bootConfig.vsync;
@@ -939,7 +948,7 @@ int PlayerApp::Run() {
                     minimizedPausedAudio = true;
                 }
                 lastTime = glfwGetTime();
-                glfwWaitEventsTimeout(0.05);
+                glfwWaitEventsTimeout(ZealConstants::Player::IdleWaitSeconds);
                 continue;
             }
         }
@@ -950,27 +959,27 @@ int PlayerApp::Run() {
 
         const double now = glfwGetTime();
         const float rawDt = options.smokeTest
-            ? (1.0f / 60.0f)
-            : std::clamp(static_cast<float>(now - lastTime), 0.0f, 0.1f);
+            ? (1.0f / ZealConstants::Time::FixedRateHz)
+            : std::clamp(static_cast<float>(now - lastTime), 0.0f, ZealConstants::Time::MaxDeltaSeconds);
         lastTime = now;
 
         Time::BeginFrame(rawDt);
 
         // Apply qualityPreset and renderScale from active GameSettings
         const GameSettings& activeGs = SaveSystem::ActiveSettings();
-        const float renderScale = options.smokeTest ? 1.0f : std::clamp(activeGs.renderScale, 0.5f, 2.0f);
+        const float renderScale = options.smokeTest ? 1.0f : std::clamp(activeGs.renderScale, ZealConstants::Settings::MinRenderScale, ZealConstants::Settings::MaxRenderScale);
         const int renderW = std::max(1, static_cast<int>(std::round(static_cast<float>(fbW) * renderScale)));
         const int renderH = std::max(1, static_cast<int>(std::round(static_cast<float>(fbH) * renderScale)));
         if (renderer->Width() != renderW || renderer->Height() != renderH) {
             renderer->Resize(renderW, renderH);
         }
         renderer->shadowsEnabled = (activeGs.qualityPreset >= 1);
-        renderer->ssaoEnabled = (activeGs.qualityPreset >= 2);
+        renderer->ssaoEnabled = (activeGs.qualityPreset >= ZealConstants::Player::SsaoMinQuality);
         renderer->bloomEnabled = (activeGs.qualityPreset >= 1);
         renderer->fxaaEnabled = (activeGs.qualityPreset >= 1);
 
         UpdateInputAndCamera(Time::DeltaTime(), renderW, renderH);
-        if (options.smokeTest && nextSmokeClick < options.smokeClickTargets.size() && renderedFrames >= 2) {
+        if (options.smokeTest && nextSmokeClick < options.smokeClickTargets.size() && renderedFrames >= ZealConstants::Player::SmokeClickDelayFrames) {
             const std::string& targetName = options.smokeClickTargets[nextSmokeClick];
             uint32_t targetId = 0;
             for (const GameObject& obj : scene.objects) {

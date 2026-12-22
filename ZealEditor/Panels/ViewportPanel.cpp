@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
 #include "EditorPanel.h"
 #include "EditorPanelHelpers.h"
@@ -140,8 +141,8 @@ void Editor::DrawViewportPanel(float dt) {
                 pivot = glm::vec3(scene.WorldMatrix(sel->id)[3]);
             }
             const float dist = std::max(0.5f, glm::length(camera.position - pivot));
-            camera.yaw += io.MouseDelta.x * 0.30f;
-            camera.pitch = std::clamp(camera.pitch - io.MouseDelta.y * 0.30f, -89.0f, 89.0f);
+            camera.yaw += io.MouseDelta.x * ZealConstants::Editor::Viewport::MouseSensitivity;
+            camera.pitch = std::clamp(camera.pitch - io.MouseDelta.y * ZealConstants::Editor::Viewport::MouseSensitivity, -ZealConstants::Camera::PitchLimitDegrees, ZealConstants::Camera::PitchLimitDegrees);
             camera.position = pivot - camera.Forward() * dist;
         }
         if (windowHovered && !navigating && ImGui::IsMouseDragging(2)) {
@@ -376,7 +377,7 @@ void Editor::DrawViewportPanel(float dt) {
             if (snap) {
                 ImGui::SameLine(0.0f, 4.0f);
                 ImGui::SetNextItemWidth(44.0f);
-                ImGui::DragFloat("##HUD_Snap", &snapValue, 0.1f, 0.1f, 100.0f, "%.1f");
+                ImGui::DragFloat("##HUD_Snap", &snapValue, ZealConstants::Editor::ViewportPanel::StepSnap, ZealConstants::Editor::ViewportPanel::MinSnap, ZealConstants::Editor::ViewportPanel::MaxSnap, "%.1f");
             }
             ImGui::SameLine(0.0f, 3.0f);
             if (RebelUI::IconButton("##HudGrid", RebelUI::Icon::Grid, TR("Toggle Grid", "Alternar rejilla"), btnSz,
@@ -508,7 +509,7 @@ void Editor::DrawViewportPanel(float dt) {
             const glm::vec3 newPos = glm::vec3(invView[3]);
             const glm::vec3 fwd = glm::normalize(-glm::vec3(invView[2]));
             camera.position = newPos;
-            camera.pitch = std::clamp(glm::degrees(std::asin(std::clamp(fwd.y, -1.0f, 1.0f))), -89.0f, 89.0f);
+            camera.pitch = std::clamp(glm::degrees(std::asin(std::clamp(fwd.y, -1.0f, 1.0f))), -ZealConstants::Camera::PitchLimitDegrees, ZealConstants::Camera::PitchLimitDegrees);
             camera.yaw = glm::degrees(std::atan2(fwd.z, fwd.x));
         }
     }
@@ -816,7 +817,7 @@ void Editor::DrawViewportPanel(float dt) {
 
     // Temporary camera speed indicator when adjusting fly speed with RMB + Mouse Wheel
     if (!playing && cameraSpeedHudTimer > 0.0f) {
-        char speedBuf[48];
+        char speedBuf[ZealConstants::Buffers::ViewportPanel::SpeedBufCapacity];
         std::snprintf(speedBuf, sizeof(speedBuf), "%s: %.1f", TR("Camera Speed", "Vel. cámara"), camera.speed);
         const ImVec2 sSz = ImGui::CalcTextSize(speedBuf);
         const ImVec2 pMin{sceneOrigin.x + (sceneSize.x - sSz.x - 20.0f) * 0.5f, sceneOrigin.y + 16.0f};

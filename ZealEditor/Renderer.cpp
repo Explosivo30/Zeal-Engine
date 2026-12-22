@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "Renderer.h"
 #include "../EngineRuntimeZeal/Debug.h"
 #include "../EngineRuntimeZeal/Platform.h"
@@ -360,11 +361,11 @@ void Renderer::UploadLightsSSBO(const Scene& scene, const CameraView& cameraView
     // Fallback directional key light so empty scenes remain readable
     if (gpuLights.empty()) {
         GpuLight sun;
-        const glm::vec3 sunDir = glm::length(scene.lighting.position) > 0.001f
+        const glm::vec3 sunDir = glm::length(scene.lighting.position) > ZealConstants::Rendering::MinSunDirectionLength
             ? glm::normalize(-scene.lighting.position)
             : glm::normalize(glm::vec3(0.5f, -1.0f, -0.35f));
         sun.positionAndType = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
-        sun.directionAndRange = glm::vec4(sunDir, 1000.0f);
+        sun.directionAndRange = glm::vec4(sunDir, ZealConstants::Rendering::SunRange);
         sun.colorAndIntensity = glm::vec4(1.0f, 0.98f, 0.95f, 1.8f);
         gpuLights.push_back(sun);
     }
@@ -414,7 +415,7 @@ const Zeal::RHI::ShaderProgram* Renderer::ResolveMaterialShader(const MaterialAs
 
 void Renderer::Resize(int w,int h) {
     GLint limit=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
-    w=std::clamp(w,1,std::min(limit,4096)); h=std::clamp(h,1,std::min(limit,4096));
+    w=std::clamp(w,1,std::min(limit,ZealConstants::Rendering::MaxTargetSize)); h=std::clamp(h,1,std::min(limit,ZealConstants::Rendering::MaxTargetSize));
 
     if(w == width && h == height) return;
 
@@ -611,11 +612,11 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     worldMax = glm::max(worldMax, worldCorner);
                 }
                 const glm::vec3 worldCenter = (worldMin + worldMax) * 0.5f;
-                const float worldRadius = std::max(glm::length(worldMax - worldCenter) * 1.02f, 0.001f);
+                const float worldRadius = std::max(glm::length(worldMax - worldCenter) * ZealConstants::Rendering::BoundsPadding, ZealConstants::Rendering::MinLodDistance);
                 const glm::vec3 toCam = worldCenter - cameraView.position;
                 const float distSq = glm::dot(toCam, toCam);
-                const float dist = std::max(std::sqrt(distSq), 0.001f);
-                const float halfTan = std::tan(glm::radians(std::clamp(cameraView.fovDegrees, 1.0f, 175.0f)) * 0.5f);
+                const float dist = std::max(std::sqrt(distSq), ZealConstants::Rendering::MinLodDistance);
+                const float halfTan = std::tan(glm::radians(std::clamp(cameraView.fovDegrees, 1.0f, ZealConstants::Rendering::MaxFovDegrees)) * 0.5f);
                 const float screenFraction = worldRadius / std::max(dist * halfTan, 0.0001f);
                 const bool isSelected = (object.id == selected && scene.view.highlightSelection);
 
@@ -652,17 +653,17 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                             mat.alphaCutoff = object.alphaCutoff;
                             mat.emissiveColor = glm::vec3(object.color);
                             mat.emissiveIntensity = object.emission;
-                            mat.queue = (object.color.a < 0.999f) ? RenderQueue::Transparent
-                                : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
+                            mat.queue = (object.color.a < ZealConstants::Rendering::OpaqueAlpha) ? RenderQueue::Transparent
+                                : (object.alphaCutoff > ZealConstants::Rendering::MaterialThreshold) ? RenderQueue::AlphaCutout
                                 : RenderQueue::Opaque;
 
-                            if (object.texture.empty() && object.alphaCutoff <= 0.001f && object.emission <= 0.001f) {
+                            if (object.texture.empty() && object.alphaCutoff <= ZealConstants::Rendering::MaterialThreshold && object.emission <= ZealConstants::Rendering::MaterialThreshold) {
                                 batchMatKey = object.doubleSided ? "def:1" : "def:0";
                             }
                             else {
                                 batchMatKey = "def:" + object.texture + "|" + (object.doubleSided ? "1" : "0") + "|" +
-                                    std::to_string(static_cast<int>(std::round(object.alphaCutoff * 1000.0f)));
-                                if (object.emission > 0.001f) {
+                                    std::to_string(static_cast<int>(std::round(object.alphaCutoff * ZealConstants::Rendering::AlphaKeyScale)));
+                                if (object.emission > ZealConstants::Rendering::MaterialThreshold) {
                                     batchMatKey += "|em:" + std::to_string(static_cast<int>(std::round(object.emission * 100.0f))) +
                                         "_" + std::to_string(static_cast<int>(std::round(object.color.r * 255.0f))) +
                                         "_" + std::to_string(static_cast<int>(std::round(object.color.g * 255.0f))) +
@@ -717,8 +718,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                 float geomFadeOut = 0.0f;
 
                 if (impostor) {
-                    const float threshold = std::clamp(impostor->screenSizeThreshold * std::max(impostorDistanceScale, 0.05f), 0.001f, 10.0f);
-                    const float band = threshold * 0.25f;
+                    const float threshold = std::clamp(impostor->screenSizeThreshold * std::max(impostorDistanceScale, ZealConstants::Rendering::MinImpostorScale), ZealConstants::Rendering::MinScreenThreshold, ZealConstants::Rendering::MaxScreenThreshold);
+                    const float band = threshold * ZealConstants::Rendering::ImpostorBlendFraction;
 
                     if (forceImpostors || screenFraction <= threshold) {
                         ImpostorRenderItem imp;
@@ -757,7 +758,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                         drawLods[0] = gpuMesh->Lods().size() - 1;
                         drawFades[0] = geomFadeOut;
                     }
-                    else if (lodSel.blend > 0.001f && lodSel.secondaryLod != lodSel.primaryLod) {
+                    else if (lodSel.blend > ZealConstants::Rendering::MinLodBlend && lodSel.secondaryLod != lodSel.primaryLod) {
                         lodCountToDraw = 2;
                         drawFades[0] = lodSel.blend;
                         drawFades[1] = -lodSel.blend;
@@ -782,8 +783,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                                 mat.alphaCutoff = object.alphaCutoff;
                                 mat.emissiveColor = glm::vec3(object.color);
                                 mat.emissiveIntensity = object.emission;
-                                mat.queue = (object.color.a < 0.999f) ? RenderQueue::Transparent
-                                    : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
+                                mat.queue = (object.color.a < ZealConstants::Rendering::OpaqueAlpha) ? RenderQueue::Transparent
+                                    : (object.alphaCutoff > ZealConstants::Rendering::MaterialThreshold) ? RenderQueue::AlphaCutout
                                     : RenderQueue::Opaque;
                             }
 
@@ -838,8 +839,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     item.material.alphaCutoff = object.alphaCutoff;
                     item.material.emissiveColor = glm::vec3(object.skinnedMesh->color);
                     item.material.emissiveIntensity = object.emission;
-                    item.material.queue = (object.skinnedMesh->color.a < 0.999f) ? RenderQueue::Transparent
-                        : (object.alphaCutoff > 0.001f) ? RenderQueue::AlphaCutout
+                    item.material.queue = (object.skinnedMesh->color.a < ZealConstants::Rendering::OpaqueAlpha) ? RenderQueue::Transparent
+                        : (object.alphaCutoff > ZealConstants::Rendering::MaterialThreshold) ? RenderQueue::AlphaCutout
                         : RenderQueue::Opaque;
                 }
                 skinnedQueue.push_back(std::move(item));
@@ -898,7 +899,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     }
     if (lightIdx == 0) {
         // Matches UploadLightsSSBO's fallback directional sun at light index 0
-        const glm::vec3 fallbackDir = glm::length(scene.lighting.position) > 0.001f
+        const glm::vec3 fallbackDir = glm::length(scene.lighting.position) > ZealConstants::Rendering::MinSunDirectionLength
             ? glm::normalize(-scene.lighting.position)
             : glm::normalize(glm::vec3(0.5f, -1.0f, -0.35f));
         activeSunDir = -fallbackDir;
@@ -1991,7 +1992,7 @@ void Renderer::Capture(const std::filesystem::path& path,int w,int h) const {
     glBindFramebuffer(GL_READ_FRAMEBUFFER,0); glReadBuffer(GL_BACK); glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,w,h,GL_BGR,GL_UNSIGNED_BYTE,rgb.data()); glPixelStorei(GL_PACK_ALIGNMENT,4);
     std::ofstream out(path,std::ios::binary);
-    const unsigned char header[18]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
+    const unsigned char header[ZealConstants::Buffers::Renderer::HeaderCapacity]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
         static_cast<unsigned char>((w>>8)&255),static_cast<unsigned char>(h&255),
         static_cast<unsigned char>((h>>8)&255),24,32};
     out.write(reinterpret_cast<const char*>(header),18);
@@ -2006,7 +2007,7 @@ void Renderer::CaptureViewport(const std::filesystem::path& path) const {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, postFbo.Valid() ? postFbo.Handle() : fbo); glReadBuffer(GL_COLOR_ATTACHMENT0); glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,w,h,GL_BGR,GL_UNSIGNED_BYTE,rgb.data()); glPixelStorei(GL_PACK_ALIGNMENT,4);
     std::ofstream out(path,std::ios::binary);
-    const unsigned char header[18]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
+    const unsigned char header[ZealConstants::Buffers::Renderer::HeaderCapacity]={0,0,2,0,0,0,0,0,0,0,0,0,static_cast<unsigned char>(w&255),
         static_cast<unsigned char>((w>>8)&255),static_cast<unsigned char>(h&255),
         static_cast<unsigned char>((h>>8)&255),24,32};
     out.write(reinterpret_cast<const char*>(header),18);

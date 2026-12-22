@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "AssetField.h"
 #include "EditorPreferences.h"
 #include "RebelUI.h"
@@ -231,7 +232,7 @@ bool DrawAssetField(const char* id,
         }
     }
 
-    static char sPickerSearch[128]{};
+    static char sPickerSearch[ZealConstants::Buffers::AssetField::SPickerSearchCapacity]{};
     const char* popupId = "##AssetFieldPicker";
 
     if (clickedPill) {

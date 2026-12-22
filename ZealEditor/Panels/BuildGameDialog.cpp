@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "BuildGameDialog.h"
 #include "../RebelUI.h"
 #include "../../EngineRuntimeZeal/Platform.h"
@@ -181,15 +182,15 @@ void BuildGameDialog::Draw(const fs::path& projectRoot,
 
     int res[2] = {spec.windowWidth, spec.windowHeight};
     if (ImGui::InputInt2("Resolution", res)) {
-        spec.windowWidth = std::clamp(res[0], 320, 7680);
-        spec.windowHeight = std::clamp(res[1], 240, 4320);
+        spec.windowWidth = std::clamp(res[0], ZealConstants::Display::MinBootWidth, ZealConstants::Display::MaxWidth);
+        spec.windowHeight = std::clamp(res[1], ZealConstants::Display::MinBootHeight, ZealConstants::Display::MaxHeight);
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("720p")) { spec.windowWidth = 1280; spec.windowHeight = 720; }
+    if (ImGui::SmallButton("720p")) { spec.windowWidth = ZealConstants::Display::HdWidth; spec.windowHeight = ZealConstants::Display::HdHeight; }
     ImGui::SameLine();
-    if (ImGui::SmallButton("1080p")) { spec.windowWidth = 1920; spec.windowHeight = 1080; }
+    if (ImGui::SmallButton("1080p")) { spec.windowWidth = ZealConstants::Display::FullHdWidth; spec.windowHeight = ZealConstants::Display::FullHdHeight; }
     ImGui::SameLine();
-    if (ImGui::SmallButton("1440p")) { spec.windowWidth = 2560; spec.windowHeight = 1440; }
+    if (ImGui::SmallButton("1440p")) { spec.windowWidth = ZealConstants::Display::QhdWidth; spec.windowHeight = ZealConstants::Display::QhdHeight; }
 
     ImGui::Checkbox("Fullscreen", &spec.fullscreen);
     ImGui::SameLine();

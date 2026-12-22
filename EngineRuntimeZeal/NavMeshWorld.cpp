@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "NavMeshWorld.h"
 
 #include "Assets.h"
@@ -803,7 +804,7 @@ void NavMeshWorld::UpdateAgents(Scene& scene, float rawDeltaTime) {
         return;
     }
 
-    const float clampedDt = std::min(rawDeltaTime, 0.1f);
+    const float clampedDt = std::min(rawDeltaTime, ZealConstants::Time::MaxDeltaSeconds);
     impl->crowd->update(clampedDt, nullptr);
 
     // Apply steered positions, stoppingDistance braking, and smooth yaw rotation back to Scene

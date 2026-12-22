@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "GpuCuller.h"
 
 #include <gtc/type_ptr.hpp>
@@ -171,7 +172,7 @@ void GpuCuller::SubmitStaticSubmesh(const GameObject& object,
     if (!gpuMesh.Valid() || gpuMesh.Lods().empty())
         return;
 
-    char ptrBuf[48]{};
+    char ptrBuf[ZealConstants::Buffers::GpuCuller::PtrBufCapacity]{};
     std::snprintf(ptrBuf, sizeof(ptrBuf), "%p|%zu|", static_cast<const void*>(&gpuMesh), subMeshIndex);
     const std::string fullBatchKey = std::string(ptrBuf) + materialBatchKey;
 

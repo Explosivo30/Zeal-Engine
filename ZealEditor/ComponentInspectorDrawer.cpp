@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "ComponentInspectorDrawer.h"
 #include "EditorPreferences.h"
 #include "../EngineRuntimeZeal/Platform.h"
@@ -135,7 +136,7 @@ void ReflectedFieldDrawer::Int(const char* key, const char* label, int& value) {
             changed = true;
         }
     }
-    if (ImGui::DragInt("##v", &value, 0.25f)) {
+    if (ImGui::DragInt("##v", &value, ZealConstants::Editor::ComponentInspectorDrawer::StepInteger)) {
         changed = true;
     }
     if (changed) {
@@ -165,7 +166,7 @@ void ReflectedFieldDrawer::Float(const char* key, const char* label, float& valu
         value += dragDx * 0.05f;
         changed = true;
     }
-    if (ImGui::DragFloat("##v", &value, 0.05f, 0.0f, 0.0f, "%.3f") && std::isfinite(value)) {
+    if (ImGui::DragFloat("##v", &value, ZealConstants::Editor::ComponentInspectorDrawer::StepFloat, ZealConstants::Editor::ComponentInspectorDrawer::MinFloat, ZealConstants::Editor::ComponentInspectorDrawer::MaxFloat, "%.3f") && std::isfinite(value)) {
         changed = true;
     }
     if (changed) {
@@ -258,7 +259,7 @@ void ReflectedFieldDrawer::String(const char* key, const char* label, std::strin
             changed = true;
         }
     }
-    char buf[256];
+    char buf[ZealConstants::Buffers::ComponentInspectorDrawer::BufCapacity];
     Zeal::Platform::CopyString(buf, value);
     if (ImGui::InputText("##v", buf, sizeof(buf))) {
         value = buf;
@@ -288,7 +289,7 @@ void ReflectedFieldDrawer::Vector2Field(const char* key, const char* label, Vect
         }
     }
     float coords[2] = {value.x, value.y};
-    if (ImGui::DragFloat2("##v", coords, 0.05f, 0.0f, 0.0f, "%.2f")) {
+    if (ImGui::DragFloat2("##v", coords, ZealConstants::Editor::ComponentInspectorDrawer::StepFloat, ZealConstants::Editor::ComponentInspectorDrawer::MinFloat, ZealConstants::Editor::ComponentInspectorDrawer::MaxFloat, "%.2f")) {
         value.x = coords[0];
         value.y = coords[1];
         changed = true;
@@ -317,7 +318,7 @@ void ReflectedFieldDrawer::Vector3Field(const char* key, const char* label, Vect
         }
     }
     float coords[3] = {value.x, value.y, value.z};
-    if (ImGui::DragFloat3("##v", coords, 0.05f, 0.0f, 0.0f, "%.2f")) {
+    if (ImGui::DragFloat3("##v", coords, ZealConstants::Editor::ComponentInspectorDrawer::StepFloat, ZealConstants::Editor::ComponentInspectorDrawer::MinFloat, ZealConstants::Editor::ComponentInspectorDrawer::MaxFloat, "%.2f")) {
         if (std::isfinite(coords[0]) && std::isfinite(coords[1]) && std::isfinite(coords[2])) {
             value.x = coords[0];
             value.y = coords[1];

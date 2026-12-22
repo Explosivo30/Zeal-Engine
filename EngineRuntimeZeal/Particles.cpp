@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Particles.h"
 
 #include <algorithm>
@@ -9,9 +10,9 @@ namespace
 
     glm::vec3 SrgbToLinearRgb(const glm::vec3& c)
     {
-        return glm::vec3(std::pow(std::max(c.r, 0.0f), 2.2f),
-                         std::pow(std::max(c.g, 0.0f), 2.2f),
-                         std::pow(std::max(c.b, 0.0f), 2.2f));
+        return glm::vec3(std::pow(std::max(c.r, 0.0f), ZealConstants::ParticleSystem::ColorGamma),
+                         std::pow(std::max(c.g, 0.0f), ZealConstants::ParticleSystem::ColorGamma),
+                         std::pow(std::max(c.b, 0.0f), ZealConstants::ParticleSystem::ColorGamma));
     }
 }
 
@@ -55,7 +56,7 @@ void ParticleSystemRuntime::Reset()
 
 void ParticleSystemRuntime::SpawnOne(const ParticleSystemComponent& cfg, const glm::mat4& emitterWorld)
 {
-    const std::size_t cap = static_cast<std::size_t>(std::clamp(cfg.maxParticles, 1, 10000));
+    const std::size_t cap = static_cast<std::size_t>(std::clamp(cfg.maxParticles, 1, ZealConstants::ParticleSystem::CapacityLimit));
     if (particles.size() >= cap)
         return;
 
@@ -81,7 +82,7 @@ void ParticleSystemRuntime::SpawnOne(const ParticleSystemComponent& cfg, const g
     {
         const float phi = NextRand01() * kTwoPi;
         const float radial = std::sqrt(NextRand01());
-        const float maxAngle = glm::radians(std::clamp(cfg.shapeAngleDegrees, 0.0f, 89.0f));
+        const float maxAngle = glm::radians(std::clamp(cfg.shapeAngleDegrees, ZealConstants::ParticleSystem::MinShapeAngleDegrees, ZealConstants::ParticleSystem::MaxShapeAngleDegrees));
         const float tilt = maxAngle * radial;
         localPos = glm::vec3(std::cos(phi) * cfg.shapeRadius * radial, 0.0f, std::sin(phi) * cfg.shapeRadius * radial);
         localDir = glm::normalize(glm::vec3(std::sin(tilt) * std::cos(phi), std::cos(tilt), std::sin(tilt) * std::sin(phi)));
@@ -95,7 +96,7 @@ void ParticleSystemRuntime::SpawnOne(const ParticleSystemComponent& cfg, const g
         localDir = glm::vec3(0.0f, 1.0f, 0.0f);
     }
 
-    const float lifeMin = std::max(cfg.startLifetimeMin, 0.02f);
+    const float lifeMin = std::max(cfg.startLifetimeMin, ZealConstants::ParticleSystem::MinLifetimeSeconds);
     const float lifeMax = std::max(cfg.startLifetimeMax, lifeMin);
     const float speedMin = std::min(cfg.startSpeedMin, cfg.startSpeedMax);
     const float speedMax = std::max(cfg.startSpeedMin, cfg.startSpeedMax);
@@ -151,7 +152,7 @@ void ParticleSystemRuntime::Update(const ParticleSystemComponent& cfg, const glm
         return;
 
     const float prevElapsed = elapsed;
-    const float dur = std::max(cfg.duration, 0.05f);
+    const float dur = std::max(cfg.duration, ZealConstants::ParticleSystem::MinDuration);
     elapsed += dt;
     bool wrapped = false;
     if (cfg.loop && elapsed >= dur)
@@ -167,7 +168,7 @@ void ParticleSystemRuntime::Update(const ParticleSystemComponent& cfg, const glm
         emitAccumulator += cfg.emissionRate * emitDt;
         const std::size_t cap = static_cast<std::size_t>(std::max(cfg.maxParticles, 1));
         const int room = (particles.size() < cap) ? static_cast<int>(cap - particles.size()) : 0;
-        const int rawSpawn = (emitAccumulator > 0.0f) ? static_cast<int>(std::min(emitAccumulator, 100000.0f)) : 0;
+        const int rawSpawn = (emitAccumulator > 0.0f) ? static_cast<int>(std::min(emitAccumulator, ZealConstants::ParticleSystem::MaxSpawnAccumulator)) : 0;
         emitAccumulator = std::max(0.0f, emitAccumulator - static_cast<float>(rawSpawn));
         const int toSpawn = std::min(rawSpawn, room);
         for (int i = 0; i < toSpawn; ++i)

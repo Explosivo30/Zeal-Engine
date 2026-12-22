@@ -36,6 +36,10 @@ public:
     ENGINE_API const Model& GetModel(const std::string& key);
     ENGINE_API const MeshAsset* GetMeshAsset(const std::string& key);
     ENGINE_API const GpuMesh* GetGpuMesh(const std::string& key);
+    ENGINE_API void RegisterRuntimeMesh(const std::string& key, MeshAsset asset);
+    void RegisterFractureMesh(const std::string& key, const MeshAsset& mesh, const std::vector<glm::vec3>& points);
+    const std::vector<glm::vec3>* FractureHull(const std::string& key) const;
+    ENGINE_API void UnregisterRuntimeMesh(const std::string& key);
     ENGINE_API const SkinnedModelAsset* GetSkinnedAsset(const std::string& key);
     ENGINE_API const Model* GetSkinnedModel(const std::string& key);
     ENGINE_API const MaterialAsset* GetMaterial(const std::string& key);
@@ -75,6 +79,7 @@ private:
     std::vector<AssetEntry> entries;
     std::unordered_map<std::string,std::unique_ptr<Model>> meshes;
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshAssets;
+    std::unordered_map<std::string, std::vector<glm::vec3>> fractureHulls;
     std::unordered_map<std::string, std::unique_ptr<GpuMesh>> gpuMeshes;
     std::unordered_map<std::string,std::unique_ptr<SkinnedModelAsset>> skinnedAssets;
     std::unordered_map<std::string,std::unique_ptr<Model>> skinnedModels;

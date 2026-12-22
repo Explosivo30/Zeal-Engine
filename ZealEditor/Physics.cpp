@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "Physics.h"
 #include "Assets.h"
 #include <Jolt/Jolt.h>
@@ -62,7 +63,7 @@ struct PlayerController::State {
     BroadPhase broadPhase;
     PairFilter pairFilter;
     BroadFilter broadFilter;
-    JPH::TempAllocatorImpl allocator{16*1024*1024};
+    JPH::TempAllocatorImpl allocator{ZealConstants::Physics::TempAllocatorBytes};
     JPH::PhysicsSystem system;
     JPH::RefConst<JPH::Shape> standing,ducking;
     JPH::Ref<JPH::CharacterVirtual> character;
@@ -128,7 +129,7 @@ struct PlayerController::State {
         character->SetLinearVelocity(J(velocity));
         if(character->GetGroundState()==JPH::CharacterBase::EGroundState::OnGround&&velocity.y<=.1f)jumping=false;
         const float target=crouched?settings.crouchEyeHeight:settings.eyeHeight;
-        eyeHeight+=std::min(1.f,12.f*FixedStep)*(target-eyeHeight);
+        eyeHeight+=std::min(1.f,ZealConstants::Editor::Physics::EyeHeightResponse * FixedStep)*(target-eyeHeight);
         eyeHeight=std::min(eyeHeight,(crouched?settings.crouchHeight:settings.height)-.06f);
     }
 };
@@ -140,7 +141,7 @@ PlayerController::PlayerController(const Scene& scene,const std::filesystem::pat
     if(!player||!player->player||!player->player->enabled)throw std::runtime_error("FPS player not found.");
     auto& s=*state;s.settings=*player->player;s.eyeHeight=s.settings.eyeHeight;
     s.spawn=glm::vec3(scene.WorldMatrix(owner)[3]);
-    s.system.Init(10000,0,20000,20000,s.broadPhase,s.broadFilter,s.pairFilter);
+    s.system.Init(ZealConstants::Editor::Physics::MaxBodies, 0, ZealConstants::Editor::Physics::MaxBodyPairs, ZealConstants::Editor::Physics::MaxContacts,s.broadPhase,s.broadFilter,s.pairFilter);
     s.system.SetGravity(JPH::Vec3(0,-s.settings.gravity,0));
     std::unordered_map<std::string,std::vector<Vertex>> meshes;
     auto vertices=[&](const std::string& key)->const std::vector<Vertex>&{
@@ -200,9 +201,9 @@ PlayerController::~PlayerController()=default;
 void PlayerController::Update(float dt,const PlayerInput& input) {
     if(!std::isfinite(dt)||dt<0)return;
     auto& s=*state;s.jumpPending|=input.jumpPressed;
-    s.accumulator+=std::min(static_cast<double>(dt),.25);
+    s.accumulator+=std::min(static_cast<double>(dt), ZealConstants::Editor::Physics::MaxFrameSeconds);
     while(s.accumulator+1e-7>=FixedStep){s.Step(input);s.accumulator-=FixedStep;}
-    if(Feet().y<-35)Respawn();
+    if(Feet().y < ZealConstants::Editor::Physics::RespawnHeight)Respawn();
 }
 void PlayerController::Respawn(){
     auto& s=*state;s.character->SetPosition(J(s.spawn));s.character->SetLinearVelocity(JPH::Vec3::sZero());

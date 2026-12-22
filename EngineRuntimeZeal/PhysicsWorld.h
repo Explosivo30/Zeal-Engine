@@ -10,6 +10,7 @@
 #include <memory>
 #include <filesystem>
 
+class AssetManager;
 class ScriptRunner;
 
 struct RaycastHit
@@ -48,14 +49,19 @@ public:
     PhysicsWorld(const PhysicsWorld&) = delete;
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 
+    // Optional AssetManager reference for runtime-generated meshes (e.g. Voronoi fracture chunks).
+    ENGINE_API void SetAssetManager(AssetManager* assets);
+
     // Builds Jolt bodies from all active objects with a Rigidbody or Collider
     ENGINE_API void BuildFromScene(const Scene& scene, const std::filesystem::path& assetRoot = {});
     ENGINE_API void Clear();
 
     // Flushes queued commands steps Jolt by fixedDeltaTime and syncs Dynamic bodies back to Scene
-
-   
     ENGINE_API void Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner = nullptr);
+
+    // Optional contact listener hook for runtime subsystems (e.g. DestructionWorld automatic impact triggers).
+    using ContactHookFn = void (*)(uint32_t objectA, uint32_t objectB, const CollisionContact& contactA, void* userData);
+    ENGINE_API void SetContactHook(ContactHookFn hook, void* userData = nullptr);
 
     ENGINE_API void SetGravity(const Vector3& gravity);
     ENGINE_API Vector3 GetGravity() const;
@@ -74,6 +80,9 @@ public:
     ENGINE_API void QueueSetVelocity(uint32_t objectId, const Vector3& velocity);
     ENGINE_API void QueueMovePosition(uint32_t objectId, const Vector3& position);
     ENGINE_API Vector3 GetVelocity(uint32_t objectId) const;
+    ENGINE_API Vector3 GetLogicalVelocity(uint32_t objectId) const;
+    ENGINE_API bool IsTimeFrozen(uint32_t objectId) const;
+    ENGINE_API void SetBodyMotionType(uint32_t objectId, BodyType type);
 
     // Runtime joint controls
     ENGINE_API void BreakJoint(uint32_t objectId);
@@ -116,6 +125,8 @@ public:
     ENGINE_API static void AddImpulse(uint32_t objectId, const Vector3& impulse);
     ENGINE_API static void SetVelocity(uint32_t objectId, const Vector3& velocity);
     ENGINE_API static Vector3 GetVelocity(uint32_t objectId);
+    ENGINE_API static Vector3 GetLogicalVelocity(uint32_t objectId);
+    ENGINE_API static bool IsTimeFrozen(uint32_t objectId);
     ENGINE_API static void MovePosition(uint32_t objectId, const Vector3& position);
 
     ENGINE_API static void SetGravity(const Vector3& gravity);

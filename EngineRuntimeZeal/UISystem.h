@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "UIComponents.h"
 
@@ -51,7 +52,7 @@ struct UIDrawCommand {
     bool isText = false;
     std::string text;
     std::string fontAsset;
-    float fontSize = 24.0f;
+    float fontSize = ZealConstants::UIDrawCommand::DefaultFontSize;
     UITextAlign alignment = UITextAlign::Center;
     bool wordWrap = false;
 };

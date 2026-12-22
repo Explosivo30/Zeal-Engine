@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Assets.h"
 #include "../EngineRuntimeZeal/Audio.h"
@@ -8,6 +9,7 @@
 #include "../EngineRuntimeZeal/Localization.h"
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
 #include "../EngineRuntimeZeal/Particles.h"
+#include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/PlatformServices.h"
 #include "../EngineRuntimeZeal/SaveSystem.h"
@@ -35,7 +37,7 @@ struct PlayerLaunchOptions {
     std::filesystem::path screenshotPath;
     bool smokeTest = false;
     bool strictScripts = false;
-    int smokeFrames = 3;
+    int smokeFrames = ZealConstants::Player::SmokeFrames;
     std::vector<std::string> smokeClickTargets;
 };
 
@@ -88,10 +90,10 @@ private:
     int lastAppliedWidth = 0;
     int lastAppliedHeight = 0;
     bool lastAppliedVsync = true;
-    int windowedX = 100;
-    int windowedY = 100;
-    int windowedWidth = 1280;
-    int windowedHeight = 720;
+    int windowedX = ZealConstants::Player::WindowOffset;
+    int windowedY = ZealConstants::Player::WindowOffset;
+    int windowedWidth = ZealConstants::Display::HdWidth;
+    int windowedHeight = ZealConstants::Display::HdHeight;
 
     std::unique_ptr<AssetManager> assets;
     std::unique_ptr<Renderer> renderer;
@@ -105,6 +107,7 @@ private:
     LiveScripts liveScripts;
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
+    DestructionWorld destructionWorld;
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;

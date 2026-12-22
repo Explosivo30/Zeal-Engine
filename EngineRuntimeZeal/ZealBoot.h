@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include "EngineExport.h"
 #include "EngineAPI.h"
 
@@ -41,8 +42,8 @@ struct ZealBoot {
     int runtimeApiVersion = kRuntimeApiVersion;
     std::string startupScene = "Assets/Scenes/Principal.zealscene";
     std::string gameModule;
-    int windowWidth = 1280;
-    int windowHeight = 720;
+    int windowWidth = ZealConstants::Display::HdWidth;
+    int windowHeight = ZealConstants::Display::HdHeight;
     bool fullscreen = false;
     bool vsync = true;
     bool resizable = true;
@@ -59,8 +60,8 @@ struct BuildSpec {
     std::string startupScene = "Assets/Scenes/Principal.zealscene";
     std::string outputRoot = "Builds";
     BuildPlatform platform = CurrentHostPlatform();
-    int windowWidth = 1280;
-    int windowHeight = 720;
+    int windowWidth = ZealConstants::Display::HdWidth;
+    int windowHeight = ZealConstants::Display::HdHeight;
     bool fullscreen = false;
     bool vsync = true;
     bool resizable = true;

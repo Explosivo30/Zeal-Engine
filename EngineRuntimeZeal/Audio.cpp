@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Audio.h"
 #include "Assets.h"
 #include "PhysicsWorld.h"
@@ -71,7 +72,7 @@ void SoundCueAsset::Save(const std::filesystem::path& path) const {
     j["version"] = 1;
     j["bus"] = BusToString(bus);
     j["mixerGroup"] = mixerGroup;
-    j["priority"] = std::clamp(priority, 0, 255);
+    j["priority"] = std::clamp(priority, 0, ZealConstants::Audio::LowestPriority);
     j["volumeMin"] = volumeMin;
     j["volumeMax"] = volumeMax;
     j["pitchMin"] = pitchMin;
@@ -96,11 +97,11 @@ SoundCueAsset SoundCueAsset::Load(const std::filesystem::path& path) {
     SoundCueAsset cue;
     cue.bus = StringToBus(j.value("bus", std::string("SFX")));
     cue.mixerGroup = j.value("mixerGroup", std::string());
-    cue.priority = std::clamp(j.value("priority", 128), 0, 255);
-    cue.volumeMin = std::clamp(j.value("volumeMin", 0.9f), 0.0f, 2.0f);
-    cue.volumeMax = std::clamp(j.value("volumeMax", 1.0f), cue.volumeMin, 2.0f);
-    cue.pitchMin = std::clamp(j.value("pitchMin", 0.95f), 0.1f, 4.0f);
-    cue.pitchMax = std::clamp(j.value("pitchMax", 1.05f), cue.pitchMin, 4.0f);
+    cue.priority = std::clamp(j.value("priority", ZealConstants::SoundCueAsset::DefaultPriority), 0, ZealConstants::Audio::LowestPriority);
+    cue.volumeMin = std::clamp(j.value("volumeMin", ZealConstants::SoundCueAsset::DefaultVolumeMin), 0.0f, ZealConstants::AudioSource::MaxVolume);
+    cue.volumeMax = std::clamp(j.value("volumeMax", 1.0f), cue.volumeMin, ZealConstants::AudioSource::MaxVolume);
+    cue.pitchMin = std::clamp(j.value("pitchMin", ZealConstants::SoundCueAsset::DefaultPitchMin), ZealConstants::AudioSource::MinPitch, ZealConstants::AudioSource::MaxPitch);
+    cue.pitchMax = std::clamp(j.value("pitchMax", ZealConstants::SoundCueAsset::DefaultPitchMax), cue.pitchMin, ZealConstants::AudioSource::MaxPitch);
     cue.cooldownSeconds = std::max(0.0f, j.value("cooldownSeconds", 0.0f));
     cue.maxConcurrent = std::max<std::uint32_t>(1u, j.value("maxConcurrent", 4u));
     cue.noRepeatLast = j.value("noRepeatLast", true);
@@ -108,7 +109,7 @@ SoundCueAsset SoundCueAsset::Load(const std::filesystem::path& path) {
         for (const Json& item : j.at("entries")) {
             SoundCueEntry e;
             e.clip = item.value("clip", std::string());
-            e.weight = std::max(0.001f, item.value("weight", 1.0f));
+            e.weight = std::max(ZealConstants::Audio::MinCueWeight, item.value("weight", 1.0f));
             if (!e.clip.empty()) {
                 cue.entries.push_back(std::move(e));
             }
@@ -127,7 +128,7 @@ struct AudioEngine::Impl {
         std::string mixerGroup;
         std::string cueId;
         AudioLoadMode loadMode = AudioLoadMode::Memory;
-        int priority = 128;
+        int priority = ZealConstants::AudioSource::DefaultPriority;
         bool looping = false;
         bool is3D = false;
         glm::vec3 worldPos{ 0.0f };
@@ -162,7 +163,7 @@ struct AudioEngine::Impl {
     struct DuckingRule {
         AudioBus triggerBus = AudioBus::Voice;
         AudioBus targetBus = AudioBus::Music;
-        float duckScale = 0.35f;
+        float duckScale = ZealConstants::Audio::DefaultDuckScale;
     };
 
     struct CueRuntimeState {
@@ -185,7 +186,7 @@ struct AudioEngine::Impl {
     float listenerGain = 1.0f;
     glm::vec3 listenerPos{ 0.0f };
 
-    std::uint32_t maxVoices = 32;
+    std::uint32_t maxVoices = ZealConstants::Audio::DefaultVoiceCount;
     const PhysicsWorld* occlusionPhysics = nullptr;
     std::uint32_t occlusionLayerMask = 0xFFFFFFFFu;
 
@@ -224,9 +225,9 @@ struct AudioEngine::Impl {
     void ApplyBusGain(AudioBus bus) {
         if (!initialized) return;
         const int idx = std::clamp(static_cast<int>(bus), 0, 3);
-        const float effective = std::clamp(busVolumes[idx] * busDuckFactors[idx], 0.0f, 2.0f);
+        const float effective = std::clamp(busVolumes[idx] * busDuckFactors[idx], 0.0f, ZealConstants::AudioSource::MaxVolume);
         if (bus == AudioBus::Master) {
-            const float combined = std::clamp(effective * listenerGain, 0.0f, 2.0f);
+            const float combined = std::clamp(effective * listenerGain, 0.0f, ZealConstants::AudioSource::MaxVolume);
             ma_engine_set_volume(&engine, combined);
         } else if (ma_sound_group* grp = GroupForBus(bus)) {
             ma_sound_group_set_volume(grp, effective);
@@ -239,11 +240,11 @@ struct AudioEngine::Impl {
 
     void ApplyMixerGroupGain(MixerGroupNode& node) {
         if (!initialized || !node.initialized) return;
-        ma_sound_group_set_volume(&node.group, node.muted ? 0.0f : std::clamp(node.volume, 0.0f, 2.0f));
+        ma_sound_group_set_volume(&node.group, node.muted ? 0.0f : std::clamp(node.volume, 0.0f, ZealConstants::AudioSource::MaxVolume));
     }
 
     float ComputeEffectiveGroupGain(const std::string& name, int depth = 0) const {
-        if (depth > 16) return 1.0f;
+        if (depth > ZealConstants::Audio::MaxBusDepth) return 1.0f;
         const auto it = mixerGroups.find(name);
         if (it == mixerGroups.end() || !it->second) return 1.0f;
         const MixerGroupNode& node = *it->second;
@@ -285,17 +286,17 @@ struct AudioEngine::Impl {
 
         // Candidate scoring: higher score = worse (better candidate to steal).
         auto scoreVoice = [&](const ActiveVoice& v, bool isOneShot) -> double {
-            const double prioScore = static_cast<double>(std::clamp(v.priority, 0, 255)) * 100000.0;
-            const double oneShotBias = isOneShot ? 5000.0 : 0.0;
+            const double prioScore = static_cast<double>(std::clamp(v.priority, 0, ZealConstants::Audio::LowestPriority)) * ZealConstants::Audio::PriorityWeight;
+            const double oneShotBias = isOneShot ? ZealConstants::Audio::OneShotBias : 0.0;
             const double distScore = v.is3D
                 ? static_cast<double>(glm::dot(v.worldPos - listenerPos, v.worldPos - listenerPos))
                 : 0.0;
-            return prioScore + oneShotBias + std::min(distScore, 4000.0);
+            return prioScore + oneShotBias + std::min(distScore, ZealConstants::Audio::MaxDistanceScore);
         };
 
         const double incomingScore =
-            static_cast<double>(std::clamp(incomingPriority, 0, 255)) * 100000.0 +
-            std::min(static_cast<double>(incomingDistSq), 4000.0);
+            static_cast<double>(std::clamp(incomingPriority, 0, ZealConstants::Audio::LowestPriority)) * ZealConstants::Audio::PriorityWeight +
+            std::min(static_cast<double>(incomingDistSq), ZealConstants::Audio::MaxDistanceScore);
 
         bool stealOneShot = false;
         std::size_t worstOneShotIdx = 0;
@@ -340,13 +341,13 @@ struct AudioEngine::Impl {
     }
 
     void ApplySourceSettings(ActiveVoice& voice, const AudioSourceComponent& src, const glm::vec3& worldPos) {
-        voice.priority = std::clamp(src.priority, 0, 255);
+        voice.priority = std::clamp(src.priority, 0, ZealConstants::Audio::LowestPriority);
         voice.looping = src.loop;
         voice.worldPos = worldPos;
 
-        const float effectiveVolume = std::clamp(src.volume * voice.occlusionFactor, 0.0f, 2.0f);
+        const float effectiveVolume = std::clamp(src.volume * voice.occlusionFactor, 0.0f, ZealConstants::AudioSource::MaxVolume);
         ma_sound_set_volume(&voice.sound, effectiveVolume);
-        ma_sound_set_pitch(&voice.sound, std::clamp(src.pitch, 0.1f, 4.0f));
+        ma_sound_set_pitch(&voice.sound, std::clamp(src.pitch, ZealConstants::AudioSource::MinPitch, ZealConstants::AudioSource::MaxPitch));
         ma_sound_set_looping(&voice.sound, src.loop ? MA_TRUE : MA_FALSE);
 
         const float blend = std::clamp(src.spatialBlend, 0.0f, 1.0f);
@@ -482,7 +483,7 @@ bool AudioEngine::Initialize(bool headless) {
     if (headless) {
         config.noDevice = MA_TRUE;
         config.channels = 2;
-        config.sampleRate = 48000;
+        config.sampleRate = ZealConstants::Audio::SampleRateHz;
     }
 
     if (ma_engine_init(&config, &impl->engine) != MA_SUCCESS) {
@@ -541,7 +542,7 @@ bool AudioEngine::IsHeadless() const {
 
 void AudioEngine::SetBusVolume(AudioBus bus, float volume) {
     const int idx = std::clamp(static_cast<int>(bus), 0, 3);
-    impl->busVolumes[idx] = std::clamp(volume, 0.0f, 2.0f);
+    impl->busVolumes[idx] = std::clamp(volume, 0.0f, ZealConstants::AudioSource::MaxVolume);
     impl->ApplyBusGain(bus);
 }
 
@@ -586,7 +587,7 @@ bool AudioEngine::CreateMixerGroup(const std::string& name, AudioBus parentBus, 
 void AudioEngine::SetMixerGroupVolume(const std::string& name, float volume) {
     const auto it = impl->mixerGroups.find(name);
     if (it == impl->mixerGroups.end() || !it->second) return;
-    it->second->volume = std::clamp(volume, 0.0f, 2.0f);
+    it->second->volume = std::clamp(volume, 0.0f, ZealConstants::AudioSource::MaxVolume);
     impl->ApplyMixerGroupGain(*it->second);
 }
 
@@ -735,7 +736,7 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
                 RaycastHit hit{};
                 if (occWorld->Raycast(Vector3(impl->listenerPos.x, impl->listenerPos.y, impl->listenerPos.z),
                                       Vector3(dir.x, dir.y, dir.z),
-                                      dist - 0.1f, hit, impl->occlusionLayerMask, true)) {
+                                      dist - ZealConstants::Audio::OcclusionRayInset, hit, impl->occlusionLayerMask, true)) {
                     if (hit.objectId != obj.id && hit.objectId != listenerId) {
                         targetOcclusion = std::clamp(src.occlusionVolumeScale, 0.05f, 1.0f);
                     }
@@ -926,12 +927,12 @@ bool AudioEngine::PlayOneShot(const std::string& clipKey,
     voice->bus = bus;
     voice->mixerGroup = mixerGroup;
     voice->loadMode = AudioLoadMode::Memory;
-    voice->priority = std::clamp(priority, 0, 255);
+    voice->priority = std::clamp(priority, 0, ZealConstants::Audio::LowestPriority);
     voice->is3D = is3D;
     voice->worldPos = worldPos;
 
-    ma_sound_set_volume(&voice->sound, std::clamp(volume, 0.0f, 2.0f));
-    ma_sound_set_pitch(&voice->sound, std::clamp(pitch, 0.1f, 4.0f));
+    ma_sound_set_volume(&voice->sound, std::clamp(volume, 0.0f, ZealConstants::AudioSource::MaxVolume));
+    ma_sound_set_pitch(&voice->sound, std::clamp(pitch, ZealConstants::AudioSource::MinPitch, ZealConstants::AudioSource::MaxPitch));
     ma_sound_set_looping(&voice->sound, MA_FALSE);
     ma_sound_set_spatialization_enabled(&voice->sound, is3D ? MA_TRUE : MA_FALSE);
     if (is3D) {

@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Animation.h"
 #include "Assets.h"
 #include "Scene.h"
@@ -58,7 +59,7 @@ glm::vec3 SampleVec3Track(const std::vector<Vec3Key>& keys, float t, const glm::
     }
 
     const float span = keys[high].time - keys[low].time;
-    const float factor = (span > 0.00001f) ? std::clamp((t - keys[low].time) / span, 0.0f, 1.0f) : 0.0f;
+    const float factor = (span > ZealConstants::Animation::MinKeySpan) ? std::clamp((t - keys[low].time) / span, 0.0f, 1.0f) : 0.0f;
     return glm::mix(keys[low].value, keys[high].value, factor);
 }
 
@@ -78,7 +79,7 @@ glm::quat SampleQuatTrack(const std::vector<QuatKey>& keys, float t, const glm::
     }
 
     const float span = keys[high].time - keys[low].time;
-    const float factor = (span > 0.00001f) ? std::clamp((t - keys[low].time) / span, 0.0f, 1.0f) : 0.0f;
+    const float factor = (span > ZealConstants::Animation::MinKeySpan) ? std::clamp((t - keys[low].time) / span, 0.0f, 1.0f) : 0.0f;
     return glm::normalize(glm::slerp(keys[low].value, keys[high].value, factor));
 }
 
@@ -299,7 +300,7 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                     cgltf_float w[4]{ 1.0f, 0.0f, 0.0f, 0.0f };
                     cgltf_accessor_read_float(weightsAcc, v, w, 4);
                     const float sum = w[0] + w[1] + w[2] + w[3];
-                    if (sum > 0.00001f)
+                    if (sum > ZealConstants::Animation::MinWeightSum)
                     {
                         vert.weights = glm::vec4(w[0] / sum, w[1] / sum, w[2] / sum, w[3] / sum);
                     }

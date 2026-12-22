@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZealConstants.h"
 #include <glm.hpp>
 
 #include <cstdint>
@@ -26,8 +27,8 @@ enum class UIFillMethod {
 struct UICanvasComponent {
     bool enabled = true;
     UICanvasScaleMode scaleMode = UICanvasScaleMode::ScaleWithScreenSize;
-    glm::vec2 referenceResolution{1920.0f, 1080.0f};
-    float matchWidthOrHeight = 0.5f;
+    glm::vec2 referenceResolution{ZealConstants::Display::FullHdWidth, ZealConstants::Display::FullHdHeight};
+    float matchWidthOrHeight = ZealConstants::UICanvas::DefaultMatchWidthOrHeight;
     int sortOrder = 0;
     bool blocksGameplayInput = false;
 };
@@ -60,7 +61,7 @@ struct UITextComponent {
     bool enabled = true;
     std::string text = "New Text";
     std::string fontAsset;
-    float fontSize = 24.0f;
+    float fontSize = ZealConstants::UIText::DefaultFontSize;
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     UITextAlign alignment = UITextAlign::Center;
     bool wordWrap = false;
@@ -83,7 +84,7 @@ struct UISliderComponent {
     bool interactable = true;
     float minValue = 0.0f;
     float maxValue = 1.0f;
-    float value = 0.5f;
+    float value = ZealConstants::UISlider::DefaultValue;
     bool wholeNumbers = false;
     glm::vec4 trackColor{0.14f, 0.16f, 0.22f, 0.95f};
     glm::vec4 fillColor{0.20f, 0.62f, 0.96f, 1.0f};

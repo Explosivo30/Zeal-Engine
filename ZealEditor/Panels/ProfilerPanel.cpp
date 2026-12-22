@@ -1,3 +1,4 @@
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "EditorPanel.h"
 #include "EditorPanelHelpers.h"
 #include "../Editor.h"
@@ -238,9 +239,9 @@ void Editor::DrawProfilerPanel(bool* pOpen) {
             const float w = ImGui::GetContentRegionAvail().x;
             const ImU32 ramCol = ColorHex(16, 185, 129);
             DrawKpiCardFrame(p0, ImVec2(p0.x + w, p0.y + cardH), pal, ramCol);
-            char procBuf[32]{};
-            char sysUsedBuf[32]{};
-            char sysTotBuf[32]{};
+            char procBuf[ZealConstants::Buffers::ProfilerPanel::ProcBufCapacity]{};
+            char sysUsedBuf[ZealConstants::Buffers::ProfilerPanel::SysUsedBufCapacity]{};
+            char sysTotBuf[ZealConstants::Buffers::ProfilerPanel::SysTotBufCapacity]{};
             FormatMemoryMb(inspected->ramProcessMb, procBuf, sizeof(procBuf));
             FormatMemoryMb(inspected->ramSystemUsedMb, sysUsedBuf, sizeof(sysUsedBuf));
             FormatMemoryMb(inspected->ramSystemTotalMb, sysTotBuf, sizeof(sysTotBuf));
@@ -273,9 +274,9 @@ void Editor::DrawProfilerPanel(bool* pOpen) {
             ImGui::SetCursorScreenPos(ImVec2(p0.x + 11.0f, p0.y + 6.0f));
             ImGui::TextColored(pal.textMuted, "GPU VRAM");
             if (inspected->vramSupported && inspected->vramTotalMb > 0.0f) {
-                char appBuf[32]{};
-                char usedBuf[32]{};
-                char totBuf[32]{};
+                char appBuf[ZealConstants::Buffers::ProfilerPanel::AppBufCapacity]{};
+                char usedBuf[ZealConstants::Buffers::ProfilerPanel::UsedBufCapacity]{};
+                char totBuf[ZealConstants::Buffers::ProfilerPanel::TotBufCapacity]{};
                 const float displayApp = inspected->vramProcessMb > 0.0f ? inspected->vramProcessMb : inspected->vramUsedMb;
                 FormatMemoryMb(displayApp, appBuf, sizeof(appBuf));
                 FormatMemoryMb(inspected->vramUsedMb, usedBuf, sizeof(usedBuf));
@@ -631,7 +632,7 @@ void Editor::DrawProfilerPanel(bool* pOpen) {
             const float stepX = plotW / static_cast<float>(kProfilerHistoryCapacity);
             const std::size_t startOffset = kProfilerHistoryCapacity - sampleCount;
 
-            char midLabel[32]{};
+            char midLabel[ZealConstants::Buffers::ProfilerPanel::MidLabelCapacity]{};
             FormatMemoryMb(memMaxMb * 0.5f, midLabel, sizeof(midLabel));
             DrawHorizontalGuideline(draw, canvasPos.x + padL, canvasMax.x - padR,
                                     ValueToPlotY(memMaxMb * 0.5f, memMaxMb, baseY, plotH),

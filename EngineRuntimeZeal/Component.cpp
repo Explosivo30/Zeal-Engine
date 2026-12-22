@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "Component.h"
 #include "Scene.h"
 #include <cstdio>
@@ -54,7 +55,7 @@ Vector3 ScriptTransform::GetLocalScale() const {
 void ScriptTransform::SetLocalScale(const Vector3& value) {
     if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) return;
     if (GameObject* object = scene.Find(owner)) {
-        const glm::vec3 scale = glm::clamp(glm::vec3(value), glm::vec3(MinimumScale), glm::vec3(10000.f));
+        const glm::vec3 scale = glm::clamp(glm::vec3(value), glm::vec3(MinimumScale), glm::vec3(ZealConstants::Scene::MaxScale));
         ::SetLocalScale(object->transform, scale);
     }
 }

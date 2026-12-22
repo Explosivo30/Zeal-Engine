@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "SaveSystem.h"
 
 #include "Audio.h"
@@ -388,23 +389,23 @@ bool SaveStore::SaveSettings(const GameSettings& settings) const {
         {"format", "zeal-game-settings"},
         {"version", 1},
         {"video", {
-            {"windowWidth", std::clamp(settings.windowWidth, 640, 7680)},
-            {"windowHeight", std::clamp(settings.windowHeight, 360, 4320)},
+            {"windowWidth", std::clamp(settings.windowWidth, ZealConstants::Display::MinWidth, ZealConstants::Display::MaxWidth)},
+            {"windowHeight", std::clamp(settings.windowHeight, ZealConstants::Display::MinHeight, ZealConstants::Display::MaxHeight)},
             {"windowMode", WindowModeToString(settings.windowMode)},
             {"fullscreen", settings.windowMode == WindowMode::Fullscreen || settings.fullscreen},
             {"vsync", settings.vsync},
-            {"fov", std::clamp(settings.fov, 40.0f, 120.0f)},
-            {"qualityPreset", std::clamp(settings.qualityPreset, 0, 3)},
-            {"renderScale", std::clamp(settings.renderScale, 0.5f, 2.0f)}
+            {"fov", std::clamp(settings.fov, ZealConstants::Settings::MinFov, ZealConstants::Settings::MaxFov)},
+            {"qualityPreset", std::clamp(settings.qualityPreset, ZealConstants::Settings::MinQualityPreset, ZealConstants::Settings::MaxQualityPreset)},
+            {"renderScale", std::clamp(settings.renderScale, ZealConstants::Settings::MinRenderScale, ZealConstants::Settings::MaxRenderScale)}
         }},
         {"audio", {
-            {"masterVolume", std::clamp(settings.masterVolume, 0.0f, 2.0f)},
-            {"sfxVolume", std::clamp(settings.sfxVolume, 0.0f, 2.0f)},
-            {"musicVolume", std::clamp(settings.musicVolume, 0.0f, 2.0f)},
-            {"voiceVolume", std::clamp(settings.voiceVolume, 0.0f, 2.0f)}
+            {"masterVolume", std::clamp(settings.masterVolume, ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume)},
+            {"sfxVolume", std::clamp(settings.sfxVolume, ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume)},
+            {"musicVolume", std::clamp(settings.musicVolume, ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume)},
+            {"voiceVolume", std::clamp(settings.voiceVolume, ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume)}
         }},
         {"controls", {
-            {"mouseSensitivity", std::clamp(settings.mouseSensitivity, 0.01f, 2.0f)},
+            {"mouseSensitivity", std::clamp(settings.mouseSensitivity, ZealConstants::Settings::MinMouseSensitivity, ZealConstants::Settings::MaxMouseSensitivity)},
             {"invertY", settings.invertY},
             {"keyBindings", bindings}
         }},
@@ -429,29 +430,29 @@ GameSettings SaveStore::LoadSettings() const {
 
         if (parsed->contains("video") && parsed->at("video").is_object()) {
             const Json& v = parsed->at("video");
-            result.windowWidth = std::clamp(v.value("windowWidth", result.windowWidth), 640, 7680);
-            result.windowHeight = std::clamp(v.value("windowHeight", result.windowHeight), 360, 4320);
+            result.windowWidth = std::clamp(v.value("windowWidth", result.windowWidth), ZealConstants::Display::MinWidth, ZealConstants::Display::MaxWidth);
+            result.windowHeight = std::clamp(v.value("windowHeight", result.windowHeight), ZealConstants::Display::MinHeight, ZealConstants::Display::MaxHeight);
             const bool legacyFs = v.value("fullscreen", result.fullscreen);
             const std::string modeStr = v.value("windowMode", std::string{});
             result.windowMode = ParseWindowMode(modeStr, legacyFs);
             result.fullscreen = (result.windowMode == WindowMode::Fullscreen);
             result.vsync = v.value("vsync", result.vsync);
-            result.fov = std::clamp(v.value("fov", result.fov), 40.0f, 120.0f);
-            result.qualityPreset = std::clamp(v.value("qualityPreset", result.qualityPreset), 0, 3);
-            result.renderScale = std::clamp(v.value("renderScale", result.renderScale), 0.5f, 2.0f);
+            result.fov = std::clamp(v.value("fov", result.fov), ZealConstants::Settings::MinFov, ZealConstants::Settings::MaxFov);
+            result.qualityPreset = std::clamp(v.value("qualityPreset", result.qualityPreset), ZealConstants::Settings::MinQualityPreset, ZealConstants::Settings::MaxQualityPreset);
+            result.renderScale = std::clamp(v.value("renderScale", result.renderScale), ZealConstants::Settings::MinRenderScale, ZealConstants::Settings::MaxRenderScale);
         }
 
         if (parsed->contains("audio") && parsed->at("audio").is_object()) {
             const Json& a = parsed->at("audio");
-            result.masterVolume = std::clamp(a.value("masterVolume", result.masterVolume), 0.0f, 2.0f);
-            result.sfxVolume = std::clamp(a.value("sfxVolume", result.sfxVolume), 0.0f, 2.0f);
-            result.musicVolume = std::clamp(a.value("musicVolume", result.musicVolume), 0.0f, 2.0f);
-            result.voiceVolume = std::clamp(a.value("voiceVolume", result.voiceVolume), 0.0f, 2.0f);
+            result.masterVolume = std::clamp(a.value("masterVolume", result.masterVolume), ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume);
+            result.sfxVolume = std::clamp(a.value("sfxVolume", result.sfxVolume), ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume);
+            result.musicVolume = std::clamp(a.value("musicVolume", result.musicVolume), ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume);
+            result.voiceVolume = std::clamp(a.value("voiceVolume", result.voiceVolume), ZealConstants::Settings::MinVolume, ZealConstants::Settings::MaxVolume);
         }
 
         if (parsed->contains("controls") && parsed->at("controls").is_object()) {
             const Json& c = parsed->at("controls");
-            result.mouseSensitivity = std::clamp(c.value("mouseSensitivity", result.mouseSensitivity), 0.01f, 2.0f);
+            result.mouseSensitivity = std::clamp(c.value("mouseSensitivity", result.mouseSensitivity), ZealConstants::Settings::MinMouseSensitivity, ZealConstants::Settings::MaxMouseSensitivity);
             result.invertY = c.value("invertY", result.invertY);
             if (c.contains("keyBindings") && c.at("keyBindings").is_object()) {
                 for (const auto& item : c.at("keyBindings").items()) {
@@ -576,9 +577,9 @@ std::vector<DisplayResolution> GetAvailableResolutions() {
         return g_resolutionsFn(g_videoUserData);
     }
     return {
-        {1280, 720, 60},
-        {1920, 1080, 60},
-        {2560, 1440, 60}
+        {ZealConstants::Display::HdWidth, ZealConstants::Display::HdHeight, ZealConstants::Display::DefaultRefreshHz},
+        {ZealConstants::Display::FullHdWidth, ZealConstants::Display::FullHdHeight, ZealConstants::Display::DefaultRefreshHz},
+        {ZealConstants::Display::QhdWidth, ZealConstants::Display::QhdHeight, ZealConstants::Display::DefaultRefreshHz}
     };
 }
 

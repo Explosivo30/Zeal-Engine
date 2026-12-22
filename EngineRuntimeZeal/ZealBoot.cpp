@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "ZealBoot.h"
 #include "Platform.h"
 
@@ -136,8 +137,8 @@ void ZealBoot::Save(const std::filesystem::path& path) const {
         {"startupScene", startupScene},
         {"gameModule", gameModule},
         {"window", {
-            {"width", std::max(320, windowWidth)},
-            {"height", std::max(240, windowHeight)},
+            {"width", std::max(ZealConstants::Display::MinBootWidth, windowWidth)},
+            {"height", std::max(ZealConstants::Display::MinBootHeight, windowHeight)},
             {"fullscreen", fullscreen},
             {"vsync", vsync},
             {"resizable", resizable}
@@ -155,8 +156,8 @@ ZealBoot ZealBoot::Load(const std::filesystem::path& path) {
     boot.gameModule = j.value("gameModule", std::string{});
     if (j.contains("window") && j["window"].is_object()) {
         const auto& w = j["window"];
-        boot.windowWidth = std::max(320, w.value("width", boot.windowWidth));
-        boot.windowHeight = std::max(240, w.value("height", boot.windowHeight));
+        boot.windowWidth = std::max(ZealConstants::Display::MinBootWidth, w.value("width", boot.windowWidth));
+        boot.windowHeight = std::max(ZealConstants::Display::MinBootHeight, w.value("height", boot.windowHeight));
         boot.fullscreen = w.value("fullscreen", boot.fullscreen);
         boot.vsync = w.value("vsync", boot.vsync);
         boot.resizable = w.value("resizable", boot.resizable);
@@ -170,8 +171,8 @@ ZealBoot BuildSpec::ToBootManifest(const std::string& packagedGameModule) const 
     boot.runtimeApiVersion = GetRuntimeApiVersion();
     boot.startupScene = startupScene;
     boot.gameModule = packagedGameModule;
-    boot.windowWidth = std::max(320, windowWidth);
-    boot.windowHeight = std::max(240, windowHeight);
+    boot.windowWidth = std::max(ZealConstants::Display::MinBootWidth, windowWidth);
+    boot.windowHeight = std::max(ZealConstants::Display::MinBootHeight, windowHeight);
     boot.fullscreen = fullscreen;
     boot.vsync = vsync;
     boot.resizable = resizable;
@@ -186,8 +187,8 @@ void BuildSpec::Save(const std::filesystem::path& path) const {
         {"outputRoot", outputRoot},
         {"platform", BuildPlatformId(platform)},
         {"window", {
-            {"width", std::max(320, windowWidth)},
-            {"height", std::max(240, windowHeight)},
+            {"width", std::max(ZealConstants::Display::MinBootWidth, windowWidth)},
+            {"height", std::max(ZealConstants::Display::MinBootHeight, windowHeight)},
             {"fullscreen", fullscreen},
             {"vsync", vsync},
             {"resizable", resizable}
@@ -210,8 +211,8 @@ BuildSpec BuildSpec::Load(const std::filesystem::path& path) {
     spec.platform = BuildPlatformFromId(j.value("platform", std::string(BuildPlatformId(CurrentHostPlatform()))));
     if (j.contains("window") && j["window"].is_object()) {
         const auto& w = j["window"];
-        spec.windowWidth = std::max(320, w.value("width", spec.windowWidth));
-        spec.windowHeight = std::max(240, w.value("height", spec.windowHeight));
+        spec.windowWidth = std::max(ZealConstants::Display::MinBootWidth, w.value("width", spec.windowWidth));
+        spec.windowHeight = std::max(ZealConstants::Display::MinBootHeight, w.value("height", spec.windowHeight));
         spec.fullscreen = w.value("fullscreen", spec.fullscreen);
         spec.vsync = w.value("vsync", spec.vsync);
         spec.resizable = w.value("resizable", spec.resizable);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "GamePackager.h"
 #include "../EngineRuntimeZeal/Assets.h"
 
@@ -40,10 +41,10 @@ private:
     BuildPackageResult lastResult;
     bool hasLastResult = false;
 
-    char appNameBuf[128]{};
-    char exeNameBuf[128]{};
-    char versionBuf[32]{};
-    char companyBuf[128]{};
-    char iconAssetBuf[256]{};
-    char outputRootBuf[256]{};
+    char appNameBuf[ZealConstants::Buffers::BuildGameDialog::AppNameBufCapacity]{};
+    char exeNameBuf[ZealConstants::Buffers::BuildGameDialog::ExeNameBufCapacity]{};
+    char versionBuf[ZealConstants::Buffers::BuildGameDialog::VersionBufCapacity]{};
+    char companyBuf[ZealConstants::Buffers::BuildGameDialog::CompanyBufCapacity]{};
+    char iconAssetBuf[ZealConstants::Buffers::BuildGameDialog::IconAssetBufCapacity]{};
+    char outputRootBuf[ZealConstants::Buffers::BuildGameDialog::OutputRootBufCapacity]{};
 };

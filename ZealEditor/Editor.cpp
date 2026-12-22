@@ -1,3 +1,4 @@
+#include "../EngineRuntimeZeal/ZealConstants.h"
 #include <utility>
 #include "Editor.h"
 #include "ActionRegistryUI.h"
@@ -509,7 +510,7 @@ void Editor::OpenScript(const std::string& key) {
 
 void Editor::Log(const std::string& text) {
     messages.push_back(text);
-    if (messages.size() > 300)
+    if (messages.size() > ZealConstants::Editor::MessageLimit)
         messages.erase(messages.begin());
 }
 
@@ -688,7 +689,7 @@ void Editor::SyncCollabSelectionLock() {
 void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
     if (playing || !IsInCollabSession())
         return;
-    if (nowSeconds - lastPresenceSentAt < 0.05)
+    if (nowSeconds - lastPresenceSentAt < ZealConstants::Collaboration::PresenceIntervalSeconds)
         return; // Cap at ~20 Hz
 
     const glm::vec3 camPos = camera.position;
@@ -867,7 +868,7 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
         const double age = nowSeconds - presence.lastSeenTime;
         if (age > 15.0)
             continue;
-        const float connAlpha = age < 10.0 ? 1.0f : static_cast<float>(std::clamp((15.0 - age) / 5.0, 0.0, 1.0));
+        const float connAlpha = age < ZealConstants::Collaboration::PresenceFadeStart ? 1.0f : static_cast<float>(std::clamp((ZealConstants::Collaboration::PresenceLifetime - age) / ZealConstants::Collaboration::PresenceFadeDuration, 0.0, 1.0));
         if (connAlpha <= 0.01f)
             continue;
 
@@ -1331,7 +1332,7 @@ void Editor::CollabPopUp() {
             // IP / VPN Direct TCP Mode
             ImGui::SetNextItemWidth(170.0f);
             ImGui::InputInt(TR("Port", "Puerto"), &collabPort, 1, 100);
-            collabPort = std::clamp(collabPort, 1, 65535);
+            collabPort = std::clamp(collabPort, 1, ZealConstants::Collaboration::MaxPort);
 
             ImGui::Spacing();
             ImGui::PushFont(BoldFont());
@@ -1392,7 +1393,7 @@ void Editor::CollabPopUp() {
                 ImGui::InputText(TR("Signaling", "Servidor"), peerSignalHost, sizeof(peerSignalHost));
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputInt(TR("Sig. Port", "Puerto"), &peerSettings.signalingPort);
-                peerSettings.signalingPort = std::clamp(peerSettings.signalingPort, 1, 65535);
+                peerSettings.signalingPort = std::clamp(peerSettings.signalingPort, 1, ZealConstants::Collaboration::MaxPort);
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText(TR("Path", "Ruta"), peerSignalPath, sizeof(peerSignalPath));
                 ImGui::Checkbox("TLS", &peerSettings.secure);
@@ -1433,6 +1434,8 @@ Editor::~Editor() {
     SaveSystem::Unbind();
     Audio::Unbind();
     Animator::Unbind();
+    Destruction::Unbind();
+    destructionWorld.Clear(&assets);
     audioEngine.Shutdown();
     Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
@@ -1612,12 +1615,12 @@ void Editor::PreferencesWindow() {
                            static_cast<int>(prefs.accent.y * 255.0f), static_cast<int>(prefs.accent.z * 255.0f));
 
         RebelUI::PropertyLabel(TR("Surface Brightness", "Brillo de paneles"));
-        if (ImGui::SliderFloat("##SurfaceLift", &prefs.surfaceLift, -0.025f, 0.055f, "%.3f")) {
+        if (ImGui::SliderFloat("##SurfaceLift", &prefs.surfaceLift, ZealConstants::Editor::Preferences::MinSurfaceLift, ZealConstants::Editor::Preferences::MaxSurfaceLift, "%.3f")) {
             changed = true;
         }
 
         RebelUI::PropertyLabel(TR("Corner Rounding", "Redondeo"));
-        if (ImGui::SliderFloat("##Rounding", &prefs.rounding, 2.0f, 8.0f, "%.0f px")) {
+        if (ImGui::SliderFloat("##Rounding", &prefs.rounding, ZealConstants::Editor::Preferences::MinRounding, ZealConstants::Editor::Preferences::MaxRounding, "%.0f px")) {
             changed = true;
         }
 
@@ -1641,7 +1644,7 @@ void Editor::PreferencesWindow() {
         if (prefs.autosaveEnabled) {
             RebelUI::PropertyLabel(TR("Interval (min)", "Intervalo (min)"));
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::SliderInt("##AutosaveMin", &prefs.autosaveIntervalMinutes, 1, 30)) {
+            if (ImGui::SliderInt("##AutosaveMin", &prefs.autosaveIntervalMinutes, ZealConstants::Editor::Preferences::MinAutosaveMin, ZealConstants::Editor::Preferences::MaxAutosaveMin)) {
                 changed = true;
             }
         }
@@ -1956,7 +1959,7 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point, uint32_
 }
 
 uint32_t Editor::CreateEmptyObject(uint32_t parentId) {
-    if (scene.objects.size() >= 10000) {
+    if (scene.objects.size() >= ZealConstants::Scene::MaxObjects) {
         Log("Object limit reached.");
         return 0;
     }
@@ -1974,7 +1977,7 @@ uint32_t Editor::CreateEmptyObject(uint32_t parentId) {
 }
 
 uint32_t Editor::CreateCameraObject(uint32_t parentId) {
-    if (scene.objects.size() >= 10000) {
+    if (scene.objects.size() >= ZealConstants::Scene::MaxObjects) {
         Log("Object limit reached.");
         return 0;
     }
@@ -2148,7 +2151,7 @@ void Editor::TickAutosave(float dt) {
         return;
     }
     autosaveTimer += dt;
-    const float intervalSec = static_cast<float>(std::clamp(prefs.autosaveIntervalMinutes, 1, 60)) * 60.0f;
+    const float intervalSec = static_cast<float>(std::clamp(prefs.autosaveIntervalMinutes, 1, ZealConstants::Editor::MaxAutosaveMinutes)) * ZealConstants::Time::SecondsPerMinute;
     if (autosaveTimer >= intervalSec) {
         autosaveTimer = 0.0f;
         try {
@@ -2257,7 +2260,7 @@ bool Editor::ToggleObjectVisibility(uint32_t objectId) {
 }
 
 uint32_t Editor::CreatePlayer() {
-    if (scene.objects.size() >= 10000) {
+    if (scene.objects.size() >= ZealConstants::Scene::MaxObjects) {
         Log("Object limit reached.");
         return 0;
     }
@@ -2310,7 +2313,7 @@ void Editor::DuplicateSelection() {
         for (const auto& child : scene.objects)
             if (child.parent == copies[i].id && collected.insert(child.id).second)
                 copies.push_back(child);
-    if (scene.objects.size() + copies.size() > 10000) {
+    if (scene.objects.size() + copies.size() > ZealConstants::Scene::MaxObjects) {
         Log("Object limit reached.");
         return;
     }
@@ -2388,7 +2391,7 @@ void Editor::PasteSelection() {
     if (clipboard.empty()) {
         return;
     }
-    if (scene.objects.size() + clipboard.size() > 10000) {
+    if (scene.objects.size() + clipboard.size() > ZealConstants::Scene::MaxObjects) {
         Log("Object limit reached.");
         return;
     }
@@ -2658,8 +2661,13 @@ void Editor::SetupPlaySceneObjects() {
     NavMesh::Bind(&navMeshWorld, &playScene);
 
     physicsAccumulator = 0.0f;
+    physicsWorld.SetAssetManager(&assets);
     physicsWorld.BuildFromScene(playScene, assets.Root());
     Physics::SetActiveWorld(&physicsWorld);
+    destructionWorld.Clear(&assets);
+    destructionWorld.BindPhysics(&physicsWorld);
+    destructionWorld.PrepareScene(playScene, assets);
+    Destruction::Bind(&destructionWorld);
 
     for (const GameObject& object : playScene.objects) {
         if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
@@ -2807,6 +2815,8 @@ void Editor::StopPlay() {
     particleBatches.clear();
     Audio::Unbind();
     Animator::Unbind();
+    Destruction::Unbind();
+    destructionWorld.Clear(&assets);
     audioEngine.StopAll();
     uiSystem.Clear();
     GameUI::Unbind();
@@ -2866,7 +2876,8 @@ void Editor::TickPlay(float dt) {
         physicsAccumulator += stepDt;
         int steps = 0;
         const ScopedScriptInput input(scriptInput);
-        while (physicsAccumulator >= fixedStep && steps < 8) {
+        while (physicsAccumulator >= fixedStep && steps < ZealConstants::Time::MaxStepsPerFrame) {
+            destructionWorld.Step(playScene, physicsWorld, assets, fixedStep, &scriptRunner);
             physicsWorld.Step(playScene, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             steps++;
@@ -2930,7 +2941,7 @@ void Editor::ToggleFlashlight() {
 }
 
 uint32_t Editor::CreateLight(LightType type) {
-    if (scene.objects.size() >= 10000) {
+    if (scene.objects.size() >= ZealConstants::Scene::MaxObjects) {
         Log("Object limit reached.");
         return 0;
     }
@@ -3686,7 +3697,7 @@ void Editor::Shell() {
     }
     ImGui::SetCursorPos({12, 4});
     const float fps = ImGui::GetIO().Framerate;
-    const float ms = fps > 0.0f ? 1000.0f / fps : 0.0f;
+    const float ms = fps > 0.0f ? ZealConstants::Time::MillisecondsPerSecond / fps : 0.0f;
     const auto& activeScene = playing ? playScene : scene;
     const auto* selObj = activeScene.Find(selection.Active());
     ImGui::TextColored(pal.textPrimary, "FPS: %.1f", fps);
@@ -3697,7 +3708,7 @@ void Editor::Shell() {
 
     // Right status shortcuts: Profiler live toggle + Accent preset + Language quick toggle
     const RenderStats& statusStats = renderer.Stats();
-    char profilerBtnBuf[64]{};
+    char profilerBtnBuf[ZealConstants::Buffers::Editor::ProfilerBtnBufCapacity]{};
     std::snprintf(profilerBtnBuf, sizeof(profilerBtnBuf), "Profiler  GPU %.1fms", statusStats.totalGpuMs);
     EditorPanel* profilerPanel = FindPanel("Profiler");
     const bool profilerOpen = (profilerPanel != nullptr && profilerPanel->open);
@@ -3776,7 +3787,7 @@ void Editor::Shortcuts() {
 
 void Editor::Frame(float dt) {
     const std::chrono::steady_clock::time_point frameStart = std::chrono::steady_clock::now();
-    float wallFrameMs = dt * 1000.0f;
+    float wallFrameMs = dt * ZealConstants::Time::MillisecondsPerSecond;
     if (hasLastFrameStartTime) {
         wallFrameMs = std::chrono::duration<float, std::milli>(frameStart - lastFrameStartTime).count();
     }
@@ -3859,7 +3870,7 @@ void Editor::Frame(float dt) {
     constexpr float kBytesToMb = 1.0f / (1024.0f * 1024.0f);
     ProfilerFrameSample sample;
     sample.frameTotalMs = std::max(0.01f, wallFrameMs);
-    sample.fps = 1000.0f / sample.frameTotalMs;
+    sample.fps = ZealConstants::Time::MillisecondsPerSecond / sample.frameTotalMs;
     sample.cpuActiveMs = cpuActiveMs;
     sample.simCpuMs = lastSimCpuMs;
     sample.renderCpuMs = rStats.cpuRenderSubmitMs;

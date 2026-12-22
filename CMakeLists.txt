@@ -35,6 +35,10 @@ find_package(OpenGL REQUIRED)
 # Third-Party Dependencies
 # ------------------------------------------------------------------------------
 set(ZEAL_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies")
+add_subdirectory(Dependencies/NvBlast)
+file(READ "${ZEAL_DEPS_DIR}/NvBlast/blast-sdk-LICENSE.md" ZEAL_BLAST_NOTICE)
+configure_file(Dependencies/NvBlast/Notice.h.in "${CMAKE_CURRENT_BINARY_DIR}/NvBlastNotice.h" @ONLY)
+set_property(SOURCE ZealEditor/GamePackager.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
 
 # --- GLFW ---
 if(WIN32 AND ZEAL_USE_PREBUILT_DEPS
@@ -224,6 +228,8 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/CrashHandler.cpp
     EngineRuntimeZeal/Debug.cpp
+    EngineRuntimeZeal/Destruction.cpp
+    EngineRuntimeZeal/BlastFracture.cpp
     EngineRuntimeZeal/EngineAPI.cpp
     EngineRuntimeZeal/GpuCulling.cpp
     EngineRuntimeZeal/Impostor.cpp
@@ -271,6 +277,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/ComponentReflection.h
     EngineRuntimeZeal/CrashHandler.h
     EngineRuntimeZeal/Debug.h
+    EngineRuntimeZeal/Destruction.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
     EngineRuntimeZeal/GpuCulling.h
@@ -335,8 +342,11 @@ target_include_directories(EngineRuntimeZeal PRIVATE
     "${ZEAL_DEPS_DIR}/cgltf"
 )
 target_compile_definitions(EngineRuntimeZeal PRIVATE ENGINE_RUNTIME_EXPORTS)
+add_custom_command(TARGET EngineRuntimeZeal POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ZEAL_DEPS_DIR}/NvBlast/blast-sdk-LICENSE.md"
+            "$<TARGET_FILE_DIR:EngineRuntimeZeal>/NVIDIA-Blast-LICENSE.txt")
 target_link_libraries(EngineRuntimeZeal PUBLIC zeal_glew OpenGL::GL)
-target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer zeal_miniaudio zeal_recast)
+target_link_libraries(EngineRuntimeZeal PRIVATE Threads::Threads zeal_jolt zeal_meshoptimizer zeal_miniaudio zeal_recast zeal_blast)
 
 if(WIN32)
     target_compile_definitions(EngineRuntimeZeal PRIVATE
@@ -741,6 +751,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/PhysicsTests.cpp
     ZealTests/UITests.cpp
     ZealTests/CollabTests.cpp
+    ZealTests/DestructionTests.cpp
     ZealTests/PrefabTests.cpp
     ZealTests/NavMeshTests.cpp
     ZealTests/ImpostorTests.cpp

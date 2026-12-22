@@ -1,3 +1,4 @@
+#include "ZealConstants.h"
 #include "ZealTime.h"
 
 #include <algorithm>
@@ -13,12 +14,11 @@ struct ChannelState {
     bool ignoreGlobal = false;
 };
 
-constexpr float kMaxRawDeltaSeconds = 0.1f;
 constexpr float kMinFixedDeltaSeconds = 0.0001f;
 
 float g_rawDeltaTime = 0.0f;
 float g_globalScale = 1.0f;
-float g_fixedDeltaTime = 1.0f / 60.0f;
+float g_fixedDeltaTime = 1.0f / ZealConstants::Time::FixedRateHz;
 double g_elapsedTime = 0.0;
 double g_unscaledElapsedTime = 0.0;
 std::uint64_t g_frameCount = 0;
@@ -49,7 +49,7 @@ void EnsureInitialized() {
 void Time::BeginFrame(float rawDeltaSeconds) {
     EnsureInitialized();
     const float safeRaw = std::isfinite(rawDeltaSeconds) ? rawDeltaSeconds : 0.0f;
-    g_rawDeltaTime = std::clamp(safeRaw, 0.0f, kMaxRawDeltaSeconds);
+    g_rawDeltaTime = std::clamp(safeRaw, 0.0f, ZealConstants::Time::MaxDeltaSeconds);
     g_unscaledElapsedTime += static_cast<double>(g_rawDeltaTime);
     g_elapsedTime += static_cast<double>(g_rawDeltaTime) * static_cast<double>(g_globalScale);
     ++g_frameCount;
@@ -58,7 +58,7 @@ void Time::BeginFrame(float rawDeltaSeconds) {
 void Time::Reset() {
     g_rawDeltaTime = 0.0f;
     g_globalScale = 1.0f;
-    g_fixedDeltaTime = 1.0f / 60.0f;
+    g_fixedDeltaTime = 1.0f / ZealConstants::Time::FixedRateHz;
     g_elapsedTime = 0.0;
     g_unscaledElapsedTime = 0.0;
     g_frameCount = 0;
