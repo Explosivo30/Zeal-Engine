@@ -16,6 +16,8 @@
 #include "../EngineRuntimeZeal/Particles.h"
 #include "../EngineRuntimeZeal/Audio.h"
 #include "../EngineRuntimeZeal/ComponentReflection.h"
+#include "../EngineRuntimeZeal/PhysicsWorld.h"
+#include "../EngineRuntimeZeal/ScriptRunner.h"
 
 #include "ActionRegistry.h"
 #include "AssetOperations.h"
@@ -1059,20 +1061,74 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
         hero.animator->loop = false;
         hero.animator->playing = true;
         hero.animator->currentTime = 0.42f;
+        hero.animator->defaultCrossFade = 0.25f;
         hero.animator->timeChannel = TimeChannels::Effects;
-        s.Add(hero);
+        hero.animator->events.push_back({ "Move", 0.30f, "Footstep" });
+        const uint32_t heroId = s.Add(hero);
 
         const std::filesystem::path sceneFile = dir / "skinned.zealscene";
         s.Save(sceneFile);
-        const Scene loaded = Scene::Load(sceneFile);
+        Scene loaded = Scene::Load(sceneFile);
         Require(loaded.objects.size() == 1, "Loaded skinned scene has 1 object");
         const GameObject& loadedHero = loaded.objects[0];
         Require(loadedHero.skinnedMesh.has_value() && loadedHero.skinnedMesh->modelAsset == "Assets/Hero.glb",
             "SkinnedMeshRendererComponent round-tripped");
         Require(loadedHero.animator.has_value() && loadedHero.animator->clipName == "Move"
             && std::fabs(loadedHero.animator->speed - 1.25f) < 0.001f
+            && std::fabs(loadedHero.animator->defaultCrossFade - 0.25f) < 0.001f
+            && loadedHero.animator->events.size() == 1u
+            && loadedHero.animator->events[0].name == "Footstep"
             && loadedHero.animator->timeChannel == TimeChannels::Effects,
-            "AnimatorComponent round-tripped");
+            "AnimatorComponent (including events & defaultCrossFade) round-tripped");
+
+        // 6. Phase 5 (v1.1): Runtime Animator facade, CrossFade, GetBoneWorldMatrix & Component::OnEvent dispatch
+        AssetManager animAssets(dir);
+        loaded.Find(heroId)->skinnedMesh->modelAsset = gltfPath.filename().u8string();
+        loaded.Find(heroId)->animator->clipName = "Idle";
+        loaded.Find(heroId)->animator->currentTime = 0.0f;
+        loaded.Find(heroId)->animator->speed = 1.0f;
+        loaded.Find(heroId)->animator->loop = true;
+        loaded.Find(heroId)->animator->timeChannel = TimeChannels::World;
+        loaded.Find(heroId)->animator->events.clear();
+        loaded.Find(heroId)->animator->events.push_back({ "Move", 0.25f, "CustomStep" });
+
+        struct AnimEventProbe final : Component {
+            int customStepHits = 0;
+            explicit AnimEventProbe(ScriptGameObject o) : Component(o) {}
+            void OnEvent(const char* name, const void* payload) override {
+                if (name && std::string(name) == "CustomStep" && payload != nullptr) {
+                    const auto* ev = static_cast<const AnimationEventPayload*>(payload);
+                    if (ev->objectId == gameObject.Id()) ++customStepHits;
+                }
+            }
+        };
+        ScriptRunner animRunner;
+        auto probePtr = std::make_unique<AnimEventProbe>(ScriptGameObject(loaded, heroId));
+        AnimEventProbe* probe = probePtr.get();
+        animRunner.Add(std::move(probePtr));
+        animRunner.Step(0.016f);
+
+        std::unordered_map<uint32_t, AnimatorInstance> instances;
+        std::unordered_map<uint32_t, std::vector<glm::mat4>> palettes;
+        Animator::Bind(&loaded, &animAssets, &instances);
+        Require(Animator::Play(heroId, "Idle", true, 1.0f), "Animator::Play starts Idle clip");
+        Time::Reset();
+        Time::BeginFrame(0.05f);
+        Animator::StepScene(loaded, animAssets, instances, palettes, &animRunner);
+        Require(Animator::CrossFade(heroId, "Move", 0.2f, true), "Animator::CrossFade transitions to Move");
+        Require(Animator::CurrentClip(heroId) == "Move" && Animator::IsPlaying(heroId),
+                "Animator facade reports active Move clip");
+
+        for (int f = 0; f < 10; ++f) {
+            Time::BeginFrame(0.05f);
+            Animator::StepScene(loaded, animAssets, instances, palettes, &animRunner);
+        }
+        Require(probe->customStepHits >= 1, "Animator::StepScene dispatches AnimatorComponent::events to Component::OnEvent");
+        glm::mat4 boneMat(1.0f);
+        Require(Animator::GetBoneWorldMatrix(heroId, "Tip", boneMat),
+                "Animator::GetBoneWorldMatrix resolves bone socket matrix");
+        Animator::Unbind();
+        Time::Reset();
     }
 
     void TestCameraViewAndRhiTypes()
@@ -1943,6 +1999,94 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
 
         audio.StopAll();
         Require(!Audio::IsPlaying(speakerId), "StopAll (Q-D10) released all active voices");
+
+        // Audio Phase 2 (v1.1): Hierarchical AudioMixer, Ducking, Voice Pool Priority Stealing, Occlusion & SoundCue
+        Require(Audio::CreateMixerGroup("SFX/Combat", AudioBus::SFX), "Created child mixer group under SFX");
+        Require(Audio::CreateMixerGroup("SFX/Combat/Weapons", AudioBus::SFX, "SFX/Combat"), "Created nested mixer group");
+        audio.SetBusVolume(AudioBus::Master, 1.0f);
+        audio.SetBusVolume(AudioBus::SFX, 0.5f);
+        Audio::SetMixerGroupVolume("SFX/Combat", 0.5f);
+        Audio::SetMixerGroupVolume("SFX/Combat/Weapons", 0.5f);
+        Require(std::fabs(audio.GetEffectiveMixerGroupGain("SFX/Combat/Weapons") - 0.125f) < 0.001f,
+                "Hierarchical mixer group gain multiplies cleanly across parent chain");
+        Audio::SetMixerGroupMuted("SFX/Combat", true);
+        Require(audio.GetEffectiveMixerGroupGain("SFX/Combat/Weapons") < 0.0001f,
+                "Muting parent mixer group silences child group");
+        Audio::SetMixerGroupMuted("SFX/Combat", false);
+
+        // Ducking: Voice ducks Music
+        audio.SetBusVolume(AudioBus::Music, 1.0f);
+        Audio::SetDuckingRule(AudioBus::Voice, AudioBus::Music, 0.3f);
+        Require(Audio::PlayOneShot(clipGuid, 1.0f, 1.0f, AudioBus::Voice), "Started Voice one-shot for ducking test");
+        Require(std::fabs(audio.GetBusEffectiveGain(AudioBus::Music) - 0.3f) < 0.01f,
+                "Active Voice bus ducks Music bus gain");
+
+        // Voice pool priority stealing
+        audio.StopAll();
+        Audio::SetMaxVoices(2);
+        Require(Audio::PlayOneShot(clipGuid, 1.0f, 1.0f, AudioBus::SFX, glm::vec3(0.0f), 0.0f, 200), "Low-prio voice 1");
+        Require(Audio::PlayOneShot(clipGuid, 1.0f, 1.0f, AudioBus::SFX, glm::vec3(0.0f), 0.0f, 200), "Low-prio voice 2");
+        Require(Audio::ActiveVoiceCount() == 2u, "Voice pool at capacity (2)");
+        Require(!Audio::PlayOneShot(clipGuid, 1.0f, 1.0f, AudioBus::SFX, glm::vec3(0.0f), 0.0f, 250),
+                "Lower-priority voice rejected when pool is full");
+        Require(Audio::PlayOneShot(clipGuid, 1.0f, 1.0f, AudioBus::SFX, glm::vec3(0.0f), 0.0f, 10),
+                "High-priority voice steals slot from lower-priority voice");
+        Require(Audio::ActiveVoiceCount() == 2u, "Voice pool stays capped at maxVoices after steal");
+        Audio::SetMaxVoices(32);
+
+        // Raycast occlusion behind solid wall
+        audio.StopAll();
+        Scene occScene;
+        GameObject occListener;
+        occListener.name = "Listener";
+        occListener.transform.position = { 0.0f, 1.0f, 0.0f };
+        occListener.audioListener = AudioListenerComponent{};
+        occScene.Add(occListener);
+
+        GameObject occSpeaker;
+        occSpeaker.name = "OccludedSpeaker";
+        occSpeaker.transform.position = { 0.0f, 1.0f, -10.0f };
+        occSpeaker.audioSource = AudioSourceComponent{};
+        occSpeaker.audioSource->clip = clipGuid;
+        occSpeaker.audioSource->spatialBlend = 1.0f;
+        occSpeaker.audioSource->occlusionEnabled = true;
+        occSpeaker.audioSource->occlusionVolumeScale = 0.35f;
+        const uint32_t occSpeakerId = occScene.Add(occSpeaker);
+
+        GameObject occWall;
+        occWall.name = "Wall";
+        occWall.transform.position = { 0.0f, 1.0f, -5.0f };
+        occWall.transform.scale = { 6.0f, 6.0f, 0.5f };
+        occWall.collider = ColliderComponent{};
+        occScene.Add(occWall);
+
+        PhysicsWorld occWorld;
+        occWorld.BuildFromScene(occScene);
+        audio.SetOcclusionPhysics(&occWorld);
+        audio.Play(occSpeakerId, occScene, mgr);
+        audio.SyncScene(occScene, mgr, false);
+        Require(audio.GetSourceOcclusionFactor(occSpeakerId) < 0.5f,
+                "AudioSource behind physical wall is occluded via Raycast");
+        audio.SetOcclusionPhysics(nullptr);
+
+        // SoundCue serialization + concurrency cap + cooldown
+        audio.StopAll();
+        SoundCueAsset cue;
+        cue.entries.push_back({ clipGuid, 1.0f });
+        cue.entries.push_back({ clipGuid, 2.0f });
+        cue.volumeMin = 0.8f; cue.volumeMax = 1.0f;
+        cue.pitchMin = 0.9f; cue.pitchMax = 1.1f;
+        cue.maxConcurrent = 2;
+        cue.cooldownSeconds = 0.0f;
+        const std::filesystem::path cueFile = dir / "Assets/Audio/footsteps.zealcue";
+        cue.Save(cueFile);
+        const SoundCueAsset loadedCue = SoundCueAsset::Load(cueFile);
+        Require(loadedCue.entries.size() == 2u && loadedCue.maxConcurrent == 2u,
+                "SoundCueAsset .zealcue JSON round-trip succeeded");
+        Require(Audio::PlayCue(loadedCue, "footsteps"), "SoundCue play #1 succeeded");
+        Require(Audio::PlayCue(loadedCue, "footsteps"), "SoundCue play #2 succeeded");
+        Require(!Audio::PlayCue(loadedCue, "footsteps"), "SoundCue enforces maxConcurrent=2");
+
         Audio::Unbind();
         audio.Shutdown();
         Require(!audio.IsInitialized(), "AudioEngine shut down cleanly");

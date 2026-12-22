@@ -119,6 +119,61 @@ void ReflectComponent(FieldVisual& fields, RigidBodyComponent& rb) {
     }
 }
 
+void ReflectComponent(FieldVisual& fields, JointComponent& joint) {
+    static const char* kJointTypes[] = {"Fixed", "Hinge", "Slider", "Distance", "Cone"};
+    int typeIdx = static_cast<int>(joint.type);
+    fields.EnumField("type", "Joint Type", typeIdx, kJointTypes, 5);
+    joint.type = static_cast<JointType>(std::clamp(typeIdx, 0, 4));
+
+    GameObjectReference connectedRef{ joint.connectedBodyId };
+    fields.Object("connectedBodyId", "Connected Body", connectedRef);
+    joint.connectedBodyId = connectedRef.id;
+
+    Vector3 anchor = ToVector3(joint.anchor);
+    fields.Vector3Field("anchor", "Anchor (Local)", anchor);
+    joint.anchor = FromVector3(anchor);
+
+    fields.Bool("autoConfigureConnectedAnchor", "Auto Connected Anchor", joint.autoConfigureConnectedAnchor);
+    if (!joint.autoConfigureConnectedAnchor) {
+        Vector3 connAnchor = ToVector3(joint.connectedAnchor);
+        fields.Vector3Field("connectedAnchor", "Connected Anchor", connAnchor);
+        joint.connectedAnchor = FromVector3(connAnchor);
+    }
+
+    if (joint.type == JointType::Hinge || joint.type == JointType::Slider || joint.type == JointType::Cone) {
+        Vector3 axis = ToVector3(joint.axis);
+        fields.Vector3Field("axis", "Axis", axis);
+        joint.axis = FromVector3(axis);
+    }
+
+    if (joint.type != JointType::Fixed) {
+        fields.Bool("useLimits", "Use Limits", joint.useLimits);
+        if (joint.useLimits) {
+            fields.Float("limitMin", "Limit Min", joint.limitMin);
+            fields.Float("limitMax", "Limit Max", joint.limitMax);
+        }
+    }
+
+    if (joint.type == JointType::Hinge || joint.type == JointType::Slider || joint.type == JointType::Distance) {
+        fields.Bool("useSpring", "Use Spring", joint.useSpring);
+        if (joint.useSpring) {
+            fields.FloatRange("springFrequency", "Spring Freq (Hz)", joint.springFrequency, 0.0f, 100.0f);
+            fields.FloatRange("springDamping", "Spring Damping", joint.springDamping, 0.0f, 10.0f);
+        }
+    }
+
+    if (joint.type == JointType::Hinge || joint.type == JointType::Slider) {
+        fields.Bool("useMotor", "Use Motor", joint.useMotor);
+        if (joint.useMotor) {
+            fields.Float("motorTargetVelocity", "Target Velocity", joint.motorTargetVelocity);
+            fields.FloatRange("motorMaxForce", "Max Force / Torque", joint.motorMaxForce, 0.0f, 100000.0f);
+        }
+    }
+
+    fields.FloatRange("breakForce", "Break Force (0=None)", joint.breakForce, 0.0f, 1000000.0f);
+    fields.Bool("collideConnected", "Collide Connected", joint.collideConnected);
+}
+
 void ReflectComponent(FieldVisual& fields, ColliderComponent& collider) {
     static const char* kShapes[] = {"Box", "Sphere", "Capsule", "Convex Hull", "Static Mesh"};
     int shapeIdx = static_cast<int>(collider.type);
@@ -275,11 +330,15 @@ void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
     int busIdx = static_cast<int>(src.bus);
     fields.EnumField("bus", "Bus", busIdx, kBuses, 4);
     src.bus = static_cast<AudioBus>(std::clamp(busIdx, 0, 3));
+    fields.String("mixerGroup", "Mixer Group", src.mixerGroup);
 
     static const char* kModes[] = {"Memory (SFX)", "Stream (Music)"};
     int modeIdx = static_cast<int>(src.loadMode);
     fields.EnumField("loadMode", "Load Mode", modeIdx, kModes, 2);
     src.loadMode = static_cast<AudioLoadMode>(std::clamp(modeIdx, 0, 1));
+
+    fields.Int("priority", "Priority (0=High)", src.priority);
+    src.priority = std::clamp(src.priority, 0, 255);
 
     fields.FloatRange("volume", "Volume", src.volume, 0.0f, 2.0f);
     fields.FloatRange("pitch", "Pitch", src.pitch, 0.1f, 4.0f);
@@ -296,6 +355,11 @@ void ReflectComponent(FieldVisual& fields, AudioSourceComponent& src) {
         int rollIdx = static_cast<int>(src.rolloff);
         fields.EnumField("rolloff", "Rolloff", rollIdx, kRolloffs, 3);
         src.rolloff = static_cast<AudioRolloff>(std::clamp(rollIdx, 0, 2));
+
+        fields.Bool("occlusionEnabled", "Raycast Occlusion", src.occlusionEnabled);
+        if (src.occlusionEnabled) {
+            fields.FloatRange("occlusionVolumeScale", "Occluded Gain", src.occlusionVolumeScale, 0.05f, 1.0f);
+        }
     }
 }
 

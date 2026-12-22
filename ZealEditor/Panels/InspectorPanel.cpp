@@ -438,6 +438,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     NavMeshInspectors(*object);
     if (object->collider) ColliderInspector(*object);
     if (object->rigidBody) RigidBodyInspector(*object);
+    if (object->joint) JointInspector(*object);
     if (object->player) PlayerInspector(*object);
 
     // Scripts
@@ -549,6 +550,11 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             ImGui::MenuItem(TR("RigidBody", "RigidBody"))) {
             object->rigidBody = RigidBodyComponent{};
             commitObjectEdit("Add RigidBody");
+        }
+        if (!object->joint && matches("Joint Articulacion Restriccion Hinge Fixed Slider Cone Distance Fisica") &&
+            ImGui::MenuItem(TR("Physics Joint", "Articulación Física"))) {
+            object->joint = JointComponent{};
+            commitObjectEdit("Add Physics Joint");
         }
         if (!object->camera && matches("Camera Camara") && ImGui::MenuItem(TR("Camera", "Cámara"))) {
             object->camera = CameraComponent{};

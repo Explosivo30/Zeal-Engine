@@ -363,6 +363,41 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.joint)
+    {
+        const JointComponent& jt = *o.joint;
+        const char* jtTypeStr = "fixed";
+        switch (jt.type)
+        {
+        case JointType::Fixed:    jtTypeStr = "fixed"; break;
+        case JointType::Hinge:    jtTypeStr = "hinge"; break;
+        case JointType::Slider:   jtTypeStr = "slider"; break;
+        case JointType::Distance: jtTypeStr = "distance"; break;
+        case JointType::Cone:     jtTypeStr = "cone"; break;
+        }
+        data["joint"] = {
+            { "enabled", jt.enabled },
+            { "type", jtTypeStr },
+            { "connectedBodyId", jt.connectedBodyId },
+            { "anchor", { jt.anchor.x, jt.anchor.y, jt.anchor.z } },
+            { "connectedAnchor", { jt.connectedAnchor.x, jt.connectedAnchor.y, jt.connectedAnchor.z } },
+            { "autoConfigureConnectedAnchor", jt.autoConfigureConnectedAnchor },
+            { "axis", { jt.axis.x, jt.axis.y, jt.axis.z } },
+            { "secondaryAxis", { jt.secondaryAxis.x, jt.secondaryAxis.y, jt.secondaryAxis.z } },
+            { "useLimits", jt.useLimits },
+            { "limitMin", jt.limitMin },
+            { "limitMax", jt.limitMax },
+            { "useSpring", jt.useSpring },
+            { "springFrequency", jt.springFrequency },
+            { "springDamping", jt.springDamping },
+            { "useMotor", jt.useMotor },
+            { "motorTargetVelocity", jt.motorTargetVelocity },
+            { "motorMaxForce", jt.motorMaxForce },
+            { "breakForce", jt.breakForce },
+            { "collideConnected", jt.collideConnected }
+        };
+    }
+
     if (o.skinnedMesh)
     {
         const SkinnedMeshRendererComponent& sm = *o.skinnedMesh;
@@ -377,14 +412,25 @@ Json Encode(const GameObject& o)
     if (o.animator)
     {
         const AnimatorComponent& anim = *o.animator;
+        Json eventsArr = Json::array();
+        for (const AnimatorClipEvent& ev : anim.events)
+        {
+            eventsArr.push_back({
+                { "clipName", ev.clipName },
+                { "time", ev.time },
+                { "name", ev.name }
+            });
+        }
         data["animator"] = {
             { "enabled", anim.enabled },
             { "playing", anim.playing },
             { "loop", anim.loop },
             { "speed", anim.speed },
             { "currentTime", anim.currentTime },
+            { "defaultCrossFade", anim.defaultCrossFade },
             { "clipName", anim.clipName },
-            { "timeChannel", anim.timeChannel }
+            { "timeChannel", anim.timeChannel },
+            { "events", std::move(eventsArr) }
         };
     }
 
@@ -480,7 +526,9 @@ Json Encode(const GameObject& o)
             { "enabled", as.enabled },
             { "clip", as.clip },
             { "bus", busName },
+            { "mixerGroup", as.mixerGroup },
             { "loadMode", as.loadMode == AudioLoadMode::Stream ? "Stream" : "Memory" },
+            { "priority", as.priority },
             { "volume", as.volume },
             { "pitch", as.pitch },
             { "loop", as.loop },
@@ -488,7 +536,10 @@ Json Encode(const GameObject& o)
             { "spatialBlend", as.spatialBlend },
             { "minDistance", as.minDistance },
             { "maxDistance", as.maxDistance },
-            { "rolloff", rolloffName }
+            { "rolloff", rolloffName },
+            { "occlusionEnabled", as.occlusionEnabled },
+            { "occlusionLowPassHz", as.occlusionLowPassHz },
+            { "occlusionVolumeScale", as.occlusionVolumeScale }
         };
     }
 
@@ -782,6 +833,39 @@ GameObject Decode(const Json& j)
         o.rigidBody = rb;
     }
 
+    if (j.contains("joint"))
+    {
+        const Json& d = j.at("joint");
+        JointComponent jt;
+        jt.enabled = d.value("enabled", true);
+        const std::string jtStr = d.value("type", std::string("fixed"));
+        if (jtStr == "fixed") jt.type = JointType::Fixed;
+        else if (jtStr == "hinge") jt.type = JointType::Hinge;
+        else if (jtStr == "slider") jt.type = JointType::Slider;
+        else if (jtStr == "distance") jt.type = JointType::Distance;
+        else if (jtStr == "cone") jt.type = JointType::Cone;
+        else jt.type = JointType::Fixed;
+
+        jt.connectedBodyId = d.value("connectedBodyId", 0u);
+        if (d.contains("anchor")) jt.anchor = ReadVec(d.at("anchor"));
+        if (d.contains("connectedAnchor")) jt.connectedAnchor = ReadVec(d.at("connectedAnchor"));
+        jt.autoConfigureConnectedAnchor = d.value("autoConfigureConnectedAnchor", true);
+        if (d.contains("axis")) jt.axis = ReadVec(d.at("axis"));
+        if (d.contains("secondaryAxis")) jt.secondaryAxis = ReadVec(d.at("secondaryAxis"));
+        jt.useLimits = d.value("useLimits", false);
+        jt.limitMin = Number(d, "limitMin", jt.limitMin, -100000.0f, 100000.0f);
+        jt.limitMax = Number(d, "limitMax", jt.limitMax, -100000.0f, 100000.0f);
+        jt.useSpring = d.value("useSpring", false);
+        jt.springFrequency = Number(d, "springFrequency", jt.springFrequency, 0.0f, 1000.0f);
+        jt.springDamping = Number(d, "springDamping", jt.springDamping, 0.0f, 100.0f);
+        jt.useMotor = d.value("useMotor", false);
+        jt.motorTargetVelocity = Number(d, "motorTargetVelocity", jt.motorTargetVelocity, -10000.0f, 10000.0f);
+        jt.motorMaxForce = Number(d, "motorMaxForce", jt.motorMaxForce, 0.0f, 1000000.0f);
+        jt.breakForce = Number(d, "breakForce", jt.breakForce, 0.0f, 10000000.0f);
+        jt.collideConnected = d.value("collideConnected", false);
+        o.joint = jt;
+    }
+
     if (j.contains("skinnedMesh"))
     {
         const Json& d = j.at("skinnedMesh");
@@ -808,8 +892,23 @@ GameObject Decode(const Json& j)
         anim.loop = d.value("loop", true);
         anim.speed = Number(d, "speed", anim.speed, -10.0f, 10.0f);
         anim.currentTime = Number(d, "currentTime", anim.currentTime, 0.0f, 100000.0f);
+        anim.defaultCrossFade = Number(d, "defaultCrossFade", anim.defaultCrossFade, 0.0f, 10.0f);
         anim.clipName = d.value("clipName", std::string());
         anim.timeChannel = d.value("timeChannel", 0u);
+        if (d.contains("events") && d.at("events").is_array())
+        {
+            for (const Json& evJson : d.at("events"))
+            {
+                AnimatorClipEvent ev;
+                ev.clipName = evJson.value("clipName", std::string());
+                ev.time = Number(evJson, "time", 0.0f, 0.0f, 100000.0f);
+                ev.name = evJson.value("name", std::string());
+                if (!ev.name.empty())
+                {
+                    anim.events.push_back(std::move(ev));
+                }
+            }
+        }
         o.animator = anim;
     }
     
@@ -924,9 +1023,11 @@ GameObject Decode(const Json& j)
         else if (busStr == "Music") as.bus = AudioBus::Music;
         else if (busStr == "Voice") as.bus = AudioBus::Voice;
         else as.bus = AudioBus::SFX;
+        as.mixerGroup = d.value("mixerGroup", std::string());
 
         const std::string modeStr = d.value("loadMode", std::string("Memory"));
         as.loadMode = (modeStr == "Stream") ? AudioLoadMode::Stream : AudioLoadMode::Memory;
+        as.priority = std::clamp(d.value("priority", 128), 0, 255);
 
         as.volume = Number(d, "volume", 1.0f, 0.0f, 2.0f);
         as.pitch = Number(d, "pitch", 1.0f, 0.1f, 4.0f);
@@ -940,6 +1041,10 @@ GameObject Decode(const Json& j)
         if (rolloffStr == "Linear") as.rolloff = AudioRolloff::Linear;
         else if (rolloffStr == "Exponential") as.rolloff = AudioRolloff::Exponential;
         else as.rolloff = AudioRolloff::Inverse;
+
+        as.occlusionEnabled = d.value("occlusionEnabled", false);
+        as.occlusionLowPassHz = Number(d, "occlusionLowPassHz", 800.0f, 100.0f, 20000.0f);
+        as.occlusionVolumeScale = Number(d, "occlusionVolumeScale", 0.45f, 0.05f, 1.0f);
 
         o.audioSource = as;
     }

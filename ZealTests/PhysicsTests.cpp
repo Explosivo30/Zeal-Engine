@@ -1,11 +1,16 @@
 #include "Physics.h"
+#include "../EngineRuntimeZeal/JobSystem.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/ScriptRunner.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <numeric>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 void Check(bool value, const char* name) {
@@ -494,6 +499,292 @@ void RunPhysicsTests(const std::filesystem::path& tempRoot) {
         cbScene.Remove(spawnedId);
         world.Step(cbScene, 1.0f / 60.0f, &runner);
         Check(world.BodyCount() == beforeCount, "Dynamic remove in Play destroys Jolt body");
+
+        Physics::SetActiveWorld(nullptr);
+    }
+
+    // Phase 1 (v1.1): Shared Zeal::JobSystem (ParallelFor + nested safety) & Jolt 1 vs N benchmark with batched build
+    {
+        Zeal::JobSystem::Initialize(0, false);
+        Check(Zeal::JobSystem::IsInitialized(), "JobSystem initializes shared worker pool");
+        Check(Zeal::JobSystem::TotalConcurrency() >= 1u, "JobSystem reports valid concurrency");
+
+        constexpr std::size_t kWorkItems = 4096;
+        std::vector<int> results(kWorkItems, 0);
+        Zeal::JobSystem::ParallelFor(kWorkItems, 64, [&](std::size_t idx, std::size_t) {
+            results[idx] = static_cast<int>(idx * 3u + 1u);
+        });
+        for (std::size_t i = 0; i < kWorkItems; ++i) {
+            Check(results[i] == static_cast<int>(i * 3u + 1u), "JobSystem::ParallelFor writes every element accurately");
+        }
+
+        // Nested ParallelFor must complete without deadlocking
+        std::atomic<int> nestedSum{ 0 };
+        Zeal::JobSystem::ParallelFor(32, 4, [&](std::size_t outer, std::size_t) {
+            Zeal::JobSystem::ParallelFor(16, 4, [&](std::size_t inner, std::size_t) {
+                nestedSum.fetch_add(static_cast<int>(outer + inner), std::memory_order_relaxed);
+            });
+        });
+        int expectedSum = 0;
+        for (int o = 0; o < 32; ++o) {
+            for (int in = 0; in < 16; ++in) expectedSum += (o + in);
+        }
+        Check(nestedSum.load() == expectedSum, "Nested JobSystem::ParallelFor completes without deadlock");
+
+        // Reproducible Jolt 1 vs N benchmark with batched body creation (400 dynamic boxes + static floor)
+        const auto runBench = [](bool singleThreaded, double& outBuildMs, double& outStepMs) {
+            Scene benchScene;
+            GameObject floor;
+            floor.name = "BenchFloor";
+            floor.transform.position = { 0.0f, -0.5f, 0.0f };
+            floor.transform.scale = { 80.0f, 1.0f, 80.0f };
+            floor.collider = ColliderComponent{};
+            benchScene.Add(floor);
+
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 0; x < 10; ++x) {
+                    for (int z = 0; z < 10; ++z) {
+                        GameObject box;
+                        box.name = "Box";
+                        box.transform.position = { (x - 4.5f) * 1.15f, 1.0f + y * 1.15f, (z - 4.5f) * 1.15f };
+                        box.rigidBody = RigidBodyComponent{};
+                        box.collider = ColliderComponent{};
+                        benchScene.Add(box);
+                    }
+                }
+            }
+
+            PhysicsWorld world;
+            world.SetSingleThreaded(singleThreaded);
+            Check(world.IsSingleThreaded() == singleThreaded, "PhysicsWorld::SetSingleThreaded toggles mode");
+            if (singleThreaded) {
+                Check(world.GetMaxConcurrency() == 1, "Single-threaded PhysicsWorld reports concurrency 1");
+            } else {
+                Check(world.GetMaxConcurrency() >= 1, "Multi-threaded PhysicsWorld reports shared JobSystem concurrency");
+            }
+
+            const auto t0 = std::chrono::steady_clock::now();
+            world.BuildFromScene(benchScene);
+            const auto t1 = std::chrono::steady_clock::now();
+            Check(world.BodyCount() == 401u, "Batched BuildFromScene creates all 401 bodies");
+
+            for (int step = 0; step < 30; ++step) {
+                world.Step(benchScene, 1.0f / 60.0f);
+            }
+            const auto t2 = std::chrono::steady_clock::now();
+
+            for (const GameObject& obj : benchScene.objects) {
+                Check(std::isfinite(obj.transform.position.x) &&
+                      std::isfinite(obj.transform.position.y) &&
+                      std::isfinite(obj.transform.position.z),
+                      "All bodies remain finite after batched 30-step simulation");
+            }
+            outBuildMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            outStepMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+        };
+
+        double build1 = 0.0, step1 = 0.0;
+        double buildN = 0.0, stepN = 0.0;
+        runBench(true, build1, step1);
+        runBench(false, buildN, stepN);
+        std::cout << "[Bench][Jolt 400 boxes x 30 steps] 1T: build=" << build1 << "ms step=" << step1
+                  << "ms | " << Zeal::JobSystem::TotalConcurrency() << "T: build=" << buildN
+                  << "ms step=" << stepN << "ms\n";
+    }
+
+    // Phase 2 & 3 (v1.1): Joints (Distance, Hinge+Motor, Slider, Breakable Fixed), ShapeCasts, NonAlloc queries & CollisionContact
+    {
+        // 1) JointComponent JSON round-trip
+        Scene jointSerScene;
+        GameObject door;
+        door.name = "HingeDoor";
+        door.joint = JointComponent{};
+        door.joint->type = JointType::Hinge;
+        door.joint->connectedBodyId = 42;
+        door.joint->useLimits = true;
+        door.joint->limitMin = -30.0f;
+        door.joint->limitMax = 60.0f;
+        door.joint->useMotor = true;
+        door.joint->motorTargetVelocity = 2.5f;
+        door.joint->breakForce = 500.0f;
+        const uint32_t doorId = jointSerScene.Add(door);
+        const Scene loadedJointScene = Scene::FromJsonString(jointSerScene.ToJsonString());
+        const GameObject* loadedDoor = loadedJointScene.Find(doorId);
+        Check(loadedDoor && loadedDoor->joint.has_value() &&
+              loadedDoor->joint->type == JointType::Hinge &&
+              loadedDoor->joint->connectedBodyId == 42u &&
+              loadedDoor->joint->useMotor && std::abs(loadedDoor->joint->breakForce - 500.0f) < 0.01f,
+              "JointComponent JSON round-trip preserves all fields");
+
+        // 2) Distance pendulum + Hinge motor + Breakable Fixed joint
+        Scene jScene;
+        GameObject pend;
+        pend.name = "Pendulum";
+        pend.transform.position = { 3.0f, 5.0f, 0.0f };
+        pend.rigidBody = RigidBodyComponent{};
+        pend.collider = ColliderComponent{};
+        pend.collider->type = ColliderType::Sphere;
+        pend.joint = JointComponent{};
+        pend.joint->type = JointType::Distance;
+        pend.joint->connectedBodyId = 0; // world anchor
+        pend.joint->autoConfigureConnectedAnchor = false;
+        pend.joint->connectedAnchor = { 0.0f, 5.0f, 0.0f }; // 3m rope
+        const uint32_t pendId = jScene.Add(pend);
+
+        GameObject hingeObj;
+        hingeObj.name = "MotorHinge";
+        hingeObj.transform.position = { 10.0f, 5.0f, 0.0f };
+        hingeObj.rigidBody = RigidBodyComponent{};
+        hingeObj.rigidBody->useGravity = false;
+        hingeObj.collider = ColliderComponent{};
+        hingeObj.joint = JointComponent{};
+        hingeObj.joint->type = JointType::Hinge;
+        hingeObj.joint->connectedBodyId = 0;
+        hingeObj.joint->axis = { 0.0f, 1.0f, 0.0f };
+        hingeObj.joint->useLimits = true;
+        hingeObj.joint->limitMin = -45.0f;
+        hingeObj.joint->limitMax = 45.0f;
+        hingeObj.joint->useMotor = true;
+        hingeObj.joint->motorTargetVelocity = 3.0f;
+        hingeObj.joint->motorMaxForce = 50.0f;
+        const uint32_t hingeId = jScene.Add(hingeObj);
+
+        GameObject breakObj;
+        breakObj.name = "BreakableWeld";
+        breakObj.transform.position = { -10.0f, 5.0f, 0.0f };
+        breakObj.rigidBody = RigidBodyComponent{};
+        breakObj.collider = ColliderComponent{};
+        breakObj.joint = JointComponent{};
+        breakObj.joint->type = JointType::Fixed;
+        breakObj.joint->connectedBodyId = 0;
+        breakObj.joint->breakForce = 5.0f; // Weak weld broken by heavy impulse
+        const uint32_t breakId = jScene.Add(breakObj);
+
+        struct JointBreakProbe final : Component {
+            int breakEvents = 0;
+            explicit JointBreakProbe(ScriptGameObject o) : Component(o) {}
+            void OnEvent(const char* name, const void* payload) override {
+                if (name && std::string(name) == "Physics.JointBreak" && payload != nullptr) {
+                    ++breakEvents;
+                }
+            }
+        };
+        ScriptRunner jRunner;
+        auto jbPtr = std::make_unique<JointBreakProbe>(ScriptGameObject(jScene, breakId));
+        JointBreakProbe* jbProbe = jbPtr.get();
+        jRunner.Add(std::move(jbPtr));
+        jRunner.Step(0.016f);
+
+        PhysicsWorld jWorld;
+        jWorld.BuildFromScene(jScene);
+        Check(jWorld.JointCount() == 3u, "PhysicsWorld creates all 3 joints");
+        jWorld.QueueAddImpulse(breakId, { 0.0f, -80.0f, 0.0f });
+        for (int s = 0; s < 45; ++s) {
+            jWorld.Step(jScene, 1.0f / 60.0f, &jRunner);
+        }
+        const glm::vec3 pendPos = jScene.Find(pendId)->transform.position;
+        const float ropeLen = glm::length(pendPos - glm::vec3(0.0f, 5.0f, 0.0f));
+        Check(std::abs(ropeLen - 3.0f) < 0.15f && pendPos.y < 4.5f,
+              "Distance joint swings under gravity while preserving rope length");
+        const float hingeYaw = jScene.Find(hingeId)->transform.rotation.y;
+        Check(std::abs(hingeYaw) > 10.0f && std::abs(hingeYaw) < 55.0f,
+              "Hinge motor rotates body and respects angular limits");
+        Check(jbProbe->breakEvents >= 1 && jWorld.JointCount() == 2u,
+              "Breakable Fixed joint snaps under impulse and fires Physics.JointBreak event");
+
+        // 3) ShapeCasts, RaycastAllNonAlloc, OverlapSphereNonAlloc, OverlapBoxNonAlloc & CollisionContact
+        Scene qScene;
+        GameObject qFloor;
+        qFloor.name = "QFloor";
+        qFloor.transform.position = { 0.0f, -0.5f, 0.0f };
+        qFloor.transform.scale = { 40.0f, 1.0f, 40.0f };
+        qFloor.collider = ColliderComponent{};
+        const uint32_t qFloorId = qScene.Add(qFloor);
+
+        uint32_t rowIds[3]{};
+        for (int i = 0; i < 3; ++i) {
+            GameObject b;
+            b.name = "RowBox" + std::to_string(i);
+            b.transform.position = { 0.0f, 2.0f, -3.0f - i * 3.0f };
+            b.collider = ColliderComponent{};
+            b.collider->layer = 1;
+            rowIds[i] = qScene.Add(b);
+        }
+
+        GameObject dropBall;
+        dropBall.name = "ContactBall";
+        dropBall.transform.position = { 8.0f, 1.8f, 0.0f };
+        dropBall.rigidBody = RigidBodyComponent{};
+        dropBall.collider = ColliderComponent{};
+        dropBall.collider->type = ColliderType::Sphere;
+        dropBall.collider->radius = 0.5f;
+        const uint32_t ballId = qScene.Add(dropBall);
+
+        struct FullContactProbe final : Component {
+            bool capturedContact = false;
+            CollisionContact contact{};
+            explicit FullContactProbe(ScriptGameObject o) : Component(o) {}
+            void OnCollisionEnter(ScriptGameObject) override {
+                CollisionContact c{};
+                if (Physics::GetCurrentCollision(c) && !capturedContact) {
+                    capturedContact = true;
+                    contact = c;
+                }
+            }
+        };
+        ScriptRunner qRunner;
+        auto cpPtr = std::make_unique<FullContactProbe>(ScriptGameObject(qScene, ballId));
+        FullContactProbe* cpProbe = cpPtr.get();
+        qRunner.Add(std::move(cpPtr));
+        qRunner.Step(0.016f);
+
+        PhysicsWorld qWorld;
+        qWorld.BuildFromScene(qScene);
+        Physics::SetActiveWorld(&qWorld);
+
+        RaycastHit allHits[4]{};
+        const std::size_t hitCount = Physics::RaycastAllNonAlloc(
+            { 0.0f, 2.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, 20.0f, allHits, 4, (1u << 1), true);
+        Check(hitCount == 3u && allHits[0].objectId == rowIds[0] &&
+              allHits[1].objectId == rowIds[1] && allHits[2].objectId == rowIds[2] &&
+              allHits[0].distance < allHits[1].distance && allHits[1].distance < allHits[2].distance,
+              "RaycastAllNonAlloc returns all 3 boxes sorted by distance");
+
+        RaycastHit sHit{};
+        Check(Physics::SphereCast({ 0.0f, 2.0f, 0.0f }, 0.4f, { 0.0f, 0.0f, -1.0f }, 10.0f, sHit, (1u << 1), true) &&
+              sHit.objectId == rowIds[0] && sHit.distance > 1.8f && sHit.distance < 2.3f,
+              "SphereCast hits first box at expected radius-offset distance");
+
+        RaycastHit cHit{};
+        Check(Physics::CapsuleCast({ 0.0f, 1.7f, 0.0f }, { 0.0f, 2.3f, 0.0f }, 0.3f,
+                                   { 0.0f, 0.0f, -1.0f }, 10.0f, cHit, (1u << 1), true) &&
+              cHit.objectId == rowIds[0],
+              "CapsuleCast hits first box");
+
+        RaycastHit bHit{};
+        Check(Physics::BoxCast({ 0.0f, 2.0f, 0.0f }, { 0.3f, 0.3f, 0.3f }, Quaternion{},
+                               { 0.0f, 0.0f, -1.0f }, 10.0f, bHit, (1u << 1), true) &&
+              bHit.objectId == rowIds[0],
+              "BoxCast hits first box");
+
+        uint32_t overlapIds[8]{};
+        const std::size_t ovSphere = Physics::OverlapSphereNonAlloc(
+            { 0.0f, 2.0f, -4.5f }, 2.2f, overlapIds, 8, (1u << 1), true);
+        Check(ovSphere == 2u, "OverlapSphereNonAlloc finds the 2 nearest boxes on layer 1");
+
+        const std::size_t ovBox = Physics::OverlapBoxNonAlloc(
+            { 0.0f, 2.0f, -6.0f }, { 1.0f, 1.0f, 4.0f }, Quaternion{}, overlapIds, 8, (1u << 1), true);
+        Check(ovBox == 3u, "OverlapBoxNonAlloc finds all 3 boxes inside volume");
+
+        for (int s = 0; s < 60; ++s) {
+            qWorld.Step(qScene, 1.0f / 60.0f, &qRunner);
+        }
+        Check(cpProbe->capturedContact &&
+              cpProbe->contact.otherObjectId == qFloorId &&
+              cpProbe->contact.normal.y > 0.85f &&
+              cpProbe->contact.impulse > 0.5f &&
+              std::abs(cpProbe->contact.point.y) < 0.25f,
+              "Physics::GetCurrentCollision provides exact contact point, upward normal and positive impulse");
 
         Physics::SetActiveWorld(nullptr);
     }

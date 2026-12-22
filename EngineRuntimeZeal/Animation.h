@@ -6,10 +6,16 @@
 #include <glm.hpp>
 #include <gtc/quaternion.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+class AssetManager;
+class Scene;
+class ScriptRunner;
 
 constexpr std::size_t kMaxSkinJoints = 128;
 
@@ -124,6 +130,15 @@ ENGINE_API void ComputeSkinMatrices(const SkeletonAsset& skeleton,
 
 using AnimationEventCallback = void (*)(const char* eventName, void* userData);
 
+// Payload delivered to Component::OnEvent(eventName, &payload) when an AnimationEvent fires.
+struct AnimationEventPayload
+{
+    std::uint32_t objectId = 0;
+    const char* clipName = "";
+    const char* eventName = "";
+    float time = 0.0f;
+};
+
 // Runtime playback state for a single animated character (supports CrossFade, TimeChannels, events, sockets & Timeline scrubbing)
 class AnimatorInstance
 {
@@ -131,6 +146,8 @@ public:
     ENGINE_API void Play(const char* clipName, bool loop = true, float speed = 1.0f);
     ENGINE_API void CrossFade(const char* clipName, float fadeDuration = 0.25f, bool loop = true);
     ENGINE_API void Stop();
+    void SetSpeed(float playbackSpeed) { speed = playbackSpeed; }
+    float Speed() const { return speed; }
 
     // Random-access evaluation at any exact timestamp (hook for future Zeal Director Timeline scrubbing)
     ENGINE_API bool EvaluateAtTime(const SkinnedModelAsset& model,
@@ -143,7 +160,9 @@ public:
         TimeChannelId timeChannel = TimeChannels::World,
         float objectTimeScale = 1.0f,
         AnimationEventCallback onEvent = nullptr,
-        void* userData = nullptr);
+        void* userData = nullptr,
+        const AnimationEvent* extraEvents = nullptr,
+        std::size_t extraEventCount = 0);
 
     ENGINE_API glm::mat4 GetBoneWorldMatrix(const SkinnedModelAsset& model,
         const char* boneName,
@@ -176,3 +195,28 @@ private:
     std::vector<glm::mat4> globalTransforms;
     std::vector<glm::mat4> skinMatrices;
 };
+
+// Runtime script facade bound to the active Play scene (mirrors Audio, GameUI & NavMesh)
+namespace Animator
+{
+    ENGINE_API void Bind(Scene* scene,
+                         AssetManager* assets,
+                         std::unordered_map<std::uint32_t, AnimatorInstance>* instances);
+    ENGINE_API void Unbind();
+
+    ENGINE_API bool Play(std::uint32_t objectId, const char* clipName, bool loop = true, float speed = 1.0f);
+    ENGINE_API bool CrossFade(std::uint32_t objectId, const char* clipName, float fadeDuration = 0.25f, bool loop = true);
+    ENGINE_API void Stop(std::uint32_t objectId);
+    ENGINE_API void SetSpeed(std::uint32_t objectId, float speed);
+    ENGINE_API bool IsPlaying(std::uint32_t objectId);
+    ENGINE_API std::string CurrentClip(std::uint32_t objectId);
+    ENGINE_API float CurrentTime(std::uint32_t objectId);
+    ENGINE_API bool GetBoneWorldMatrix(std::uint32_t objectId, const char* boneName, glm::mat4& outMatrix);
+
+    // Shared per-frame skeletal step + AnimationEvent -> Component::OnEvent dispatch for Editor Play and ZealPlayer.
+    ENGINE_API void StepScene(Scene& scene,
+                              AssetManager& assets,
+                              std::unordered_map<std::uint32_t, AnimatorInstance>& instances,
+                              std::unordered_map<std::uint32_t, std::vector<glm::mat4>>& skinPalettes,
+                              ScriptRunner* scriptRunner = nullptr);
+}

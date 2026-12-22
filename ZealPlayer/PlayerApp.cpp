@@ -246,7 +246,9 @@ void PlayerApp::SetupActiveScene() {
     playerInput = PlayerInput{};
 
     audioEngine.StopAll();
+    audioEngine.SetOcclusionPhysics(&physicsWorld);
     Audio::Bind(&audioEngine, &scene, assets.get());
+    Animator::Bind(&scene, assets.get(), &animators);
     uiSystem.Clear();
     GameUI::Bind(&uiSystem, &scene);
 
@@ -384,6 +386,7 @@ void PlayerApp::TearDownRuntimeBindings() {
     Physics::SetActiveWorld(nullptr);
     physicsWorld.Clear();
     Audio::Unbind();
+    Animator::Unbind();
     audioEngine.StopAll();
     audioEngine.Shutdown();
     GameUI::Unbind();
@@ -807,26 +810,7 @@ void PlayerApp::TickSimulation(float dt) {
 
     scene.UpdateDayNight(dt);
 
-    for (GameObject& object : scene.objects) {
-        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty()) continue;
-        if (!object.animator || !object.animator->enabled) continue;
-        const SkinnedModelAsset* asset = assets->GetSkinnedAsset(object.skinnedMesh->modelAsset);
-        if (!asset) continue;
-
-        AnimatorInstance& inst = animators[object.id];
-        if (!object.animator->clipName.empty() && inst.CurrentClip() != object.animator->clipName &&
-            object.animator->playing) {
-            inst.Play(object.animator->clipName.c_str(), object.animator->loop, object.animator->speed);
-        }
-        if (object.animator->playing) {
-            inst.Update(*asset, object.animator->timeChannel, object.timeScale);
-            object.animator->currentTime = inst.CurrentTime();
-        } else if (!object.animator->clipName.empty()) {
-            inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
-                                object.animator->loop);
-        }
-        skinPalettes[object.id] = inst.GetSkinMatrices();
-    }
+    Animator::StepScene(scene, *assets, animators, skinPalettes, &scriptRunner);
 
     if (playerController) {
         playerController->Update(dt, playerInput);

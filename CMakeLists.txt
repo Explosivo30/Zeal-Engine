@@ -229,6 +229,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Impostor.cpp
     EngineRuntimeZeal/ImpostorBaker.cpp
     EngineRuntimeZeal/Input.cpp
+    EngineRuntimeZeal/JobSystem.cpp
     EngineRuntimeZeal/LightProbes.cpp
     EngineRuntimeZeal/Localization.cpp
     EngineRuntimeZeal/Material.cpp
@@ -277,6 +278,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/ImpostorBaker.h
     EngineRuntimeZeal/Input.h
     EngineRuntimeZeal/InputState.h
+    EngineRuntimeZeal/JobSystem.h
     EngineRuntimeZeal/LightProbes.h
     EngineRuntimeZeal/Localization.h
     EngineRuntimeZeal/Material.h

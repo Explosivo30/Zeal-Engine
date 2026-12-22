@@ -4,12 +4,15 @@
 
 #include <glm.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 class AssetManager;
+class PhysicsWorld;
 class Scene;
 
 enum class AudioBus {
@@ -49,7 +52,9 @@ struct AudioSourceComponent {
     bool enabled = true;
     std::string clip;
     AudioBus bus = AudioBus::SFX;
+    std::string mixerGroup; // Optional hierarchical sub-group under bus (e.g. "SFX/Weapons")
     AudioLoadMode loadMode = AudioLoadMode::Memory;
+    int priority = 128; // 0 = highest priority, 255 = lowest
     float volume = 1.0f;
     float pitch = 1.0f;
     bool loop = false;
@@ -58,9 +63,35 @@ struct AudioSourceComponent {
     float minDistance = 1.0f;
     float maxDistance = 35.0f;
     AudioRolloff rolloff = AudioRolloff::Inverse;
+    bool occlusionEnabled = false;
+    float occlusionLowPassHz = 800.0f;
+    float occlusionVolumeScale = 0.45f;
 };
 
-// Apparently it uses (WASAPI on Windows, ALSA/PulseAudio on Linux) apparently its the api windows or linux uses
+// Weighted randomized sound cue asset (.zealcue JSON)
+struct SoundCueEntry {
+    std::string clip;
+    float weight = 1.0f;
+};
+
+struct SoundCueAsset {
+    std::vector<SoundCueEntry> entries;
+    AudioBus bus = AudioBus::SFX;
+    std::string mixerGroup;
+    int priority = 128;
+    float volumeMin = 0.9f;
+    float volumeMax = 1.0f;
+    float pitchMin = 0.95f;
+    float pitchMax = 1.05f;
+    float cooldownSeconds = 0.0f;
+    std::uint32_t maxConcurrent = 4;
+    bool noRepeatLast = true;
+
+    ENGINE_API void Save(const std::filesystem::path& path) const;
+    ENGINE_API static SoundCueAsset Load(const std::filesystem::path& path);
+};
+
+// Cross-platform miniaudio engine (WASAPI on Windows, ALSA/PulseAudio on Linux)
 class AudioEngine {
 public:
     ENGINE_API AudioEngine();
@@ -77,8 +108,28 @@ public:
     // Bus volume controls (0..2 gain)
     ENGINE_API void SetBusVolume(AudioBus bus, float volume);
     ENGINE_API float GetBusVolume(AudioBus bus) const;
+    ENGINE_API float GetBusEffectiveGain(AudioBus bus) const;
 
-    // Syncs listener pose, active 3D sources, playOnAwake triggers, and cleans finished one-shots
+    // Hierarchical AudioMixer sub-groups & bus ducking (Phase 2)
+    ENGINE_API bool CreateMixerGroup(const std::string& name, AudioBus parentBus = AudioBus::SFX,
+                                     const std::string& parentGroup = {});
+    ENGINE_API void SetMixerGroupVolume(const std::string& name, float volume);
+    ENGINE_API float GetMixerGroupVolume(const std::string& name) const;
+    ENGINE_API void SetMixerGroupMuted(const std::string& name, bool muted);
+    ENGINE_API bool IsMixerGroupMuted(const std::string& name) const;
+    ENGINE_API float GetEffectiveMixerGroupGain(const std::string& name) const;
+    ENGINE_API void SetDuckingRule(AudioBus triggerBus, AudioBus targetBus, float duckScale = 0.35f);
+
+    // Voice pool management with priority stealing (0 = highest, 255 = lowest)
+    ENGINE_API void SetMaxVoices(std::uint32_t maxVoices);
+    ENGINE_API std::uint32_t GetMaxVoices() const;
+    ENGINE_API std::size_t ActiveVoiceCount() const;
+
+    // Raycast occlusion against active PhysicsWorld
+    ENGINE_API void SetOcclusionPhysics(const PhysicsWorld* world, std::uint32_t layerMask = 0xFFFFFFFFu);
+    ENGINE_API float GetSourceOcclusionFactor(uint32_t objectId) const;
+
+    // Syncs listener pose, active 3D sources, occlusion, ducking, playOnAwake triggers, and cleans finished one-shots
     ENGINE_API void SyncScene(const Scene& scene, const AssetManager& assets, bool paused);
 
     // Per-object playback controls (PlayFrom enables Zeal Director timeline voice sync)
@@ -95,6 +146,19 @@ public:
         float volume = 1.0f,
         float pitch = 1.0f,
         AudioBus bus = AudioBus::SFX,
+        const glm::vec3& worldPos = glm::vec3(0.0f),
+        float spatialBlend = 0.0f,
+        int priority = 128,
+        const std::string& mixerGroup = {});
+
+    // Randomized SoundCue playback (weighted selection, no-repeat, pitch/volume jitter, cooldown & concurrency cap)
+    ENGINE_API bool PlayCue(const SoundCueAsset& cue,
+        const std::string& cueId,
+        const AssetManager& assets,
+        const glm::vec3& worldPos = glm::vec3(0.0f),
+        float spatialBlend = 0.0f);
+    ENGINE_API bool PlayCueAsset(const std::string& cueAssetKey,
+        const AssetManager& assets,
         const glm::vec3& worldPos = glm::vec3(0.0f),
         float spatialBlend = 0.0f);
 
@@ -127,8 +191,26 @@ namespace Audio {
                                 float pitch = 1.0f,
                                 AudioBus bus = AudioBus::SFX,
                                 const glm::vec3& worldPos = glm::vec3(0.0f),
-                                float spatialBlend = 0.0f);
+                                float spatialBlend = 0.0f,
+                                int priority = 128,
+                                const std::string& mixerGroup = {});
+
+    ENGINE_API bool PlayCue(const SoundCueAsset& cue,
+                            const std::string& cueId,
+                            const glm::vec3& worldPos = glm::vec3(0.0f),
+                            float spatialBlend = 0.0f);
+    ENGINE_API bool PlayCueAsset(const std::string& cueAssetKey,
+                                 const glm::vec3& worldPos = glm::vec3(0.0f),
+                                 float spatialBlend = 0.0f);
 
     ENGINE_API void SetBusVolume(AudioBus bus, float volume);
     ENGINE_API float GetBusVolume(AudioBus bus);
+    ENGINE_API bool CreateMixerGroup(const std::string& name, AudioBus parentBus = AudioBus::SFX,
+                                     const std::string& parentGroup = {});
+    ENGINE_API void SetMixerGroupVolume(const std::string& name, float volume);
+    ENGINE_API float GetMixerGroupVolume(const std::string& name);
+    ENGINE_API void SetMixerGroupMuted(const std::string& name, bool muted);
+    ENGINE_API void SetDuckingRule(AudioBus triggerBus, AudioBus targetBus, float duckScale = 0.35f);
+    ENGINE_API void SetMaxVoices(std::uint32_t maxVoices);
+    ENGINE_API std::size_t ActiveVoiceCount();
 }

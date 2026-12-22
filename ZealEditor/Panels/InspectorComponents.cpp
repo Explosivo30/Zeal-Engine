@@ -92,6 +92,20 @@ void Editor::RigidBodyInspector(GameObject& object) {
         [](GameObject&) {});
 }
 
+void Editor::JointInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<JointComponent>(
+        scene, object, &GameObject::joint, "PhysicsJoint", TR("Physics Joint", "Articulación Física"), RebelUI::Icon::Cube,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [](GameObject&) {},
+        [](GameObject&) {});
+}
+
 void Editor::DecalInspector(GameObject& object) {
     using namespace ZealUI;
     DrawReflectedComponent<DecalComponent>(
@@ -392,8 +406,68 @@ void Editor::AnimatorInspector(GameObject& object) {
                 commitAnimator("Scrub Animator", CommandHistory::MakeMergeKey(object.id, 602u));
             }
 
+            RebelUI::PropertyLabel(TR("CrossFade", "CrossFade"));
+            float fadeVal = anim.defaultCrossFade;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##AnimCrossFade", &fadeVal, 0.01f, 0.0f, 3.0f, "%.2f s") && std::isfinite(fadeVal)) {
+                anim.defaultCrossFade = std::clamp(fadeVal, 0.0f, 3.0f);
+                commitAnimator("Edit Animator CrossFade", CommandHistory::MakeMergeKey(object.id, 603u));
+            }
+
             ImGui::EndTable();
         }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextDisabled("%s (%zu)", TR("Animation Events", "Eventos de Animación"), anim.events.size());
+        ImGui::SameLine();
+        if (ImGui::SmallButton(TR("+ Event##AnimEvAdd", "+ Evento##AnimEvAdd"))) {
+            AnimatorClipEvent ev;
+            ev.clipName = anim.clipName;
+            ev.time = anim.currentTime;
+            ev.name = "Event";
+            anim.events.push_back(std::move(ev));
+            commitAnimator("Add Animation Event");
+        }
+
+        int removeIdx = -1;
+        for (std::size_t i = 0; i < anim.events.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            AnimatorClipEvent& ev = anim.events[i];
+            char nameBuf[96]{};
+            Zeal::Platform::CopyString(nameBuf, ev.name);
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::InputText("##EvName", nameBuf, sizeof(nameBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ev.name = nameBuf;
+                commitAnimator("Rename Animation Event");
+            }
+            ImGui::SameLine();
+            float t = ev.time;
+            ImGui::SetNextItemWidth(68.0f);
+            if (ImGui::DragFloat("##EvTime", &t, 0.01f, 0.0f, std::max(clipDuration, 10.0f), "%.2fs") &&
+                std::isfinite(t)) {
+                ev.time = std::max(0.0f, t);
+                commitAnimator("Edit Animation Event Time", CommandHistory::MakeMergeKey(object.id, 610u + static_cast<uint32_t>(i)));
+            }
+            ImGui::SameLine();
+            char clipBuf[64]{};
+            Zeal::Platform::CopyString(clipBuf, ev.clipName);
+            ImGui::SetNextItemWidth(76.0f);
+            if (ImGui::InputText("##EvClip", clipBuf, sizeof(clipBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ev.clipName = clipBuf;
+                commitAnimator("Edit Animation Event Clip");
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("X##EvDel")) {
+                removeIdx = static_cast<int>(i);
+            }
+            ImGui::PopID();
+        }
+        if (removeIdx >= 0 && static_cast<std::size_t>(removeIdx) < anim.events.size()) {
+            anim.events.erase(anim.events.begin() + removeIdx);
+            commitAnimator("Remove Animation Event");
+        }
+
         RebelUI::EndComponentCard();
     }
     if (card.removeClicked) {

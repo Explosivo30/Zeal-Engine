@@ -1,44 +1,121 @@
 #include "Audio.h"
 #include "Assets.h"
+#include "PhysicsWorld.h"
+#include "Platform.h"
 #include "Scene.h"
 
+#include <json.hpp>
 #include <miniaudio.h>
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <random>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace {
 
-    ma_attenuation_model ToMaAttenuation(AudioRolloff rolloff) {
-        switch (rolloff) {
-        case AudioRolloff::Linear:      return ma_attenuation_model_linear;
-        case AudioRolloff::Exponential: return ma_attenuation_model_exponential;
-        case AudioRolloff::Inverse:     return ma_attenuation_model_inverse;
-        }
-        return ma_attenuation_model_inverse;
-    }
+using Json = nlohmann::json;
 
-    ma_uint32 FlagsForLoadMode(AudioLoadMode mode) {
-        return (mode == AudioLoadMode::Stream) ? static_cast<ma_uint32>(MA_SOUND_FLAG_STREAM)
-            : static_cast<ma_uint32>(MA_SOUND_FLAG_DECODE);
+ma_attenuation_model ToMaAttenuation(AudioRolloff rolloff) {
+    switch (rolloff) {
+    case AudioRolloff::Linear:      return ma_attenuation_model_linear;
+    case AudioRolloff::Exponential: return ma_attenuation_model_exponential;
+    case AudioRolloff::Inverse:     return ma_attenuation_model_inverse;
     }
+    return ma_attenuation_model_inverse;
+}
 
-    ma_result InitSoundFromPath(ma_engine* engine,
-        const std::filesystem::path& filePath,
-        ma_uint32 flags,
-        ma_sound_group* group,
-        ma_sound* outSound) {
+ma_uint32 FlagsForLoadMode(AudioLoadMode mode) {
+    return (mode == AudioLoadMode::Stream) ? static_cast<ma_uint32>(MA_SOUND_FLAG_STREAM)
+        : static_cast<ma_uint32>(MA_SOUND_FLAG_DECODE);
+}
+
+ma_result InitSoundFromPath(ma_engine* engine,
+    const std::filesystem::path& filePath,
+    ma_uint32 flags,
+    ma_sound_group* group,
+    ma_sound* outSound) {
 #if defined(_WIN32)
-        return ma_sound_init_from_file_w(engine, filePath.wstring().c_str(), flags, group, nullptr, outSound);
+    return ma_sound_init_from_file_w(engine, filePath.wstring().c_str(), flags, group, nullptr, outSound);
 #else
-        return ma_sound_init_from_file(engine, filePath.u8string().c_str(), flags, group, nullptr, outSound);
+    return ma_sound_init_from_file(engine, filePath.u8string().c_str(), flags, group, nullptr, outSound);
 #endif
+}
+
+const char* BusToString(AudioBus bus) noexcept {
+    switch (bus) {
+    case AudioBus::Master: return "Master";
+    case AudioBus::SFX:    return "SFX";
+    case AudioBus::Music:  return "Music";
+    case AudioBus::Voice:  return "Voice";
     }
+    return "SFX";
+}
+
+AudioBus StringToBus(const std::string& s) noexcept {
+    if (s == "Master") return AudioBus::Master;
+    if (s == "Music")  return AudioBus::Music;
+    if (s == "Voice")  return AudioBus::Voice;
+    return AudioBus::SFX;
+}
 
 } // namespace
+
+void SoundCueAsset::Save(const std::filesystem::path& path) const {
+    Json j;
+    j["format"] = "zeal-soundcue";
+    j["version"] = 1;
+    j["bus"] = BusToString(bus);
+    j["mixerGroup"] = mixerGroup;
+    j["priority"] = std::clamp(priority, 0, 255);
+    j["volumeMin"] = volumeMin;
+    j["volumeMax"] = volumeMax;
+    j["pitchMin"] = pitchMin;
+    j["pitchMax"] = pitchMax;
+    j["cooldownSeconds"] = cooldownSeconds;
+    j["maxConcurrent"] = maxConcurrent;
+    j["noRepeatLast"] = noRepeatLast;
+    Json arr = Json::array();
+    for (const SoundCueEntry& e : entries) {
+        arr.push_back({ { "clip", e.clip }, { "weight", e.weight } });
+    }
+    j["entries"] = std::move(arr);
+    Zeal::Platform::WriteFileAtomic(path, j.dump(2) + "\n");
+}
+
+SoundCueAsset SoundCueAsset::Load(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error("Could not open SoundCue file: " + path.u8string());
+    }
+    const Json j = Json::parse(in);
+    SoundCueAsset cue;
+    cue.bus = StringToBus(j.value("bus", std::string("SFX")));
+    cue.mixerGroup = j.value("mixerGroup", std::string());
+    cue.priority = std::clamp(j.value("priority", 128), 0, 255);
+    cue.volumeMin = std::clamp(j.value("volumeMin", 0.9f), 0.0f, 2.0f);
+    cue.volumeMax = std::clamp(j.value("volumeMax", 1.0f), cue.volumeMin, 2.0f);
+    cue.pitchMin = std::clamp(j.value("pitchMin", 0.95f), 0.1f, 4.0f);
+    cue.pitchMax = std::clamp(j.value("pitchMax", 1.05f), cue.pitchMin, 4.0f);
+    cue.cooldownSeconds = std::max(0.0f, j.value("cooldownSeconds", 0.0f));
+    cue.maxConcurrent = std::max<std::uint32_t>(1u, j.value("maxConcurrent", 4u));
+    cue.noRepeatLast = j.value("noRepeatLast", true);
+    if (j.contains("entries") && j.at("entries").is_array()) {
+        for (const Json& item : j.at("entries")) {
+            SoundCueEntry e;
+            e.clip = item.value("clip", std::string());
+            e.weight = std::max(0.001f, item.value("weight", 1.0f));
+            if (!e.clip.empty()) {
+                cue.entries.push_back(std::move(e));
+            }
+        }
+    }
+    return cue;
+}
 
 struct AudioEngine::Impl {
     // Heap-allocated wrapper so ma_sound keeps a stable memory address for miniaudio's node graph
@@ -47,7 +124,14 @@ struct AudioEngine::Impl {
         bool initialized = false;
         std::string resolvedKey;
         AudioBus bus = AudioBus::SFX;
+        std::string mixerGroup;
+        std::string cueId;
         AudioLoadMode loadMode = AudioLoadMode::Memory;
+        int priority = 128;
+        bool looping = false;
+        bool is3D = false;
+        glm::vec3 worldPos{ 0.0f };
+        float occlusionFactor = 1.0f;
         bool wasPlayingBeforePause = false;
 
         ~ActiveVoice() {
@@ -56,6 +140,34 @@ struct AudioEngine::Impl {
                 initialized = false;
             }
         }
+    };
+
+    struct MixerGroupNode {
+        ma_sound_group group{};
+        bool initialized = false;
+        std::string name;
+        AudioBus parentBus = AudioBus::SFX;
+        std::string parentGroup;
+        float volume = 1.0f;
+        bool muted = false;
+
+        ~MixerGroupNode() {
+            if (initialized) {
+                ma_sound_group_uninit(&group);
+                initialized = false;
+            }
+        }
+    };
+
+    struct DuckingRule {
+        AudioBus triggerBus = AudioBus::Voice;
+        AudioBus targetBus = AudioBus::Music;
+        float duckScale = 0.35f;
+    };
+
+    struct CueRuntimeState {
+        int lastEntryIndex = -1;
+        std::uint64_t lastPlayMs = 0;
     };
 
     ma_engine engine{};
@@ -69,7 +181,18 @@ struct AudioEngine::Impl {
     bool pausedAll = false;
 
     float busVolumes[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    float busDuckFactors[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     float listenerGain = 1.0f;
+    glm::vec3 listenerPos{ 0.0f };
+
+    std::uint32_t maxVoices = 32;
+    const PhysicsWorld* occlusionPhysics = nullptr;
+    std::uint32_t occlusionLayerMask = 0xFFFFFFFFu;
+
+    std::unordered_map<std::string, std::unique_ptr<MixerGroupNode>> mixerGroups;
+    std::vector<DuckingRule> duckingRules;
+    std::unordered_map<std::string, CueRuntimeState> cueStates;
+    std::mt19937 rng{ 0x5EED1234u };
 
     std::unordered_map<uint32_t, std::unique_ptr<ActiveVoice>> sourceVoices;
     std::unordered_set<uint32_t> awakeTriggered;
@@ -88,30 +211,156 @@ struct AudioEngine::Impl {
         return &sfxGroup;
     }
 
-    void ApplyMasterGain() {
-        if (!initialized) {
-            return;
+    ma_sound_group* ResolveTargetGroup(AudioBus bus, const std::string& mixerGroupName) {
+        if (!mixerGroupName.empty()) {
+            const auto it = mixerGroups.find(mixerGroupName);
+            if (it != mixerGroups.end() && it->second && it->second->initialized) {
+                return &it->second->group;
+            }
         }
-        const float combined = std::clamp(busVolumes[0] * listenerGain, 0.0f, 2.0f);
-        ma_engine_set_volume(&engine, combined);
+        return GroupForBus(bus);
     }
 
-    void ApplySourceSettings(ma_sound& sound, const AudioSourceComponent& src, const glm::vec3& worldPos) {
-        ma_sound_set_volume(&sound, std::clamp(src.volume, 0.0f, 2.0f));
-        ma_sound_set_pitch(&sound, std::clamp(src.pitch, 0.1f, 4.0f));
-        ma_sound_set_looping(&sound, src.loop ? MA_TRUE : MA_FALSE);
+    void ApplyBusGain(AudioBus bus) {
+        if (!initialized) return;
+        const int idx = std::clamp(static_cast<int>(bus), 0, 3);
+        const float effective = std::clamp(busVolumes[idx] * busDuckFactors[idx], 0.0f, 2.0f);
+        if (bus == AudioBus::Master) {
+            const float combined = std::clamp(effective * listenerGain, 0.0f, 2.0f);
+            ma_engine_set_volume(&engine, combined);
+        } else if (ma_sound_group* grp = GroupForBus(bus)) {
+            ma_sound_group_set_volume(grp, effective);
+        }
+    }
+
+    void ApplyMasterGain() {
+        ApplyBusGain(AudioBus::Master);
+    }
+
+    void ApplyMixerGroupGain(MixerGroupNode& node) {
+        if (!initialized || !node.initialized) return;
+        ma_sound_group_set_volume(&node.group, node.muted ? 0.0f : std::clamp(node.volume, 0.0f, 2.0f));
+    }
+
+    float ComputeEffectiveGroupGain(const std::string& name, int depth = 0) const {
+        if (depth > 16) return 1.0f;
+        const auto it = mixerGroups.find(name);
+        if (it == mixerGroups.end() || !it->second) return 1.0f;
+        const MixerGroupNode& node = *it->second;
+        if (node.muted) return 0.0f;
+        float parentGain = 1.0f;
+        if (!node.parentGroup.empty()) {
+            parentGain = ComputeEffectiveGroupGain(node.parentGroup, depth + 1);
+        } else {
+            const int busIdx = std::clamp(static_cast<int>(node.parentBus), 0, 3);
+            parentGain = busVolumes[busIdx] * busDuckFactors[busIdx];
+            if (node.parentBus != AudioBus::Master) {
+                parentGain *= busVolumes[0] * busDuckFactors[0];
+            }
+        }
+        return node.volume * parentGain;
+    }
+
+    std::size_t CountActiveVoices() const {
+        std::size_t count = oneShots.size();
+        for (const auto& pair : sourceVoices) {
+            if (pair.second && pair.second->initialized &&
+                (ma_sound_is_playing(&pair.second->sound) == MA_TRUE || pair.second->wasPlayingBeforePause)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    // Priority stealing: 0 = highest importance, 255 = lowest.
+    // Returns true if there is room (or a lower/equal-priority voice was evicted), false if incoming should be rejected.
+    bool EnforceVoiceBudget(int incomingPriority, const glm::vec3& incomingPos, bool incoming3D) {
+        CleanupFinishedOneShots();
+        if (maxVoices == 0) return false;
+        if (CountActiveVoices() < maxVoices) return true;
+
+        const float incomingDistSq = incoming3D
+            ? glm::dot(incomingPos - listenerPos, incomingPos - listenerPos)
+            : 0.0f;
+
+        // Candidate scoring: higher score = worse (better candidate to steal).
+        auto scoreVoice = [&](const ActiveVoice& v, bool isOneShot) -> double {
+            const double prioScore = static_cast<double>(std::clamp(v.priority, 0, 255)) * 100000.0;
+            const double oneShotBias = isOneShot ? 5000.0 : 0.0;
+            const double distScore = v.is3D
+                ? static_cast<double>(glm::dot(v.worldPos - listenerPos, v.worldPos - listenerPos))
+                : 0.0;
+            return prioScore + oneShotBias + std::min(distScore, 4000.0);
+        };
+
+        const double incomingScore =
+            static_cast<double>(std::clamp(incomingPriority, 0, 255)) * 100000.0 +
+            std::min(static_cast<double>(incomingDistSq), 4000.0);
+
+        bool stealOneShot = false;
+        std::size_t worstOneShotIdx = 0;
+        uint32_t worstSourceId = 0;
+        double worstScore = -1.0;
+
+        for (std::size_t i = 0; i < oneShots.size(); ++i) {
+            if (!oneShots[i] || !oneShots[i]->initialized) continue;
+            const double s = scoreVoice(*oneShots[i], true);
+            if (s > worstScore) {
+                worstScore = s;
+                stealOneShot = true;
+                worstOneShotIdx = i;
+            }
+        }
+        for (const auto& pair : sourceVoices) {
+            if (!pair.second || !pair.second->initialized) continue;
+            if (ma_sound_is_playing(&pair.second->sound) != MA_TRUE && !pair.second->wasPlayingBeforePause) continue;
+            const double s = scoreVoice(*pair.second, false);
+            if (s > worstScore) {
+                worstScore = s;
+                stealOneShot = false;
+                worstSourceId = pair.first;
+            }
+        }
+
+        // Only steal if the worst existing voice is less important (higher priority number) or same priority & farther
+        if (worstScore < incomingScore) {
+            return false;
+        }
+
+        if (stealOneShot) {
+            oneShots.erase(oneShots.begin() + static_cast<std::ptrdiff_t>(worstOneShotIdx));
+        } else if (worstSourceId != 0) {
+            const auto it = sourceVoices.find(worstSourceId);
+            if (it != sourceVoices.end() && it->second && it->second->initialized) {
+                ma_sound_stop(&it->second->sound);
+                it->second->wasPlayingBeforePause = false;
+            }
+        }
+        return true;
+    }
+
+    void ApplySourceSettings(ActiveVoice& voice, const AudioSourceComponent& src, const glm::vec3& worldPos) {
+        voice.priority = std::clamp(src.priority, 0, 255);
+        voice.looping = src.loop;
+        voice.worldPos = worldPos;
+
+        const float effectiveVolume = std::clamp(src.volume * voice.occlusionFactor, 0.0f, 2.0f);
+        ma_sound_set_volume(&voice.sound, effectiveVolume);
+        ma_sound_set_pitch(&voice.sound, std::clamp(src.pitch, 0.1f, 4.0f));
+        ma_sound_set_looping(&voice.sound, src.loop ? MA_TRUE : MA_FALSE);
 
         const float blend = std::clamp(src.spatialBlend, 0.0f, 1.0f);
         const bool is3D = (blend > 0.001f);
-        ma_sound_set_spatialization_enabled(&sound, is3D ? MA_TRUE : MA_FALSE);
+        voice.is3D = is3D;
+        ma_sound_set_spatialization_enabled(&voice.sound, is3D ? MA_TRUE : MA_FALSE);
         if (is3D) {
-            ma_sound_set_position(&sound, worldPos.x, worldPos.y, worldPos.z);
+            ma_sound_set_position(&voice.sound, worldPos.x, worldPos.y, worldPos.z);
             const float minD = std::max(0.01f, src.minDistance);
             const float maxD = std::max(minD + 0.01f, src.maxDistance);
-            ma_sound_set_min_distance(&sound, minD);
-            ma_sound_set_max_distance(&sound, maxD);
-            ma_sound_set_attenuation_model(&sound, ToMaAttenuation(src.rolloff));
-            ma_sound_set_rolloff(&sound, blend);
+            ma_sound_set_min_distance(&voice.sound, minD);
+            ma_sound_set_max_distance(&voice.sound, maxD);
+            ma_sound_set_attenuation_model(&voice.sound, ToMaAttenuation(src.rolloff));
+            ma_sound_set_rolloff(&voice.sound, blend);
         }
     }
 
@@ -127,11 +376,14 @@ struct AudioEngine::Impl {
             return nullptr;
         }
 
-        const std::unordered_map<uint32_t, std::unique_ptr<ActiveVoice>>::iterator it = sourceVoices.find(objectId);
+        const auto it = sourceVoices.find(objectId);
         if (it != sourceVoices.end() && it->second != nullptr) {
             ActiveVoice* existing = it->second.get();
-            if (existing->resolvedKey == resolvedKey && existing->bus == src.bus && existing->loadMode == src.loadMode) {
-                ApplySourceSettings(existing->sound, src, worldPos);
+            if (existing->resolvedKey == resolvedKey &&
+                existing->bus == src.bus &&
+                existing->mixerGroup == src.mixerGroup &&
+                existing->loadMode == src.loadMode) {
+                ApplySourceSettings(*existing, src, worldPos);
                 return existing;
             }
             sourceVoices.erase(it);
@@ -150,7 +402,8 @@ struct AudioEngine::Impl {
 
         std::unique_ptr<ActiveVoice> voice = std::make_unique<ActiveVoice>();
         const ma_uint32 flags = FlagsForLoadMode(src.loadMode);
-        const ma_result res = InitSoundFromPath(&engine, fullPath, flags, GroupForBus(src.bus), &voice->sound);
+        const ma_result res = InitSoundFromPath(&engine, fullPath, flags,
+                                                ResolveTargetGroup(src.bus, src.mixerGroup), &voice->sound);
         if (res != MA_SUCCESS) {
             return nullptr;
         }
@@ -158,8 +411,9 @@ struct AudioEngine::Impl {
         voice->initialized = true;
         voice->resolvedKey = resolvedKey;
         voice->bus = src.bus;
+        voice->mixerGroup = src.mixerGroup;
         voice->loadMode = src.loadMode;
-        ApplySourceSettings(voice->sound, src, worldPos);
+        ApplySourceSettings(*voice, src, worldPos);
 
         ActiveVoice* ptr = voice.get();
         sourceVoices[objectId] = std::move(voice);
@@ -179,11 +433,35 @@ struct AudioEngine::Impl {
                 oneShots.erase(oneShots.begin() + static_cast<std::ptrdiff_t>(idx));
             }
         }
-        // In noDevice/headless mode miniaudio does not pull audio frames, so bound the pool to prevent unbounded growth.
-        constexpr std::size_t kMaxHeadlessOneShots = 64;
-        if (headless && oneShots.size() > kMaxHeadlessOneShots) {
-            const std::size_t excess = oneShots.size() - kMaxHeadlessOneShots;
-            oneShots.erase(oneShots.begin(), oneShots.begin() + static_cast<std::ptrdiff_t>(excess));
+    }
+
+    void UpdateDucking() {
+        bool busHasActiveVoice[4] = { false, false, false, false };
+        for (const auto& pair : sourceVoices) {
+            if (pair.second && pair.second->initialized && ma_sound_is_playing(&pair.second->sound) == MA_TRUE) {
+                busHasActiveVoice[std::clamp(static_cast<int>(pair.second->bus), 0, 3)] = true;
+            }
+        }
+        for (const auto& v : oneShots) {
+            if (v && v->initialized && ma_sound_is_playing(&v->sound) == MA_TRUE) {
+                busHasActiveVoice[std::clamp(static_cast<int>(v->bus), 0, 3)] = true;
+            }
+        }
+
+        float desiredDuck[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        for (const DuckingRule& rule : duckingRules) {
+            const int trigIdx = std::clamp(static_cast<int>(rule.triggerBus), 0, 3);
+            const int targIdx = std::clamp(static_cast<int>(rule.targetBus), 0, 3);
+            if (busHasActiveVoice[trigIdx]) {
+                desiredDuck[targIdx] = std::min(desiredDuck[targIdx], std::clamp(rule.duckScale, 0.0f, 1.0f));
+            }
+        }
+
+        for (int b = 0; b < 4; ++b) {
+            if (std::fabs(busDuckFactors[b] - desiredDuck[b]) > 0.0001f) {
+                busDuckFactors[b] = desiredDuck[b];
+                ApplyBusGain(static_cast<AudioBus>(b));
+            }
         }
     }
 };
@@ -239,6 +517,7 @@ void AudioEngine::Shutdown() {
     }
 
     StopAll();
+    impl->mixerGroups.clear();
 
     if (impl->groupsInitialized) {
         ma_sound_group_uninit(&impl->voiceGroup);
@@ -262,22 +541,112 @@ bool AudioEngine::IsHeadless() const {
 
 void AudioEngine::SetBusVolume(AudioBus bus, float volume) {
     const int idx = std::clamp(static_cast<int>(bus), 0, 3);
-    const float clamped = std::clamp(volume, 0.0f, 2.0f);
-    impl->busVolumes[idx] = clamped;
-    if (!impl->initialized) {
-        return;
-    }
-    if (bus == AudioBus::Master) {
-        impl->ApplyMasterGain();
-    }
-    else if (ma_sound_group* group = impl->GroupForBus(bus)) {
-        ma_sound_group_set_volume(group, clamped);
-    }
+    impl->busVolumes[idx] = std::clamp(volume, 0.0f, 2.0f);
+    impl->ApplyBusGain(bus);
 }
 
 float AudioEngine::GetBusVolume(AudioBus bus) const {
     const int idx = std::clamp(static_cast<int>(bus), 0, 3);
     return impl->busVolumes[idx];
+}
+
+float AudioEngine::GetBusEffectiveGain(AudioBus bus) const {
+    const int idx = std::clamp(static_cast<int>(bus), 0, 3);
+    return impl->busVolumes[idx] * impl->busDuckFactors[idx];
+}
+
+bool AudioEngine::CreateMixerGroup(const std::string& name, AudioBus parentBus, const std::string& parentGroup) {
+    if (!impl->initialized || name.empty()) return false;
+    if (impl->mixerGroups.find(name) != impl->mixerGroups.end()) return true;
+
+    ma_sound_group* parentMaGroup = nullptr;
+    if (!parentGroup.empty()) {
+        const auto pIt = impl->mixerGroups.find(parentGroup);
+        if (pIt == impl->mixerGroups.end() || !pIt->second || !pIt->second->initialized) {
+            return false;
+        }
+        parentMaGroup = &pIt->second->group;
+    } else {
+        parentMaGroup = impl->GroupForBus(parentBus);
+    }
+
+    auto node = std::make_unique<Impl::MixerGroupNode>();
+    if (ma_sound_group_init(&impl->engine, 0, parentMaGroup, &node->group) != MA_SUCCESS) {
+        return false;
+    }
+    node->initialized = true;
+    node->name = name;
+    node->parentBus = parentBus;
+    node->parentGroup = parentGroup;
+    impl->ApplyMixerGroupGain(*node);
+    impl->mixerGroups[name] = std::move(node);
+    return true;
+}
+
+void AudioEngine::SetMixerGroupVolume(const std::string& name, float volume) {
+    const auto it = impl->mixerGroups.find(name);
+    if (it == impl->mixerGroups.end() || !it->second) return;
+    it->second->volume = std::clamp(volume, 0.0f, 2.0f);
+    impl->ApplyMixerGroupGain(*it->second);
+}
+
+float AudioEngine::GetMixerGroupVolume(const std::string& name) const {
+    const auto it = impl->mixerGroups.find(name);
+    if (it == impl->mixerGroups.end() || !it->second) return 1.0f;
+    return it->second->volume;
+}
+
+void AudioEngine::SetMixerGroupMuted(const std::string& name, bool muted) {
+    const auto it = impl->mixerGroups.find(name);
+    if (it == impl->mixerGroups.end() || !it->second) return;
+    it->second->muted = muted;
+    impl->ApplyMixerGroupGain(*it->second);
+}
+
+bool AudioEngine::IsMixerGroupMuted(const std::string& name) const {
+    const auto it = impl->mixerGroups.find(name);
+    if (it == impl->mixerGroups.end() || !it->second) return false;
+    return it->second->muted;
+}
+
+float AudioEngine::GetEffectiveMixerGroupGain(const std::string& name) const {
+    return impl->ComputeEffectiveGroupGain(name);
+}
+
+void AudioEngine::SetDuckingRule(AudioBus triggerBus, AudioBus targetBus, float duckScale) {
+    if (triggerBus == targetBus) return;
+    for (Impl::DuckingRule& r : impl->duckingRules) {
+        if (r.triggerBus == triggerBus && r.targetBus == targetBus) {
+            r.duckScale = std::clamp(duckScale, 0.0f, 1.0f);
+            return;
+        }
+    }
+    impl->duckingRules.push_back({ triggerBus, targetBus, std::clamp(duckScale, 0.0f, 1.0f) });
+}
+
+void AudioEngine::SetMaxVoices(std::uint32_t maxVoices) {
+    impl->maxVoices = std::max<std::uint32_t>(1u, maxVoices);
+}
+
+std::uint32_t AudioEngine::GetMaxVoices() const {
+    return impl->maxVoices;
+}
+
+std::size_t AudioEngine::ActiveVoiceCount() const {
+    if (!impl || !impl->initialized) return 0;
+    impl->CleanupFinishedOneShots();
+    return impl->CountActiveVoices();
+}
+
+void AudioEngine::SetOcclusionPhysics(const PhysicsWorld* world, std::uint32_t layerMask) {
+    impl->occlusionPhysics = world;
+    impl->occlusionLayerMask = layerMask;
+}
+
+float AudioEngine::GetSourceOcclusionFactor(uint32_t objectId) const {
+    const auto it = impl->sourceVoices.find(objectId);
+    if (it == impl->sourceVoices.end() || !it->second) return 1.0f;
+    return it->second->occlusionFactor;
 }
 
 void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool paused) {
@@ -308,9 +677,12 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
         }
     }
 
+    uint32_t listenerId = 0;
     if (listenerObj != nullptr) {
+        listenerId = listenerObj->id;
         const glm::mat4 world = scene.WorldMatrix(listenerObj->id);
         const glm::vec3 pos(world[3]);
+        impl->listenerPos = pos;
         const glm::mat3 rot(world);
         glm::vec3 fwd = rot * glm::vec3(0.0f, 0.0f, -1.0f);
         glm::vec3 up = rot * glm::vec3(0.0f, 1.0f, 0.0f);
@@ -329,6 +701,8 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
         impl->ApplyMasterGain();
     }
 
+    const PhysicsWorld* occWorld = impl->occlusionPhysics ? impl->occlusionPhysics : Physics::ActiveWorld();
+
     // Track living source object IDs to prune removed objects
     std::unordered_set<uint32_t> aliveSources;
 
@@ -341,8 +715,7 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
         const bool active = src.enabled && scene.IsVisible(obj.id);
 
         if (!active) {
-            const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it =
-                impl->sourceVoices.find(obj.id);
+            const auto it = impl->sourceVoices.find(obj.id);
             if (it != impl->sourceVoices.end() && it->second != nullptr && it->second->initialized) {
                 it->second->wasPlayingBeforePause = false;
                 ma_sound_stop(&it->second->sound);
@@ -352,22 +725,43 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
 
         const glm::vec3 worldPos(scene.WorldMatrix(obj.id)[3]);
 
+        // Compute raycast occlusion factor if enabled on this 3D source
+        float targetOcclusion = 1.0f;
+        if (src.occlusionEnabled && src.spatialBlend > 0.001f && occWorld != nullptr) {
+            const glm::vec3 delta = worldPos - impl->listenerPos;
+            const float dist = glm::length(delta);
+            if (dist > 0.15f) {
+                const glm::vec3 dir = delta / dist;
+                RaycastHit hit{};
+                if (occWorld->Raycast(Vector3(impl->listenerPos.x, impl->listenerPos.y, impl->listenerPos.z),
+                                      Vector3(dir.x, dir.y, dir.z),
+                                      dist - 0.1f, hit, impl->occlusionLayerMask, true)) {
+                    if (hit.objectId != obj.id && hit.objectId != listenerId) {
+                        targetOcclusion = std::clamp(src.occlusionVolumeScale, 0.05f, 1.0f);
+                    }
+                }
+            }
+        }
+
         // Trigger playOnAwake once per Play session
         if (!paused && src.playOnAwake && !src.clip.empty() &&
             impl->awakeTriggered.find(obj.id) == impl->awakeTriggered.end()) {
-            if (Impl::ActiveVoice* voice = impl->EnsureVoice(obj.id, src, worldPos, assets)) {
-                impl->awakeTriggered.insert(obj.id);
-                ma_sound_seek_to_pcm_frame(&voice->sound, 0);
-                ma_sound_start(&voice->sound);
+            if (impl->EnforceVoiceBudget(src.priority, worldPos, src.spatialBlend > 0.001f)) {
+                if (Impl::ActiveVoice* voice = impl->EnsureVoice(obj.id, src, worldPos, assets)) {
+                    voice->occlusionFactor = targetOcclusion;
+                    impl->ApplySourceSettings(*voice, src, worldPos);
+                    impl->awakeTriggered.insert(obj.id);
+                    ma_sound_seek_to_pcm_frame(&voice->sound, 0);
+                    ma_sound_start(&voice->sound);
+                }
             }
-        }
-        else {
-            const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it =
-                impl->sourceVoices.find(obj.id);
+        } else {
+            const auto it = impl->sourceVoices.find(obj.id);
             if (it != impl->sourceVoices.end() && it->second != nullptr) {
                 const std::string resolvedKey = src.clip.empty() ? std::string() : assets.ResolveKey(src.clip);
                 const bool needsRebuild = (it->second->resolvedKey != resolvedKey) ||
                                           (it->second->bus != src.bus) ||
+                                          (it->second->mixerGroup != src.mixerGroup) ||
                                           (it->second->loadMode != src.loadMode);
                 if (needsRebuild) {
                     const bool wasPlaying = it->second->initialized &&
@@ -375,30 +769,32 @@ void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool
                     if (resolvedKey.empty()) {
                         impl->sourceVoices.erase(it);
                     } else if (Impl::ActiveVoice* rebuilt = impl->EnsureVoice(obj.id, src, worldPos, assets)) {
+                        rebuilt->occlusionFactor = targetOcclusion;
+                        impl->ApplySourceSettings(*rebuilt, src, worldPos);
                         if (wasPlaying && !paused) {
                             ma_sound_start(&rebuilt->sound);
                         }
                     }
                 } else {
-                    impl->ApplySourceSettings(it->second->sound, src, worldPos);
+                    it->second->occlusionFactor = targetOcclusion;
+                    impl->ApplySourceSettings(*it->second, src, worldPos);
                 }
             }
         }
     }
 
     // Remove voices for deleted objects or removed AudioSourceComponents
-    for (std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it = impl->sourceVoices.begin();
-        it != impl->sourceVoices.end();) {
+    for (auto it = impl->sourceVoices.begin(); it != impl->sourceVoices.end();) {
         if (aliveSources.find(it->first) == aliveSources.end()) {
             impl->awakeTriggered.erase(it->first);
             it = impl->sourceVoices.erase(it);
-        }
-        else {
+        } else {
             ++it;
         }
     }
 
     impl->CleanupFinishedOneShots();
+    impl->UpdateDucking();
 }
 
 bool AudioEngine::Play(uint32_t objectId, const Scene& scene, const AssetManager& assets) {
@@ -414,6 +810,10 @@ bool AudioEngine::PlayFrom(uint32_t objectId, float startSeconds, const Scene& s
         return false;
     }
     const glm::vec3 worldPos(scene.WorldMatrix(objectId)[3]);
+    const bool alreadyPlaying = IsPlaying(objectId);
+    if (!alreadyPlaying && !impl->EnforceVoiceBudget(obj->audioSource->priority, worldPos, obj->audioSource->spatialBlend > 0.001f)) {
+        return false;
+    }
     Impl::ActiveVoice* voice = impl->EnsureVoice(objectId, *obj->audioSource, worldPos, assets);
     if (voice == nullptr) {
         return false;
@@ -427,18 +827,20 @@ bool AudioEngine::PlayFrom(uint32_t objectId, float startSeconds, const Scene& s
         voice->wasPlayingBeforePause = true;
         return true;
     }
-    return ma_sound_start(&voice->sound) == MA_SUCCESS;
+    const bool ok = (ma_sound_start(&voice->sound) == MA_SUCCESS);
+    if (ok) impl->UpdateDucking();
+    return ok;
 }
 
 void AudioEngine::Pause(uint32_t objectId) {
     if (!impl->initialized) {
         return;
     }
-    const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it =
-        impl->sourceVoices.find(objectId);
+    const auto it = impl->sourceVoices.find(objectId);
     if (it != impl->sourceVoices.end() && it->second != nullptr && it->second->initialized) {
         ma_sound_stop(&it->second->sound);
         it->second->wasPlayingBeforePause = false;
+        impl->UpdateDucking();
     }
 }
 
@@ -446,12 +848,12 @@ void AudioEngine::Stop(uint32_t objectId) {
     if (!impl->initialized) {
         return;
     }
-    const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it =
-        impl->sourceVoices.find(objectId);
+    const auto it = impl->sourceVoices.find(objectId);
     if (it != impl->sourceVoices.end() && it->second != nullptr && it->second->initialized) {
         ma_sound_stop(&it->second->sound);
         ma_sound_seek_to_pcm_frame(&it->second->sound, 0);
         it->second->wasPlayingBeforePause = false;
+        impl->UpdateDucking();
     }
 }
 
@@ -459,8 +861,7 @@ bool AudioEngine::IsPlaying(uint32_t objectId) const {
     if (!impl->initialized) {
         return false;
     }
-    const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::const_iterator it =
-        impl->sourceVoices.find(objectId);
+    const auto it = impl->sourceVoices.find(objectId);
     if (it == impl->sourceVoices.end() || it->second == nullptr || !it->second->initialized) {
         return false;
     }
@@ -471,8 +872,7 @@ float AudioEngine::GetPlaybackSeconds(uint32_t objectId) const {
     if (!impl->initialized) {
         return 0.0f;
     }
-    const std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::const_iterator it =
-        impl->sourceVoices.find(objectId);
+    const auto it = impl->sourceVoices.find(objectId);
     if (it == impl->sourceVoices.end() || it->second == nullptr || !it->second->initialized) {
         return 0.0f;
     }
@@ -489,7 +889,9 @@ bool AudioEngine::PlayOneShot(const std::string& clipKey,
     float pitch,
     AudioBus bus,
     const glm::vec3& worldPos,
-    float spatialBlend) {
+    float spatialBlend,
+    int priority,
+    const std::string& mixerGroup) {
     if (!impl->initialized || clipKey.empty()) {
         return false;
     }
@@ -506,11 +908,15 @@ bool AudioEngine::PlayOneShot(const std::string& clipKey,
         return false;
     }
 
-    impl->CleanupFinishedOneShots();
+    const float blend = std::clamp(spatialBlend, 0.0f, 1.0f);
+    const bool is3D = (blend > 0.001f);
+    if (!impl->EnforceVoiceBudget(priority, worldPos, is3D)) {
+        return false;
+    }
 
     std::unique_ptr<Impl::ActiveVoice> voice = std::make_unique<Impl::ActiveVoice>();
     const ma_result res = InitSoundFromPath(&impl->engine, fullPath, MA_SOUND_FLAG_DECODE,
-        impl->GroupForBus(bus), &voice->sound);
+        impl->ResolveTargetGroup(bus, mixerGroup), &voice->sound);
     if (res != MA_SUCCESS) {
         return false;
     }
@@ -518,14 +924,15 @@ bool AudioEngine::PlayOneShot(const std::string& clipKey,
     voice->initialized = true;
     voice->resolvedKey = resolvedKey;
     voice->bus = bus;
+    voice->mixerGroup = mixerGroup;
     voice->loadMode = AudioLoadMode::Memory;
+    voice->priority = std::clamp(priority, 0, 255);
+    voice->is3D = is3D;
+    voice->worldPos = worldPos;
 
     ma_sound_set_volume(&voice->sound, std::clamp(volume, 0.0f, 2.0f));
     ma_sound_set_pitch(&voice->sound, std::clamp(pitch, 0.1f, 4.0f));
     ma_sound_set_looping(&voice->sound, MA_FALSE);
-
-    const float blend = std::clamp(spatialBlend, 0.0f, 1.0f);
-    const bool is3D = (blend > 0.001f);
     ma_sound_set_spatialization_enabled(&voice->sound, is3D ? MA_TRUE : MA_FALSE);
     if (is3D) {
         ma_sound_set_position(&voice->sound, worldPos.x, worldPos.y, worldPos.z);
@@ -534,13 +941,102 @@ bool AudioEngine::PlayOneShot(const std::string& clipKey,
 
     if (impl->pausedAll) {
         voice->wasPlayingBeforePause = true;
-    }
-    else if (ma_sound_start(&voice->sound) != MA_SUCCESS) {
+    } else if (ma_sound_start(&voice->sound) != MA_SUCCESS) {
         return false;
     }
 
     impl->oneShots.push_back(std::move(voice));
+    impl->UpdateDucking();
     return true;
+}
+
+bool AudioEngine::PlayCue(const SoundCueAsset& cue,
+    const std::string& cueId,
+    const AssetManager& assets,
+    const glm::vec3& worldPos,
+    float spatialBlend) {
+    if (!impl->initialized || cue.entries.empty()) return false;
+
+    impl->CleanupFinishedOneShots();
+    const std::string key = cueId.empty() ? cue.entries.front().clip : cueId;
+    Impl::CueRuntimeState& st = impl->cueStates[key];
+
+    const std::uint64_t nowMs = Zeal::Platform::MonotonicMilliseconds();
+    if (cue.cooldownSeconds > 0.0f && st.lastPlayMs > 0) {
+        const double elapsedSec = static_cast<double>(nowMs - st.lastPlayMs) * 0.001;
+        if (elapsedSec < static_cast<double>(cue.cooldownSeconds)) {
+            return false;
+        }
+    }
+
+    std::uint32_t activeForCue = 0;
+    for (const auto& v : impl->oneShots) {
+        if (v && v->initialized && v->cueId == key) {
+            ++activeForCue;
+        }
+    }
+    if (activeForCue >= std::max<std::uint32_t>(1u, cue.maxConcurrent)) {
+        return false;
+    }
+
+    // Weighted random selection avoiding immediate repeat when noRepeatLast is enabled
+    float totalWeight = 0.0f;
+    for (std::size_t i = 0; i < cue.entries.size(); ++i) {
+        if (cue.noRepeatLast && cue.entries.size() > 1 && static_cast<int>(i) == st.lastEntryIndex) {
+            continue;
+        }
+        totalWeight += std::max(0.001f, cue.entries[i].weight);
+    }
+
+    int chosen = 0;
+    if (totalWeight > 0.0f) {
+        std::uniform_real_distribution<float> dist(0.0f, totalWeight);
+        float r = dist(impl->rng);
+        for (std::size_t i = 0; i < cue.entries.size(); ++i) {
+            if (cue.noRepeatLast && cue.entries.size() > 1 && static_cast<int>(i) == st.lastEntryIndex) {
+                continue;
+            }
+            r -= std::max(0.001f, cue.entries[i].weight);
+            if (r <= 0.0f) {
+                chosen = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    std::uniform_real_distribution<float> volDist(std::min(cue.volumeMin, cue.volumeMax),
+                                                  std::max(cue.volumeMin, cue.volumeMax));
+    std::uniform_real_distribution<float> pitchDist(std::min(cue.pitchMin, cue.pitchMax),
+                                                    std::max(cue.pitchMin, cue.pitchMax));
+    const float vol = volDist(impl->rng);
+    const float pitch = pitchDist(impl->rng);
+
+    const std::size_t prevCount = impl->oneShots.size();
+    if (!PlayOneShot(cue.entries[static_cast<std::size_t>(chosen)].clip,
+                     assets, vol, pitch, cue.bus, worldPos, spatialBlend, cue.priority, cue.mixerGroup)) {
+        return false;
+    }
+    if (impl->oneShots.size() > prevCount && impl->oneShots.back()) {
+        impl->oneShots.back()->cueId = key;
+    }
+    st.lastEntryIndex = chosen;
+    st.lastPlayMs = nowMs;
+    return true;
+}
+
+bool AudioEngine::PlayCueAsset(const std::string& cueAssetKey,
+    const AssetManager& assets,
+    const glm::vec3& worldPos,
+    float spatialBlend) {
+    if (cueAssetKey.empty()) return false;
+    try {
+        const std::string resolved = assets.ResolveKey(cueAssetKey);
+        const std::filesystem::path fullPath = assets.Path(resolved);
+        const SoundCueAsset cue = SoundCueAsset::Load(fullPath);
+        return PlayCue(cue, resolved, assets, worldPos, spatialBlend);
+    } catch (...) {
+        return false;
+    }
 }
 
 void AudioEngine::SetPausedAll(bool paused) {
@@ -549,8 +1045,7 @@ void AudioEngine::SetPausedAll(bool paused) {
     }
     impl->pausedAll = paused;
 
-    for (std::unordered_map<uint32_t, std::unique_ptr<Impl::ActiveVoice>>::iterator it = impl->sourceVoices.begin();
-        it != impl->sourceVoices.end(); ++it) {
+    for (auto it = impl->sourceVoices.begin(); it != impl->sourceVoices.end(); ++it) {
         Impl::ActiveVoice* voice = it->second.get();
         if (voice == nullptr || !voice->initialized) {
             continue;
@@ -560,8 +1055,7 @@ void AudioEngine::SetPausedAll(bool paused) {
             if (voice->wasPlayingBeforePause) {
                 ma_sound_stop(&voice->sound);
             }
-        }
-        else if (voice->wasPlayingBeforePause) {
+        } else if (voice->wasPlayingBeforePause) {
             voice->wasPlayingBeforePause = false;
             ma_sound_start(&voice->sound);
         }
@@ -577,8 +1071,7 @@ void AudioEngine::SetPausedAll(bool paused) {
             if (voice->wasPlayingBeforePause) {
                 ma_sound_stop(&voice->sound);
             }
-        }
-        else if (voice->wasPlayingBeforePause) {
+        } else if (voice->wasPlayingBeforePause) {
             voice->wasPlayingBeforePause = false;
             ma_sound_start(&voice->sound);
         }
@@ -592,10 +1085,16 @@ void AudioEngine::StopAll() {
     impl->sourceVoices.clear();
     impl->oneShots.clear();
     impl->awakeTriggered.clear();
+    impl->cueStates.clear();
     impl->pausedAll = false;
     impl->listenerGain = 1.0f;
+    for (int i = 0; i < 4; ++i) {
+        impl->busDuckFactors[i] = 1.0f;
+    }
     if (impl->initialized) {
-        impl->ApplyMasterGain();
+        for (int i = 0; i < 4; ++i) {
+            impl->ApplyBusGain(static_cast<AudioBus>(i));
+        }
     }
 }
 
@@ -641,29 +1140,21 @@ void Unbind() {
 }
 
 bool Play(uint32_t objectId) {
-    if (gAudioEngine == nullptr || gAudioScene == nullptr || gAudioAssets == nullptr) {
-        return false;
-    }
+    if (gAudioEngine == nullptr || gAudioScene == nullptr || gAudioAssets == nullptr) return false;
     return gAudioEngine->Play(objectId, *gAudioScene, *gAudioAssets);
 }
 
 bool PlayFrom(uint32_t objectId, float startSeconds) {
-    if (gAudioEngine == nullptr || gAudioScene == nullptr || gAudioAssets == nullptr) {
-        return false;
-    }
+    if (gAudioEngine == nullptr || gAudioScene == nullptr || gAudioAssets == nullptr) return false;
     return gAudioEngine->PlayFrom(objectId, startSeconds, *gAudioScene, *gAudioAssets);
 }
 
 void Pause(uint32_t objectId) {
-    if (gAudioEngine != nullptr) {
-        gAudioEngine->Pause(objectId);
-    }
+    if (gAudioEngine != nullptr) gAudioEngine->Pause(objectId);
 }
 
 void Stop(uint32_t objectId) {
-    if (gAudioEngine != nullptr) {
-        gAudioEngine->Stop(objectId);
-    }
+    if (gAudioEngine != nullptr) gAudioEngine->Stop(objectId);
 }
 
 bool IsPlaying(uint32_t objectId) {
@@ -679,21 +1170,62 @@ bool PlayOneShot(const std::string& clipKey,
                  float pitch,
                  AudioBus bus,
                  const glm::vec3& worldPos,
-                 float spatialBlend) {
-    if (gAudioEngine == nullptr || gAudioAssets == nullptr) {
-        return false;
-    }
-    return gAudioEngine->PlayOneShot(clipKey, *gAudioAssets, volume, pitch, bus, worldPos, spatialBlend);
+                 float spatialBlend,
+                 int priority,
+                 const std::string& mixerGroup) {
+    if (gAudioEngine == nullptr || gAudioAssets == nullptr) return false;
+    return gAudioEngine->PlayOneShot(clipKey, *gAudioAssets, volume, pitch, bus, worldPos, spatialBlend, priority, mixerGroup);
+}
+
+bool PlayCue(const SoundCueAsset& cue,
+             const std::string& cueId,
+             const glm::vec3& worldPos,
+             float spatialBlend) {
+    if (gAudioEngine == nullptr || gAudioAssets == nullptr) return false;
+    return gAudioEngine->PlayCue(cue, cueId, *gAudioAssets, worldPos, spatialBlend);
+}
+
+bool PlayCueAsset(const std::string& cueAssetKey,
+                  const glm::vec3& worldPos,
+                  float spatialBlend) {
+    if (gAudioEngine == nullptr || gAudioAssets == nullptr) return false;
+    return gAudioEngine->PlayCueAsset(cueAssetKey, *gAudioAssets, worldPos, spatialBlend);
 }
 
 void SetBusVolume(AudioBus bus, float volume) {
-    if (gAudioEngine != nullptr) {
-        gAudioEngine->SetBusVolume(bus, volume);
-    }
+    if (gAudioEngine != nullptr) gAudioEngine->SetBusVolume(bus, volume);
 }
 
 float GetBusVolume(AudioBus bus) {
     return (gAudioEngine != nullptr) ? gAudioEngine->GetBusVolume(bus) : 1.0f;
+}
+
+bool CreateMixerGroup(const std::string& name, AudioBus parentBus, const std::string& parentGroup) {
+    return (gAudioEngine != nullptr) && gAudioEngine->CreateMixerGroup(name, parentBus, parentGroup);
+}
+
+void SetMixerGroupVolume(const std::string& name, float volume) {
+    if (gAudioEngine != nullptr) gAudioEngine->SetMixerGroupVolume(name, volume);
+}
+
+float GetMixerGroupVolume(const std::string& name) {
+    return (gAudioEngine != nullptr) ? gAudioEngine->GetMixerGroupVolume(name) : 1.0f;
+}
+
+void SetMixerGroupMuted(const std::string& name, bool muted) {
+    if (gAudioEngine != nullptr) gAudioEngine->SetMixerGroupMuted(name, muted);
+}
+
+void SetDuckingRule(AudioBus triggerBus, AudioBus targetBus, float duckScale) {
+    if (gAudioEngine != nullptr) gAudioEngine->SetDuckingRule(triggerBus, targetBus, duckScale);
+}
+
+void SetMaxVoices(std::uint32_t maxVoices) {
+    if (gAudioEngine != nullptr) gAudioEngine->SetMaxVoices(maxVoices);
+}
+
+std::size_t ActiveVoiceCount() {
+    return (gAudioEngine != nullptr) ? gAudioEngine->ActiveVoiceCount() : 0u;
 }
 
 } // namespace Audio

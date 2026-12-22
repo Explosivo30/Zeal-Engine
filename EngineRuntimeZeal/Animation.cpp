@@ -1,4 +1,7 @@
 #include "Animation.h"
+#include "Assets.h"
+#include "Scene.h"
+#include "ScriptRunner.h"
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
@@ -570,7 +573,9 @@ void AnimatorInstance::Update(const SkinnedModelAsset& model,
     TimeChannelId timeChannel,
     float objectTimeScale,
     AnimationEventCallback onEvent,
-    void* userData)
+    void* userData,
+    const AnimationEvent* extraEvents,
+    std::size_t extraEventCount)
 {
     if (!playing || model.clips.empty())
     {
@@ -588,23 +593,34 @@ void AnimatorInstance::Update(const SkinnedModelAsset& model,
     const float prevSampleTime = currentTime;
     currentTime += logicalDt * speed;
 
-    // Fire any AnimationEvents crossed during this step.
-    if (onEvent != nullptr && !clip.events.empty() && clip.duration > 0.0f && speed > 0.0f)
+    // Fire any AnimationEvents crossed during this step (both clip-embedded and component-defined events).
+    if (onEvent != nullptr && clip.duration > 0.0f && speed > 0.0f)
     {
         const float t0 = WrapOrClampTime(prevSampleTime, clip.duration, loop);
         const float t1 = WrapOrClampTime(currentTime, clip.duration, loop);
         const bool wrapped = loop && (t1 < t0);
 
-        for (std::size_t i = 0; i < clip.events.size(); i++)
-        {
-            const float et = clip.events[i].time;
-            const bool crossed = wrapped
-                ? (et > t0 || et <= t1)
-                : (et > t0 && et <= t1);
-            if (crossed)
+        auto fireList = [&](const AnimationEvent* list, std::size_t count) {
+            if (!list) return;
+            for (std::size_t i = 0; i < count; i++)
             {
-                onEvent(clip.events[i].name.c_str(), userData);
+                const float et = list[i].time;
+                const bool crossed = wrapped
+                    ? (et > t0 || et <= t1)
+                    : (et > t0 && et <= t1);
+                if (crossed && !list[i].name.empty())
+                {
+                    onEvent(list[i].name.c_str(), userData);
+                }
             }
+        };
+        if (!clip.events.empty())
+        {
+            fireList(clip.events.data(), clip.events.size());
+        }
+        if (extraEvents != nullptr && extraEventCount > 0)
+        {
+            fireList(extraEvents, extraEventCount);
         }
     }
 
@@ -648,3 +664,223 @@ glm::mat4 AnimatorInstance::GetBoneWorldMatrix(const SkinnedModelAsset& model,
     }
     return ownerWorldMatrix * globalTransforms[static_cast<std::size_t>(idx)];
 }
+
+namespace Animator
+{
+namespace
+{
+    Scene* gAnimScene = nullptr;
+    AssetManager* gAnimAssets = nullptr;
+    std::unordered_map<std::uint32_t, AnimatorInstance>* gAnimInstances = nullptr;
+
+    struct EventDispatchContext
+    {
+        std::uint32_t objectId = 0;
+        const char* clipName = "";
+        float time = 0.0f;
+        ScriptRunner* runner = nullptr;
+    };
+
+    void DispatchEventToScripts(const char* eventName, void* userData)
+    {
+        if (!eventName || !userData) return;
+        const auto* ctx = static_cast<const EventDispatchContext*>(userData);
+        ScriptRunner* runner = ctx->runner ? ctx->runner : ScriptRunner::Active();
+        if (!runner) return;
+
+        AnimationEventPayload payload{};
+        payload.objectId = ctx->objectId;
+        payload.clipName = ctx->clipName;
+        payload.eventName = eventName;
+        payload.time = ctx->time;
+
+        const std::vector<Component*> comps = runner->GetComponents(ctx->objectId);
+        for (Component* comp : comps)
+        {
+            if (comp && comp->IsEnabled())
+            {
+                comp->OnEvent(eventName, &payload);
+            }
+        }
+    }
+} // namespace
+
+void Bind(Scene* scene,
+          AssetManager* assets,
+          std::unordered_map<std::uint32_t, AnimatorInstance>* instances)
+{
+    gAnimScene = scene;
+    gAnimAssets = assets;
+    gAnimInstances = instances;
+}
+
+void Unbind()
+{
+    gAnimScene = nullptr;
+    gAnimAssets = nullptr;
+    gAnimInstances = nullptr;
+}
+
+bool Play(std::uint32_t objectId, const char* clipName, bool loop, float speed)
+{
+    if (!gAnimScene || !gAnimInstances || !clipName || clipName[0] == '\0') return false;
+    GameObject* obj = gAnimScene->Find(objectId);
+    if (!obj || !obj->animator) return false;
+    obj->animator->clipName = clipName;
+    obj->animator->loop = loop;
+    obj->animator->speed = speed;
+    obj->animator->playing = true;
+    (*gAnimInstances)[objectId].Play(clipName, loop, speed);
+    return true;
+}
+
+bool CrossFade(std::uint32_t objectId, const char* clipName, float fadeDuration, bool loop)
+{
+    if (!gAnimScene || !gAnimInstances || !clipName || clipName[0] == '\0') return false;
+    GameObject* obj = gAnimScene->Find(objectId);
+    if (!obj || !obj->animator) return false;
+    obj->animator->clipName = clipName;
+    obj->animator->loop = loop;
+    obj->animator->playing = true;
+    AnimatorInstance& inst = (*gAnimInstances)[objectId];
+    inst.SetSpeed(obj->animator->speed);
+    inst.CrossFade(clipName, fadeDuration, loop);
+    return true;
+}
+
+void Stop(std::uint32_t objectId)
+{
+    if (gAnimScene)
+    {
+        if (GameObject* obj = gAnimScene->Find(objectId); obj && obj->animator)
+        {
+            obj->animator->playing = false;
+            obj->animator->currentTime = 0.0f;
+        }
+    }
+    if (gAnimInstances)
+    {
+        const auto it = gAnimInstances->find(objectId);
+        if (it != gAnimInstances->end()) it->second.Stop();
+    }
+}
+
+void SetSpeed(std::uint32_t objectId, float speed)
+{
+    if (gAnimScene)
+    {
+        if (GameObject* obj = gAnimScene->Find(objectId); obj && obj->animator)
+        {
+            obj->animator->speed = speed;
+        }
+    }
+    if (gAnimInstances)
+    {
+        const auto it = gAnimInstances->find(objectId);
+        if (it != gAnimInstances->end()) it->second.SetSpeed(speed);
+    }
+}
+
+bool IsPlaying(std::uint32_t objectId)
+{
+    if (!gAnimInstances) return false;
+    const auto it = gAnimInstances->find(objectId);
+    return (it != gAnimInstances->end()) && it->second.IsPlaying();
+}
+
+std::string CurrentClip(std::uint32_t objectId)
+{
+    if (!gAnimInstances) return {};
+    const auto it = gAnimInstances->find(objectId);
+    return (it != gAnimInstances->end()) ? it->second.CurrentClip() : std::string{};
+}
+
+float CurrentTime(std::uint32_t objectId)
+{
+    if (!gAnimInstances) return 0.0f;
+    const auto it = gAnimInstances->find(objectId);
+    return (it != gAnimInstances->end()) ? it->second.CurrentTime() : 0.0f;
+}
+
+bool GetBoneWorldMatrix(std::uint32_t objectId, const char* boneName, glm::mat4& outMatrix)
+{
+    if (!gAnimScene || !gAnimAssets || !gAnimInstances || !boneName || boneName[0] == '\0') return false;
+    const GameObject* obj = gAnimScene->Find(objectId);
+    if (!obj || !obj->skinnedMesh || obj->skinnedMesh->modelAsset.empty()) return false;
+    const SkinnedModelAsset* asset = gAnimAssets->GetSkinnedAsset(obj->skinnedMesh->modelAsset);
+    if (!asset) return false;
+    const auto it = gAnimInstances->find(objectId);
+    if (it == gAnimInstances->end()) return false;
+    outMatrix = it->second.GetBoneWorldMatrix(*asset, boneName, gAnimScene->WorldMatrix(objectId));
+    return true;
+}
+
+void StepScene(Scene& scene,
+               AssetManager& assets,
+               std::unordered_map<std::uint32_t, AnimatorInstance>& instances,
+               std::unordered_map<std::uint32_t, std::vector<glm::mat4>>& skinPalettes,
+               ScriptRunner* scriptRunner)
+{
+    std::vector<AnimationEvent> extraEvents;
+    for (GameObject& object : scene.objects)
+    {
+        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
+            continue;
+        if (!object.animator || !object.animator->enabled)
+            continue;
+        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
+        if (!asset)
+            continue;
+
+        AnimatorInstance& inst = instances[object.id];
+        if (!object.animator->clipName.empty() && inst.CurrentClip() != object.animator->clipName &&
+            object.animator->playing)
+        {
+            if (!inst.CurrentClip().empty() && object.animator->defaultCrossFade > 0.0f)
+            {
+                inst.SetSpeed(object.animator->speed);
+                inst.CrossFade(object.animator->clipName.c_str(), object.animator->defaultCrossFade, object.animator->loop);
+            }
+            else
+            {
+                inst.Play(object.animator->clipName.c_str(), object.animator->loop, object.animator->speed);
+            }
+        }
+        else
+        {
+            inst.SetSpeed(object.animator->speed);
+        }
+
+        if (object.animator->playing)
+        {
+            extraEvents.clear();
+            const std::string& activeClip = inst.CurrentClip();
+            for (const AnimatorClipEvent& ev : object.animator->events)
+            {
+                if (!ev.name.empty() && (ev.clipName.empty() || ev.clipName == activeClip))
+                {
+                    extraEvents.push_back({ ev.time, ev.name });
+                }
+            }
+
+            EventDispatchContext ctx{};
+            ctx.objectId = object.id;
+            ctx.clipName = activeClip.c_str();
+            ctx.time = inst.CurrentTime();
+            ctx.runner = scriptRunner;
+
+            inst.Update(*asset, object.animator->timeChannel, object.timeScale,
+                        &DispatchEventToScripts, &ctx,
+                        extraEvents.empty() ? nullptr : extraEvents.data(), extraEvents.size());
+            object.animator->currentTime = inst.CurrentTime();
+        }
+        else if (!object.animator->clipName.empty())
+        {
+            inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
+                                object.animator->loop);
+        }
+        skinPalettes[object.id] = inst.GetSkinMatrices();
+    }
+}
+
+} // namespace Animator

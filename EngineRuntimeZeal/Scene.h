@@ -86,12 +86,44 @@ struct RigidBodyComponent
     bool freezeRotX = false, freezeRotY = false, freezeRotZ = false;
 };
 
+enum class JointType { Fixed, Hinge, Slider, Distance, Cone };
+
+struct JointComponent
+{
+    bool enabled = true;
+    JointType type = JointType::Fixed;
+    uint32_t connectedBodyId = 0; // 0 = anchored to world static frame
+    glm::vec3 anchor{ 0.0f };
+    glm::vec3 connectedAnchor{ 0.0f };
+    bool autoConfigureConnectedAnchor = true;
+    glm::vec3 axis{ 0.0f, 1.0f, 0.0f };
+    glm::vec3 secondaryAxis{ 1.0f, 0.0f, 0.0f };
+    bool useLimits = false;
+    float limitMin = -45.0f; // Degrees for Hinge/Cone, meters for Slider/Distance
+    float limitMax = 45.0f;
+    bool useSpring = false;
+    float springFrequency = 2.0f;
+    float springDamping = 0.5f;
+    bool useMotor = false;
+    float motorTargetVelocity = 0.0f;
+    float motorMaxForce = 50.0f;
+    float breakForce = 0.0f; // 0 = unbreakable; > 0 breaks when constraint force (N) exceeds threshold
+    bool collideConnected = false;
+};
+
 struct SkinnedMeshRendererComponent
 {
     bool enabled = true;
     std::string modelAsset; //Typed .glb .gltf assets .fbx
     std::string texture;
     glm::vec4 color{ 1.0f };
+};
+
+struct AnimatorClipEvent
+{
+    std::string clipName; // Empty = applies to any clip
+    float time = 0.0f;
+    std::string name;
 };
 
 struct AnimatorComponent
@@ -101,8 +133,10 @@ struct AnimatorComponent
     bool loop = true;
     float speed = 1.0f;
     float currentTime = 0.0f;
+    float defaultCrossFade = 0.15f;
     std::string clipName;
-    std::uint32_t timeChannel = 0; // TimeChannels ::: world for selective time depending on selective time
+    std::uint32_t timeChannel = 0; // TimeChannels::World for selective time
+    std::vector<AnimatorClipEvent> events;
 };
 
 struct DecalComponent
@@ -144,6 +178,7 @@ struct GameObject {
     std::optional<ColliderComponent> collider;
     std::optional<PlayerComponent> player;
     std::optional<RigidBodyComponent> rigidBody;
+    std::optional<JointComponent> joint;
     std::optional<SkinnedMeshRendererComponent> skinnedMesh;
     std::optional<AnimatorComponent> animator;
     std::optional<DecalComponent> decal;

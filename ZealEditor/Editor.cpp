@@ -1432,6 +1432,7 @@ Editor::~Editor() {
     playPlatformServices.Shutdown();
     SaveSystem::Unbind();
     Audio::Unbind();
+    Animator::Unbind();
     audioEngine.Shutdown();
     Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
@@ -2633,7 +2634,9 @@ void Editor::SetupPlaySceneObjects() {
     particleBatches.clear();
     renderer.InvalidateHiZ();
     audioEngine.StopAll();
+    audioEngine.SetOcclusionPhysics(&physicsWorld);
     Audio::Bind(&audioEngine, &playScene, &assets);
+    Animator::Bind(&playScene, &assets, &animators);
     uiSystem.Clear();
     GameUI::Bind(&uiSystem, &playScene);
     Loc::Bind(&localizationTable);
@@ -2803,6 +2806,7 @@ void Editor::StopPlay() {
     particleRuntimes.clear();
     particleBatches.clear();
     Audio::Unbind();
+    Animator::Unbind();
     audioEngine.StopAll();
     uiSystem.Clear();
     GameUI::Unbind();
@@ -2874,30 +2878,8 @@ void Editor::TickPlay(float dt) {
 
     playScene.UpdateDayNight(stepDt);
 
-    // Advance skeletal animations during Play Mode
-    for (GameObject& object : playScene.objects) {
-        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
-            continue;
-        if (!object.animator || !object.animator->enabled)
-            continue;
-        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
-        if (!asset)
-            continue;
-
-        AnimatorInstance& inst = animators[object.id];
-        if (!object.animator->clipName.empty() && inst.CurrentClip() != object.animator->clipName &&
-            object.animator->playing) {
-            inst.Play(object.animator->clipName.c_str(), object.animator->loop, object.animator->speed);
-        }
-        if (object.animator->playing) {
-            inst.Update(*asset, object.animator->timeChannel, object.timeScale);
-            object.animator->currentTime = inst.CurrentTime();
-        } else if (!object.animator->clipName.empty()) {
-            inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
-                                object.animator->loop);
-        }
-        skinPalettes[object.id] = inst.GetSkinMatrices();
-    }
+    // Advance skeletal animations during Play Mode (shared Editor/Player step with AnimationEvent dispatch)
+    Animator::StepScene(playScene, assets, animators, skinPalettes, &scriptRunner);
     if (playerController) {
         playerController->Update(stepDt, playerInput);
         playerInput.jumpPressed = false;

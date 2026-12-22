@@ -1,13 +1,15 @@
 #include "PhysicsWorld.h"
 #include "Debug.h"
+#include "JobSystem.h"
 #include "ScriptRunner.h"
 #include "Assets.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Core/FixedSizeFreeList.h>
 #include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -15,10 +17,18 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/ConeConstraint.h>
 
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -33,12 +43,35 @@
 #include <cmath>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <mutex>
 
 namespace {
 
 PhysicsWorld* g_activeWorld = nullptr;
+thread_local bool g_hasCurrentCollision = false;
+thread_local CollisionContact g_currentCollision{};
+
+uint64_t MakeBodyPairKey(uint32_t a, uint32_t b) noexcept
+{
+    const uint32_t lo = std::min(a, b);
+    const uint32_t hi = std::max(a, b);
+    return (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+}
+
+glm::vec3 SafeNormalize(const glm::vec3& v, const glm::vec3& fallback) noexcept
+{
+    const float lenSq = glm::dot(v, v);
+    if (!std::isfinite(lenSq) || lenSq <= 1e-8f) return fallback;
+    return v / std::sqrt(lenSq);
+}
+
+glm::vec3 PerpendicularUnit(const glm::vec3& axis) noexcept
+{
+    const glm::vec3 ref = (std::fabs(axis.x) < 0.9f) ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+    return SafeNormalize(glm::cross(axis, ref), glm::vec3(0.0f, 0.0f, 1.0f));
+}
 
 // Object layers: NonMoving (static floors/walls) vs Moving (kinematic/dynamic rigidbodies).
 constexpr JPH::ObjectLayer kLayerNonMoving = 0;
@@ -156,6 +189,23 @@ struct ContactEvent
     ContactEventKind kind = ContactEventKind::CollisionEnter;
     uint32_t objectA = 0;
     uint32_t objectB = 0;
+    Vector3 point;
+    Vector3 normalAB; // World normal pointing from body A toward body B
+    float penetrationDepth = 0.0f;
+    float impulse = 0.0f;
+    Vector3 relativeVelocityAB; // velA - velB
+    bool isTrigger = false;
+};
+
+struct JointEntry
+{
+    uint32_t objectId = 0;
+    uint32_t connectedBodyId = 0;
+    JointType type = JointType::Fixed;
+    float breakForce = 0.0f;
+    bool collideConnected = false;
+    bool broken = false;
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
 };
 
 JPH::EAllowedDOFs BuildAllowedDOFs(const RigidBodyComponent& rb)
@@ -358,20 +408,116 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
 } 
 //End namespace
 
+// Bridges Jolt's JobSystemWithBarrier onto Zeal's single shared Zeal::JobSystem (DEC04: zero thread oversubscription).
+class ZealJoltJobSystem final : public JPH::JobSystemWithBarrier
+{
+public:
+    ZealJoltJobSystem(JPH::uint inMaxJobs, JPH::uint inMaxBarriers)
+    {
+        JobSystemWithBarrier::Init(inMaxBarriers);
+        mJobs.Init(inMaxJobs, inMaxJobs);
+    }
+
+    void SetSingleThreaded(bool enabled) noexcept { mSingleThreaded = enabled; }
+    bool IsSingleThreaded() const noexcept { return mSingleThreaded; }
+
+    int GetMaxConcurrency() const override
+    {
+        if (mSingleThreaded) return 1;
+        return static_cast<int>(Zeal::JobSystem::TotalConcurrency());
+    }
+
+    JobHandle CreateJob(const char* inJobName, JPH::ColorArg inColor,
+                        const JobFunction& inJobFunction, JPH::uint32 inNumDependencies = 0) override
+    {
+        JPH::uint32 index = AvailableJobs::cInvalidObjectIndex;
+        for (;;)
+        {
+            index = mJobs.ConstructObject(inJobName, inColor, this, inJobFunction, inNumDependencies);
+            if (index != AvailableJobs::cInvalidObjectIndex)
+            {
+                break;
+            }
+            std::this_thread::yield();
+        }
+        Job* job = &mJobs.Get(index);
+        JobHandle handle(job);
+        if (inNumDependencies == 0)
+        {
+            QueueJob(job);
+        }
+        return handle;
+    }
+
+protected:
+    static void ExecuteJoltJob(void* userData)
+    {
+        Job* job = static_cast<Job*>(userData);
+        job->Execute();
+        job->Release();
+    }
+
+    void QueueJob(Job* inJob) override
+    {
+        if (mSingleThreaded || Zeal::JobSystem::WorkerCount() == 0)
+        {
+            return; // Jolt BarrierImpl::Wait() executes unqueued jobs inline on the calling thread.
+        }
+        inJob->AddRef();
+        Zeal::JobSystem::Submit(&ExecuteJoltJob, inJob);
+    }
+
+    void QueueJobs(Job** inJobs, JPH::uint inNumJobs) override
+    {
+        if (inNumJobs == 0 || mSingleThreaded || Zeal::JobSystem::WorkerCount() == 0)
+        {
+            return;
+        }
+        if (inNumJobs <= 64)
+        {
+            void* stackBatch[64];
+            for (JPH::uint i = 0; i < inNumJobs; ++i)
+            {
+                inJobs[i]->AddRef();
+                stackBatch[i] = inJobs[i];
+            }
+            Zeal::JobSystem::SubmitBatch(&ExecuteJoltJob, stackBatch, inNumJobs);
+        }
+        else
+        {
+            std::vector<void*> heapBatch(inNumJobs);
+            for (JPH::uint i = 0; i < inNumJobs; ++i)
+            {
+                inJobs[i]->AddRef();
+                heapBatch[i] = inJobs[i];
+            }
+            Zeal::JobSystem::SubmitBatch(&ExecuteJoltJob, heapBatch.data(), inNumJobs);
+        }
+    }
+
+    void FreeJob(Job* inJob) override
+    {
+        mJobs.DestructObject(inJob);
+    }
+
+private:
+    using AvailableJobs = JPH::FixedSizeFreeList<Job>;
+    AvailableJobs mJobs;
+    bool mSingleThreaded = false;
+};
+
 struct PhysicsWorld::Impl
 {
     BroadPhaseLayerImpl broadPhase;
     ObjectVsBroadPhaseFilterImpl objectVsBroadPhase;
     ObjectLayerPairFilterImpl objectPairFilter;
     JPH::TempAllocatorImpl tempAllocator{ 16 * 1024 * 1024 };
-    JPH::JobSystemThreadPool jobSystem{
-        JPH::cMaxPhysicsJobs,
-        JPH::cMaxPhysicsBarriers,
-        std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1)
-    };
+    ZealJoltJobSystem jobSystem{ JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers };
     JPH::PhysicsSystem system;
 
     std::unordered_map<uint32_t, BodyEntry> bodies;
+    std::unordered_map<uint32_t, JointEntry> joints;
+    std::unordered_set<uint64_t> disabledCollisionPairs;
     std::vector<PhysicsCommand> commandQueue;
     std::filesystem::path assetRoot;
     std::unordered_map<uint32_t, uint32_t> bodyIdToObjectId;
@@ -390,6 +536,11 @@ struct PhysicsWorld::Impl
         {
             const uint32_t idA = static_cast<uint32_t>(inBody1.GetUserData());
             const uint32_t idB = static_cast<uint32_t>(inBody2.GetUserData());
+            if (idA != 0 && idB != 0 &&
+                owner.disabledCollisionPairs.find(MakeBodyPairKey(idA, idB)) != owner.disabledCollisionPairs.end())
+            {
+                return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+            }
             const auto itA = owner.bodies.find(idA);
             const auto itB = owner.bodies.find(idB);
             if (itA != owner.bodies.end() && itB != owner.bodies.end())
@@ -405,21 +556,19 @@ struct PhysicsWorld::Impl
         }
 
         void OnContactAdded(const JPH::Body& inBody1, const JPH::Body& inBody2,
-            const JPH::ContactManifold&, JPH::ContactSettings&) override
+            const JPH::ContactManifold& inManifold, JPH::ContactSettings&) override
         {
             const bool isTrigger = inBody1.IsSensor() || inBody2.IsSensor();
-            PushEvent(isTrigger ? ContactEventKind::TriggerEnter : ContactEventKind::CollisionEnter,
-                static_cast<uint32_t>(inBody1.GetUserData()),
-                static_cast<uint32_t>(inBody2.GetUserData()));
+            PushManifoldEvent(isTrigger ? ContactEventKind::TriggerEnter : ContactEventKind::CollisionEnter,
+                inBody1, inBody2, inManifold, isTrigger);
         }
 
         void OnContactPersisted(const JPH::Body& inBody1, const JPH::Body& inBody2,
-            const JPH::ContactManifold&, JPH::ContactSettings&) override
+            const JPH::ContactManifold& inManifold, JPH::ContactSettings&) override
         {
             const bool isTrigger = inBody1.IsSensor() || inBody2.IsSensor();
-            PushEvent(isTrigger ? ContactEventKind::TriggerStay : ContactEventKind::CollisionStay,
-                static_cast<uint32_t>(inBody1.GetUserData()),
-                static_cast<uint32_t>(inBody2.GetUserData()));
+            PushManifoldEvent(isTrigger ? ContactEventKind::TriggerStay : ContactEventKind::CollisionStay,
+                inBody1, inBody2, inManifold, isTrigger);
         }
 
         void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override
@@ -434,19 +583,58 @@ struct PhysicsWorld::Impl
             const auto bB = owner.bodies.find(itB->second);
             const bool isTrigger = (bA != owner.bodies.end() && bA->second.isTrigger) ||
                 (bB != owner.bodies.end() && bB->second.isTrigger);
-            PushEvent(isTrigger ? ContactEventKind::TriggerExit : ContactEventKind::CollisionExit,
-                itA->second, itB->second);
+            ContactEvent ev;
+            ev.kind = isTrigger ? ContactEventKind::TriggerExit : ContactEventKind::CollisionExit;
+            ev.objectA = itA->second;
+            ev.objectB = itB->second;
+            ev.isTrigger = isTrigger;
+            PushEvent(ev);
         }
 
     private:
-        void PushEvent(ContactEventKind kind, uint32_t a, uint32_t b)
+        void PushManifoldEvent(ContactEventKind kind,
+                               const JPH::Body& b1,
+                               const JPH::Body& b2,
+                               const JPH::ContactManifold& manifold,
+                               bool isTrigger)
         {
-            if (a == 0 || b == 0)
+            const uint32_t idA = static_cast<uint32_t>(b1.GetUserData());
+            const uint32_t idB = static_cast<uint32_t>(b2.GetUserData());
+            if (idA == 0 || idB == 0) return;
+
+            const JPH::RVec3 cp = !manifold.mRelativeContactPointsOn1.empty()
+                ? manifold.GetWorldSpaceContactPointOn1(0)
+                : manifold.mBaseOffset;
+            const JPH::Vec3 n = manifold.mWorldSpaceNormal;
+            const JPH::Vec3 relVel = b1.GetLinearVelocity() - b2.GetLinearVelocity();
+
+            float invMassSum = 0.0f;
+            if (b1.IsDynamic()) invMassSum += b1.GetMotionProperties()->GetInverseMass();
+            if (b2.IsDynamic()) invMassSum += b2.GetMotionProperties()->GetInverseMass();
+            const float closingSpeed = std::max(0.0f, relVel.Dot(n));
+            const float estImpulse = (invMassSum > 1e-6f) ? (closingSpeed / invMassSum) : 0.0f;
+
+            ContactEvent ev;
+            ev.kind = kind;
+            ev.objectA = idA;
+            ev.objectB = idB;
+            ev.point = Vector3(static_cast<float>(cp.GetX()), static_cast<float>(cp.GetY()), static_cast<float>(cp.GetZ()));
+            ev.normalAB = Vector3(n.GetX(), n.GetY(), n.GetZ());
+            ev.penetrationDepth = manifold.mPenetrationDepth;
+            ev.impulse = estImpulse;
+            ev.relativeVelocityAB = Vector3(relVel.GetX(), relVel.GetY(), relVel.GetZ());
+            ev.isTrigger = isTrigger;
+            PushEvent(ev);
+        }
+
+        void PushEvent(const ContactEvent& ev)
+        {
+            if (ev.objectA == 0 || ev.objectB == 0)
             {
                 return;
             }
             std::lock_guard<std::mutex> lock(owner.eventMutex);
-            owner.pendingEvents.push_back({ kind, a, b });
+            owner.pendingEvents.push_back(ev);
         }
 
         PhysicsWorld::Impl& owner;
@@ -472,9 +660,237 @@ struct PhysicsWorld::Impl
         ClearBodies();
     }
 
+    void ClearJoints()
+    {
+        for (auto& pair : joints)
+        {
+            if (pair.second.constraint != nullptr)
+            {
+                system.RemoveConstraint(pair.second.constraint);
+            }
+        }
+        joints.clear();
+        disabledCollisionPairs.clear();
+    }
+
+    void RemoveJointForObject(uint32_t objectId)
+    {
+        const auto it = joints.find(objectId);
+        if (it == joints.end()) return;
+        if (it->second.constraint != nullptr)
+        {
+            system.RemoveConstraint(it->second.constraint);
+        }
+        if (!it->second.collideConnected && it->second.connectedBodyId != 0)
+        {
+            disabledCollisionPairs.erase(MakeBodyPairKey(objectId, it->second.connectedBodyId));
+        }
+        joints.erase(it);
+    }
+
+    void AddJointForObject(const Scene& scene, const GameObject& object)
+    {
+        if (!object.joint.has_value() || !object.joint->enabled || !scene.IsVisible(object.id))
+        {
+            return;
+        }
+        const auto body1It = bodies.find(object.id);
+        if (body1It == bodies.end())
+        {
+            return;
+        }
+        const JointComponent& jt = *object.joint;
+        const bool connectToWorld = (jt.connectedBodyId == 0);
+        auto body2It = bodies.end();
+        if (!connectToWorld)
+        {
+            body2It = bodies.find(jt.connectedBodyId);
+            if (body2It == bodies.end() || jt.connectedBodyId == object.id)
+            {
+                return;
+            }
+        }
+
+        const glm::mat4 world1 = scene.WorldMatrix(object.id);
+        const glm::vec3 worldAnchor1 = glm::vec3(world1 * glm::vec4(jt.anchor, 1.0f));
+        glm::vec3 worldAnchor2 = worldAnchor1;
+        if (!jt.autoConfigureConnectedAnchor)
+        {
+            if (connectToWorld)
+            {
+                worldAnchor2 = jt.connectedAnchor;
+            }
+            else
+            {
+                const glm::mat4 world2 = scene.WorldMatrix(jt.connectedBodyId);
+                worldAnchor2 = glm::vec3(world2 * glm::vec4(jt.connectedAnchor, 1.0f));
+            }
+        }
+
+        const glm::mat3 rot1 = glm::mat3_cast(body1It->second.lastWorldRot);
+        const glm::vec3 worldAxis = SafeNormalize(rot1 * jt.axis, glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::vec3 worldSec = SafeNormalize(rot1 * jt.secondaryAxis, PerpendicularUnit(worldAxis));
+        // Ensure worldSec is strictly perpendicular to worldAxis
+        worldSec = SafeNormalize(worldSec - worldAxis * glm::dot(worldSec, worldAxis), PerpendicularUnit(worldAxis));
+
+        const JPH::RVec3 p1(worldAnchor1.x, worldAnchor1.y, worldAnchor1.z);
+        const JPH::RVec3 p2(worldAnchor2.x, worldAnchor2.y, worldAnchor2.z);
+        const JPH::Vec3 jAxis(worldAxis.x, worldAxis.y, worldAxis.z);
+        const JPH::Vec3 jNormal(worldSec.x, worldSec.y, worldSec.z);
+
+        auto createWithBodies = [&](const JPH::TwoBodyConstraintSettings& settings) -> JPH::TwoBodyConstraint* {
+            if (connectToWorld)
+            {
+                JPH::BodyLockWrite lock1(system.GetBodyLockInterface(), body1It->second.bodyId);
+                if (!lock1.Succeeded()) return nullptr;
+                return settings.Create(lock1.GetBody(), JPH::Body::sFixedToWorld);
+            }
+            JPH::BodyID pairIds[2] = { body1It->second.bodyId, body2It->second.bodyId };
+            JPH::BodyLockMultiWrite lock(system.GetBodyLockInterface(), pairIds, 2);
+            JPH::Body* b1 = lock.GetBody(0);
+            JPH::Body* b2 = lock.GetBody(1);
+            if (!b1 || !b2) return nullptr;
+            return settings.Create(*b1, *b2);
+        };
+
+        JPH::TwoBodyConstraint* rawConstraint = nullptr;
+        switch (jt.type)
+        {
+        case JointType::Fixed:
+        {
+            JPH::FixedConstraintSettings s;
+            s.mSpace = JPH::EConstraintSpace::WorldSpace;
+            s.mAutoDetectPoint = jt.autoConfigureConnectedAnchor && glm::dot(jt.anchor, jt.anchor) < 1e-8f;
+            s.mPoint1 = p1;
+            s.mPoint2 = p2;
+            s.mAxisX1 = s.mAxisX2 = jNormal;
+            s.mAxisY1 = s.mAxisY2 = jAxis;
+            rawConstraint = createWithBodies(s);
+            break;
+        }
+        case JointType::Hinge:
+        {
+            JPH::HingeConstraintSettings s;
+            s.mSpace = JPH::EConstraintSpace::WorldSpace;
+            s.mPoint1 = p1;
+            s.mPoint2 = p2;
+            s.mHingeAxis1 = s.mHingeAxis2 = jAxis;
+            s.mNormalAxis1 = s.mNormalAxis2 = jNormal;
+            if (jt.useLimits)
+            {
+                constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+                s.mLimitsMin = std::clamp(jt.limitMin * kDegToRad, -JPH::JPH_PI, 0.0f);
+                s.mLimitsMax = std::clamp(jt.limitMax * kDegToRad, 0.0f, JPH::JPH_PI);
+            }
+            if (jt.useSpring)
+            {
+                s.mLimitsSpringSettings.mMode = JPH::ESpringMode::FrequencyAndDamping;
+                s.mLimitsSpringSettings.mFrequency = std::max(0.0f, jt.springFrequency);
+                s.mLimitsSpringSettings.mDamping = std::max(0.0f, jt.springDamping);
+            }
+            if (jt.useMotor)
+            {
+                s.mMotorSettings.SetTorqueLimit(std::max(0.0f, jt.motorMaxForce));
+            }
+            rawConstraint = createWithBodies(s);
+            if (rawConstraint && jt.useMotor)
+            {
+                auto* hinge = static_cast<JPH::HingeConstraint*>(rawConstraint);
+                hinge->SetMotorState(JPH::EMotorState::Velocity);
+                hinge->SetTargetAngularVelocity(jt.motorTargetVelocity);
+            }
+            break;
+        }
+        case JointType::Slider:
+        {
+            JPH::SliderConstraintSettings s;
+            s.mSpace = JPH::EConstraintSpace::WorldSpace;
+            s.mAutoDetectPoint = false;
+            s.mPoint1 = p1;
+            s.mPoint2 = p2;
+            s.mSliderAxis1 = s.mSliderAxis2 = jAxis;
+            s.mNormalAxis1 = s.mNormalAxis2 = jNormal;
+            if (jt.useLimits)
+            {
+                s.mLimitsMin = std::min(jt.limitMin, 0.0f);
+                s.mLimitsMax = std::max(jt.limitMax, 0.0f);
+            }
+            if (jt.useSpring)
+            {
+                s.mLimitsSpringSettings.mMode = JPH::ESpringMode::FrequencyAndDamping;
+                s.mLimitsSpringSettings.mFrequency = std::max(0.0f, jt.springFrequency);
+                s.mLimitsSpringSettings.mDamping = std::max(0.0f, jt.springDamping);
+            }
+            if (jt.useMotor)
+            {
+                s.mMotorSettings.SetForceLimit(std::max(0.0f, jt.motorMaxForce));
+            }
+            rawConstraint = createWithBodies(s);
+            if (rawConstraint && jt.useMotor)
+            {
+                auto* slider = static_cast<JPH::SliderConstraint*>(rawConstraint);
+                slider->SetMotorState(JPH::EMotorState::Velocity);
+                slider->SetTargetVelocity(jt.motorTargetVelocity);
+            }
+            break;
+        }
+        case JointType::Distance:
+        {
+            JPH::DistanceConstraintSettings s;
+            s.mSpace = JPH::EConstraintSpace::WorldSpace;
+            s.mPoint1 = p1;
+            s.mPoint2 = p2;
+            if (jt.useLimits)
+            {
+                s.mMinDistance = std::max(0.0f, jt.limitMin);
+                s.mMaxDistance = std::max(s.mMinDistance, jt.limitMax);
+            }
+            if (jt.useSpring)
+            {
+                s.mLimitsSpringSettings.mMode = JPH::ESpringMode::FrequencyAndDamping;
+                s.mLimitsSpringSettings.mFrequency = std::max(0.0f, jt.springFrequency);
+                s.mLimitsSpringSettings.mDamping = std::max(0.0f, jt.springDamping);
+            }
+            rawConstraint = createWithBodies(s);
+            break;
+        }
+        case JointType::Cone:
+        {
+            JPH::ConeConstraintSettings s;
+            s.mSpace = JPH::EConstraintSpace::WorldSpace;
+            s.mPoint1 = p1;
+            s.mPoint2 = p2;
+            s.mTwistAxis1 = s.mTwistAxis2 = jAxis;
+            constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+            const float halfDeg = jt.useLimits ? std::max(0.0f, jt.limitMax) : 45.0f;
+            s.mHalfConeAngle = std::clamp(halfDeg * kDegToRad, 0.0f, JPH::JPH_PI);
+            rawConstraint = createWithBodies(s);
+            break;
+        }
+        }
+
+        if (!rawConstraint) return;
+        system.AddConstraint(rawConstraint);
+
+        JointEntry entry;
+        entry.objectId = object.id;
+        entry.connectedBodyId = jt.connectedBodyId;
+        entry.type = jt.type;
+        entry.breakForce = jt.breakForce;
+        entry.collideConnected = jt.collideConnected;
+        entry.constraint = rawConstraint;
+        joints[object.id] = std::move(entry);
+
+        if (!jt.collideConnected && jt.connectedBodyId != 0)
+        {
+            disabledCollisionPairs.insert(MakeBodyPairKey(object.id, jt.connectedBodyId));
+        }
+    }
+
     void ClearBodies()
     {
         ++buildGeneration;
+        ClearJoints();
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
         for (const auto& pair : bodies)
         {
@@ -492,18 +908,21 @@ struct PhysicsWorld::Impl
         pendingEvents.clear();
     }
 
-    void AddBodyForObject(const Scene& scene, const GameObject& object)
+    bool PrepareBodyForObject(const Scene& scene,
+                              const GameObject& object,
+                              BodyEntry& outEntry,
+                              JPH::EActivation& outActivation)
     {
         if (!scene.IsVisible(object.id))
         {
-            return;
+            return false;
         }
 
         const bool hasRb = object.rigidBody.has_value() && object.rigidBody->enabled;
         const bool hasCol = object.collider.has_value() && object.collider->enabled;
         if (!hasRb && !hasCol)
         {
-            return;
+            return false;
         }
 
         RigidBodyComponent rb;
@@ -540,7 +959,7 @@ struct PhysicsWorld::Impl
         if (shape == nullptr)
         {
             Debug::LogWarning(("PhysicsWorld: invalid shape for " + object.name).c_str());
-            return;
+            return false;
         }
         const glm::vec3 colliderCenter = (hasCol ? object.collider->center : glm::vec3(0.0f)) + meshBoundsCenter;
 
@@ -596,27 +1015,73 @@ struct PhysicsWorld::Impl
         }
 
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
-        const JPH::BodyID bodyId = bodyInterface.CreateAndAddBody(settings, activation);
-        if (bodyId.IsInvalid())
+        JPH::Body* created = bodyInterface.CreateBody(settings);
+        if (created == nullptr)
         {
             Debug::LogWarning(("PhysicsWorld: failed to create body for " + object.name).c_str());
-            return;
+            return false;
         }
 
-        BodyEntry entry;
-        entry.objectId = object.id;
-        entry.bodyId = bodyId;
-        entry.bodyType = rb.bodyType;
-        entry.worldScale = worldScale;
-        entry.colliderCenter = colliderCenter;
-        entry.layer = hasCol ? object.collider->layer : 0u;
-        entry.layerMask = hasCol ? object.collider->layerMask : 0xFFFFFFFFu;
-        entry.isTrigger = isTrigger;
-        entry.lastWorldPos = worldPos;
-        entry.lastWorldRot = worldRot;
+        outEntry = BodyEntry{};
+        outEntry.objectId = object.id;
+        outEntry.bodyId = created->GetID();
+        outEntry.bodyType = rb.bodyType;
+        outEntry.worldScale = worldScale;
+        outEntry.colliderCenter = colliderCenter;
+        outEntry.layer = hasCol ? object.collider->layer : 0u;
+        outEntry.layerMask = hasCol ? object.collider->layerMask : 0xFFFFFFFFu;
+        outEntry.isTrigger = isTrigger;
+        outEntry.lastWorldPos = worldPos;
+        outEntry.lastWorldRot = worldRot;
+        outActivation = activation;
+        return true;
+    }
 
-        bodies[object.id] = entry;
-        bodyIdToObjectId[bodyId.GetIndexAndSequenceNumber()] = object.id;
+    void AddBodiesBatched(const Scene& scene, const std::vector<const GameObject*>& targets)
+    {
+        if (targets.empty()) return;
+
+        std::vector<JPH::BodyID> staticBatch;
+        std::vector<JPH::BodyID> movingBatch;
+        staticBatch.reserve(targets.size());
+        movingBatch.reserve(targets.size());
+
+        for (const GameObject* obj : targets)
+        {
+            if (!obj) continue;
+            BodyEntry entry;
+            JPH::EActivation activation = JPH::EActivation::DontActivate;
+            if (!PrepareBodyForObject(scene, *obj, entry, activation))
+            {
+                continue;
+            }
+            if (activation == JPH::EActivation::Activate)
+            {
+                movingBatch.push_back(entry.bodyId);
+            }
+            else
+            {
+                staticBatch.push_back(entry.bodyId);
+            }
+            bodies[entry.objectId] = entry;
+            bodyIdToObjectId[entry.bodyId.GetIndexAndSequenceNumber()] = entry.objectId;
+        }
+
+        JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
+        if (!staticBatch.empty())
+        {
+            const JPH::BodyInterface::AddState state =
+                bodyInterface.AddBodiesPrepare(staticBatch.data(), static_cast<int>(staticBatch.size()));
+            bodyInterface.AddBodiesFinalize(
+                staticBatch.data(), static_cast<int>(staticBatch.size()), state, JPH::EActivation::DontActivate);
+        }
+        if (!movingBatch.empty())
+        {
+            const JPH::BodyInterface::AddState state =
+                bodyInterface.AddBodiesPrepare(movingBatch.data(), static_cast<int>(movingBatch.size()));
+            bodyInterface.AddBodiesFinalize(
+                movingBatch.data(), static_cast<int>(movingBatch.size()), state, JPH::EActivation::Activate);
+        }
     }
 
     void SyncSceneTopology(const Scene& scene)
@@ -638,6 +1103,21 @@ struct PhysicsWorld::Impl
         }
         for (std::size_t i = 0; i < toRemove.size(); i++)
         {
+            RemoveJointForObject(toRemove[i]);
+            // Also remove any joint whose connectedBodyId points to the removed body
+            std::vector<uint32_t> dependentJoints;
+            for (const auto& jp : joints)
+            {
+                if (jp.second.connectedBodyId == toRemove[i])
+                {
+                    dependentJoints.push_back(jp.first);
+                }
+            }
+            for (uint32_t depId : dependentJoints)
+            {
+                RemoveJointForObject(depId);
+            }
+
             const auto it = bodies.find(toRemove[i]);
             if (it != bodies.end())
             {
@@ -686,13 +1166,41 @@ struct PhysicsWorld::Impl
             }
         }
 
-        // Add bodies for newly instantiated objects during Play
+        // Add bodies for newly instantiated objects during Play (batched when multiple appear)
+        std::vector<const GameObject*> newlyAdded;
         for (std::size_t i = 0; i < scene.objects.size(); i++)
         {
             const GameObject& obj = scene.objects[i];
             if (bodies.find(obj.id) == bodies.end())
             {
-                AddBodyForObject(scene, obj);
+                newlyAdded.push_back(&obj);
+            }
+        }
+        if (!newlyAdded.empty())
+        {
+            AddBodiesBatched(scene, newlyAdded);
+        }
+
+        // Sync joints for objects whose joint component was added or removed during Play
+        std::vector<uint32_t> staleJoints;
+        for (const auto& jp : joints)
+        {
+            const GameObject* obj = scene.Find(jp.first);
+            if (!obj || !obj->joint.has_value() || !obj->joint->enabled || !scene.IsVisible(obj->id))
+            {
+                staleJoints.push_back(jp.first);
+            }
+        }
+        for (uint32_t id : staleJoints)
+        {
+            RemoveJointForObject(id);
+        }
+        for (std::size_t i = 0; i < scene.objects.size(); i++)
+        {
+            const GameObject& obj = scene.objects[i];
+            if (obj.joint.has_value() && obj.joint->enabled && joints.find(obj.id) == joints.end())
+            {
+                AddJointForObject(scene, obj);
             }
         }
     }
@@ -724,12 +1232,38 @@ void PhysicsWorld::BuildFromScene(const Scene& scene, const std::filesystem::pat
     impl->ClearBodies();
     impl->assetRoot = assetRoot;
 
+    std::vector<const GameObject*> targets;
+    targets.reserve(scene.objects.size());
     for (std::size_t i = 0; i < scene.objects.size(); i++)
     {
-        impl->AddBodyForObject(scene, scene.objects[i]);
+        targets.push_back(&scene.objects[i]);
+    }
+    impl->AddBodiesBatched(scene, targets);
+
+    for (std::size_t i = 0; i < scene.objects.size(); i++)
+    {
+        if (scene.objects[i].joint.has_value() && scene.objects[i].joint->enabled)
+        {
+            impl->AddJointForObject(scene, scene.objects[i]);
+        }
     }
 
     impl->system.OptimizeBroadPhase();
+}
+
+void PhysicsWorld::SetSingleThreaded(bool singleThreaded)
+{
+    impl->jobSystem.SetSingleThreaded(singleThreaded);
+}
+
+bool PhysicsWorld::IsSingleThreaded() const
+{
+    return impl->jobSystem.IsSingleThreaded();
+}
+
+int PhysicsWorld::GetMaxConcurrency() const
+{
+    return impl->jobSystem.GetMaxConcurrency();
 }
 
 void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner)
@@ -803,6 +1337,51 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     // Step Jolt simulation by fixedDeltaTime
     impl->system.Update(fixedDeltaTime, 1, &impl->tempAllocator, &impl->jobSystem);
 
+    // Check breakable joints (applied constraint force = |lambdaPosition| / fixedDeltaTime)
+    std::vector<JointBreakEvent> brokenJoints;
+    for (auto& jp : impl->joints)
+    {
+        JointEntry& je = jp.second;
+        if (je.broken || je.breakForce <= 0.0f || je.constraint == nullptr) continue;
+
+        float impulseMag = 0.0f;
+        switch (je.type)
+        {
+        case JointType::Fixed:
+            impulseMag = static_cast<const JPH::FixedConstraint*>(je.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+            break;
+        case JointType::Hinge:
+            impulseMag = static_cast<const JPH::HingeConstraint*>(je.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+            break;
+        case JointType::Slider:
+        {
+            const auto* sc = static_cast<const JPH::SliderConstraint*>(je.constraint.GetPtr());
+            const auto lam = sc->GetTotalLambdaPosition();
+            const float lim = sc->GetTotalLambdaPositionLimits();
+            impulseMag = std::sqrt(lam[0] * lam[0] + lam[1] * lam[1] + lim * lim);
+            break;
+        }
+        case JointType::Distance:
+            impulseMag = std::fabs(static_cast<const JPH::DistanceConstraint*>(je.constraint.GetPtr())->GetTotalLambdaPosition());
+            break;
+        case JointType::Cone:
+            impulseMag = static_cast<const JPH::ConeConstraint*>(je.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+            break;
+        }
+        const float appliedForce = impulseMag / fixedDeltaTime;
+        if (appliedForce > je.breakForce)
+        {
+            je.broken = true;
+            impl->system.RemoveConstraint(je.constraint);
+            je.constraint = nullptr;
+            if (!je.collideConnected && je.connectedBodyId != 0)
+            {
+                impl->disabledCollisionPairs.erase(MakeBodyPairKey(je.objectId, je.connectedBodyId));
+            }
+            brokenJoints.push_back({ je.objectId, je.connectedBodyId, appliedForce });
+        }
+    }
+
     // Sync Dynamic and Kinematic body transforms back to the Scene
     for (auto& pair : impl->bodies)
     {
@@ -843,7 +1422,7 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
     }
 
     ScriptRunner* activeRunner = (runner != nullptr) ? runner : ScriptRunner::Active();
-    if (activeRunner != nullptr && !events.empty())
+    if (activeRunner != nullptr && (!events.empty() || !brokenJoints.empty()))
     {
         struct ScopedPhysicsScriptRunner {
             ScriptRunner* prev;
@@ -856,7 +1435,7 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
         const uint64_t stepBuildGen = impl->buildGeneration;
         const uint64_t stepRunnerGen = activeRunner->Generation();
 
-        auto notify = [&](uint32_t targetId, uint32_t otherId, ContactEventKind kind) -> bool {
+        auto notify = [&](uint32_t targetId, uint32_t otherId, const ContactEvent& ev, bool isFirstBody) -> bool {
             if (impl->buildGeneration != stepBuildGen || activeRunner->Generation() != stepRunnerGen)
             {
                 return false;
@@ -865,6 +1444,30 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
             {
                 return true;
             }
+            CollisionContact contact{};
+            contact.otherObjectId = otherId;
+            contact.point = ev.point;
+            // Jolt mWorldSpaceNormal points from body1 -> body2; surface normal acting on body1 is -normalAB.
+            contact.normal = isFirstBody ? (ev.normalAB * -1.0f) : ev.normalAB;
+            contact.penetrationDepth = ev.penetrationDepth;
+            contact.impulse = ev.impulse;
+            contact.relativeVelocity = isFirstBody ? ev.relativeVelocityAB : (ev.relativeVelocityAB * -1.0f);
+            contact.isTrigger = ev.isTrigger;
+
+            struct ScopedCurrentCollision {
+                bool prevHas;
+                CollisionContact prevVal;
+                explicit ScopedCurrentCollision(const CollisionContact& c)
+                    : prevHas(g_hasCurrentCollision), prevVal(g_currentCollision) {
+                    g_hasCurrentCollision = true;
+                    g_currentCollision = c;
+                }
+                ~ScopedCurrentCollision() {
+                    g_hasCurrentCollision = prevHas;
+                    g_currentCollision = prevVal;
+                }
+            } collisionScope(contact);
+
             const std::vector<Component*> comps = activeRunner->GetComponents(targetId);
             const ScriptGameObject otherHandle(scene, otherId);
             for (std::size_t c = 0; c < comps.size(); c++)
@@ -875,14 +1478,29 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
                 }
                 Component* comp = comps[c];
                 if (comp == nullptr || !comp->IsEnabled()) continue;
-                switch (kind)
+                switch (ev.kind)
                 {
-                case ContactEventKind::CollisionEnter: comp->OnCollisionEnter(otherHandle); break;
-                case ContactEventKind::CollisionStay:  comp->OnCollisionStay(otherHandle);  break;
-                case ContactEventKind::CollisionExit:  comp->OnCollisionExit(otherHandle);  break;
-                case ContactEventKind::TriggerEnter:   comp->OnTriggerEnter(otherHandle);   break;
-                case ContactEventKind::TriggerStay:    comp->OnTriggerStay(otherHandle);    break;
-                case ContactEventKind::TriggerExit:    comp->OnTriggerExit(otherHandle);    break;
+                case ContactEventKind::CollisionEnter:
+                    comp->OnCollisionEnter(otherHandle);
+                    comp->OnEvent("Physics.CollisionEnter", &contact);
+                    break;
+                case ContactEventKind::CollisionStay:
+                    comp->OnCollisionStay(otherHandle);
+                    comp->OnEvent("Physics.CollisionStay", &contact);
+                    break;
+                case ContactEventKind::CollisionExit:
+                    comp->OnCollisionExit(otherHandle);
+                    comp->OnEvent("Physics.CollisionExit", &contact);
+                    break;
+                case ContactEventKind::TriggerEnter:
+                    comp->OnTriggerEnter(otherHandle);
+                    break;
+                case ContactEventKind::TriggerStay:
+                    comp->OnTriggerStay(otherHandle);
+                    break;
+                case ContactEventKind::TriggerExit:
+                    comp->OnTriggerExit(otherHandle);
+                    break;
                 }
             }
             return impl->buildGeneration == stepBuildGen && activeRunner->Generation() == stepRunnerGen;
@@ -890,8 +1508,21 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
 
         for (std::size_t i = 0; i < events.size(); i++)
         {
-            if (!notify(events[i].objectA, events[i].objectB, events[i].kind)) break;
-            if (!notify(events[i].objectB, events[i].objectA, events[i].kind)) break;
+            if (!notify(events[i].objectA, events[i].objectB, events[i], true)) break;
+            if (!notify(events[i].objectB, events[i].objectA, events[i], false)) break;
+        }
+
+        for (const JointBreakEvent& jb : brokenJoints)
+        {
+            if (impl->buildGeneration != stepBuildGen || activeRunner->Generation() != stepRunnerGen) break;
+            const std::vector<Component*> comps = activeRunner->GetComponents(jb.objectId);
+            for (Component* comp : comps)
+            {
+                if (comp && comp->IsEnabled())
+                {
+                    comp->OnEvent("Physics.JointBreak", &jb);
+                }
+            }
         }
     }
 
@@ -912,6 +1543,59 @@ Vector3 PhysicsWorld::GetGravity() const
 std::size_t PhysicsWorld::BodyCount() const
 {
     return impl->bodies.size();
+}
+
+std::size_t PhysicsWorld::JointCount() const
+{
+    std::size_t active = 0;
+    for (const auto& jp : impl->joints)
+    {
+        if (!jp.second.broken && jp.second.constraint != nullptr) ++active;
+    }
+    return active;
+}
+
+void PhysicsWorld::BreakJoint(uint32_t objectId)
+{
+    const auto it = impl->joints.find(objectId);
+    if (it == impl->joints.end() || it->second.broken) return;
+    if (it->second.constraint != nullptr)
+    {
+        impl->system.RemoveConstraint(it->second.constraint);
+        it->second.constraint = nullptr;
+    }
+    if (!it->second.collideConnected && it->second.connectedBodyId != 0)
+    {
+        impl->disabledCollisionPairs.erase(MakeBodyPairKey(objectId, it->second.connectedBodyId));
+    }
+    it->second.broken = true;
+}
+
+void PhysicsWorld::SetJointMotor(uint32_t objectId, bool enabled, float targetVelocity, float maxForce)
+{
+    const auto it = impl->joints.find(objectId);
+    if (it == impl->joints.end() || it->second.broken || it->second.constraint == nullptr) return;
+
+    if (it->second.type == JointType::Hinge)
+    {
+        auto* hinge = static_cast<JPH::HingeConstraint*>(it->second.constraint.GetPtr());
+        hinge->GetMotorSettings().SetTorqueLimit(std::max(0.0f, maxForce));
+        hinge->SetMotorState(enabled ? JPH::EMotorState::Velocity : JPH::EMotorState::Off);
+        hinge->SetTargetAngularVelocity(targetVelocity);
+    }
+    else if (it->second.type == JointType::Slider)
+    {
+        auto* slider = static_cast<JPH::SliderConstraint*>(it->second.constraint.GetPtr());
+        slider->GetMotorSettings().SetForceLimit(std::max(0.0f, maxForce));
+        slider->SetMotorState(enabled ? JPH::EMotorState::Velocity : JPH::EMotorState::Off);
+        slider->SetTargetVelocity(targetVelocity);
+    }
+
+    const auto bodyIt = impl->bodies.find(objectId);
+    if (bodyIt != impl->bodies.end())
+    {
+        impl->system.GetBodyInterface().ActivateBody(bodyIt->second.bodyId);
+    }
 }
 
 void PhysicsWorld::QueueAddForce(uint32_t objectId, const Vector3& force)
@@ -1016,6 +1700,256 @@ bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, floa
     return true;
 }
 
+namespace {
+
+class LayerAndTriggerBodyFilter final : public JPH::BodyFilter
+{
+public:
+    LayerAndTriggerBodyFilter(const std::unordered_map<uint32_t, uint32_t>& idMap,
+                              const std::unordered_map<uint32_t, BodyEntry>& bodiesMap,
+                              std::uint32_t mask,
+                              bool skipTriggers)
+        : bodyIdToObjectId(idMap), bodies(bodiesMap), layerMask(mask), ignoreTriggers(skipTriggers) {}
+
+    bool ShouldCollide(const JPH::BodyID& inBodyID) const override
+    {
+        const auto idIt = bodyIdToObjectId.find(inBodyID.GetIndexAndSequenceNumber());
+        if (idIt == bodyIdToObjectId.end()) return false;
+        const auto bodyIt = bodies.find(idIt->second);
+        if (bodyIt == bodies.end()) return false;
+        if (ignoreTriggers && bodyIt->second.isTrigger) return false;
+        return (layerMask & (1u << bodyIt->second.layer)) != 0u;
+    }
+
+private:
+    const std::unordered_map<uint32_t, uint32_t>& bodyIdToObjectId;
+    const std::unordered_map<uint32_t, BodyEntry>& bodies;
+    std::uint32_t layerMask;
+    bool ignoreTriggers;
+};
+
+bool CastShapeClosest(const JPH::PhysicsSystem& system,
+                      const std::unordered_map<uint32_t, uint32_t>& idMap,
+                      const std::unordered_map<uint32_t, BodyEntry>& bodiesMap,
+                      const JPH::Shape* shape,
+                      const JPH::RMat44& startTransform,
+                      const Vector3& direction,
+                      float maxDistance,
+                      RaycastHit& outHit,
+                      std::uint32_t layerMask,
+                      bool ignoreTriggers)
+{
+    const float dirLen = direction.Magnitude();
+    if (!shape || !std::isfinite(dirLen) || dirLen <= 1e-5f || !std::isfinite(maxDistance) || maxDistance <= 0.0f)
+    {
+        return false;
+    }
+    const Vector3 dirNorm = direction * (1.0f / dirLen);
+    const JPH::Vec3 castVec(dirNorm.x * maxDistance, dirNorm.y * maxDistance, dirNorm.z * maxDistance);
+    const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
+        shape, JPH::Vec3::sReplicate(1.0f), startTransform, castVec);
+
+    JPH::ShapeCastSettings settings;
+    settings.mReturnDeepestPoint = true;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    const LayerAndTriggerBodyFilter filter(idMap, bodiesMap, layerMask, ignoreTriggers);
+    const JPH::RVec3 baseOffset = startTransform.GetTranslation();
+
+    system.GetNarrowPhaseQuery().CastShape(shapeCast, settings, baseOffset, collector, {}, {}, filter);
+    if (!collector.HadHit()) return false;
+
+    const JPH::ShapeCastResult& res = collector.mHit;
+    const JPH::RVec3 worldPoint = baseOffset + res.mContactPointOn2;
+    const JPH::Vec3 pen = res.mPenetrationAxis;
+    const float penLen = pen.Length();
+    const JPH::Vec3 normal = (penLen > 1e-6f) ? (-pen / penLen) : JPH::Vec3(0.0f, 1.0f, 0.0f);
+
+    outHit.distance = res.mFraction * maxDistance;
+    outHit.point = Vector3(static_cast<float>(worldPoint.GetX()),
+                           static_cast<float>(worldPoint.GetY()),
+                           static_cast<float>(worldPoint.GetZ()));
+    outHit.normal = Vector3(normal.GetX(), normal.GetY(), normal.GetZ());
+    outHit.objectId = 0;
+
+    const auto idIt = idMap.find(res.mBodyID2.GetIndexAndSequenceNumber());
+    if (idIt != idMap.end()) outHit.objectId = idIt->second;
+    return true;
+}
+
+std::size_t OverlapShapeNonAllocImpl(const JPH::PhysicsSystem& system,
+                                     const std::unordered_map<uint32_t, uint32_t>& idMap,
+                                     const std::unordered_map<uint32_t, BodyEntry>& bodiesMap,
+                                     const JPH::Shape* shape,
+                                     const JPH::RMat44& transform,
+                                     uint32_t* outObjectIds,
+                                     std::size_t maxResults,
+                                     std::uint32_t layerMask,
+                                     bool ignoreTriggers)
+{
+    if (!shape || !outObjectIds || maxResults == 0) return 0;
+
+    JPH::CollideShapeSettings settings;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    const LayerAndTriggerBodyFilter filter(idMap, bodiesMap, layerMask, ignoreTriggers);
+    const JPH::RVec3 baseOffset = transform.GetTranslation();
+
+    system.GetNarrowPhaseQuery().CollideShape(
+        shape, JPH::Vec3::sReplicate(1.0f), transform, settings, baseOffset, collector, {}, {}, filter);
+
+    std::size_t written = 0;
+    for (const JPH::CollideShapeResult& hit : collector.mHits)
+    {
+        const auto idIt = idMap.find(hit.mBodyID2.GetIndexAndSequenceNumber());
+        if (idIt == idMap.end()) continue;
+        const uint32_t objId = idIt->second;
+        bool duplicate = false;
+        for (std::size_t k = 0; k < written; ++k)
+        {
+            if (outObjectIds[k] == objId)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        outObjectIds[written++] = objId;
+        if (written >= maxResults) break;
+    }
+    return written;
+}
+
+} // namespace
+
+std::size_t PhysicsWorld::RaycastAllNonAlloc(const Vector3& origin, const Vector3& direction, float maxDistance,
+    RaycastHit* outHits, std::size_t maxHits, std::uint32_t layerMask, bool ignoreTriggers) const
+{
+    const float dirLen = direction.Magnitude();
+    if (!outHits || maxHits == 0 || !std::isfinite(dirLen) || dirLen <= 1e-5f || !std::isfinite(maxDistance) || maxDistance <= 0.0f)
+    {
+        return 0;
+    }
+    const Vector3 dirNorm = direction * (1.0f / dirLen);
+    const JPH::RVec3 jOrigin(origin.x, origin.y, origin.z);
+    const JPH::Vec3 jRayVec(dirNorm.x * maxDistance, dirNorm.y * maxDistance, dirNorm.z * maxDistance);
+    const JPH::RRayCast ray(jOrigin, jRayVec);
+
+    JPH::RayCastSettings raySettings;
+    JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
+    const LayerAndTriggerBodyFilter bodyFilter(impl->bodyIdToObjectId, impl->bodies, layerMask, ignoreTriggers);
+
+    impl->system.GetNarrowPhaseQuery().CastRay(ray, raySettings, collector, {}, {}, bodyFilter);
+    if (collector.mHits.empty()) return 0;
+
+    collector.Sort();
+    const std::size_t count = std::min<std::size_t>(maxHits, collector.mHits.size());
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const JPH::RayCastResult& h = collector.mHits[i];
+        const JPH::RVec3 hitPos = ray.GetPointOnRay(h.mFraction);
+        RaycastHit& out = outHits[i];
+        out.distance = h.mFraction * maxDistance;
+        out.point = Vector3(static_cast<float>(hitPos.GetX()),
+                            static_cast<float>(hitPos.GetY()),
+                            static_cast<float>(hitPos.GetZ()));
+        out.normal = Vector3(0.0f, 1.0f, 0.0f);
+        out.objectId = 0;
+
+        JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(), h.mBodyID);
+        if (lock.Succeeded())
+        {
+            const JPH::Body& body = lock.GetBody();
+            const JPH::Vec3 n = body.GetWorldSpaceSurfaceNormal(h.mSubShapeID2, hitPos);
+            out.normal = Vector3(n.GetX(), n.GetY(), n.GetZ());
+            out.objectId = static_cast<uint32_t>(body.GetUserData());
+        }
+    }
+    return count;
+}
+
+bool PhysicsWorld::SphereCast(const Vector3& origin, float radius, const Vector3& direction, float maxDistance,
+    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers) const
+{
+    if (!std::isfinite(radius) || radius <= 0.001f) return false;
+    const JPH::SphereShape shape(radius);
+    const JPH::RMat44 start = JPH::RMat44::sTranslation(JPH::RVec3(origin.x, origin.y, origin.z));
+    return CastShapeClosest(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
+                            start, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+bool PhysicsWorld::CapsuleCast(const Vector3& point1, const Vector3& point2, float radius,
+    const Vector3& direction, float maxDistance, RaycastHit& outHit,
+    std::uint32_t layerMask, bool ignoreTriggers) const
+{
+    if (!std::isfinite(radius) || radius <= 0.001f) return false;
+    const glm::vec3 p1(point1.x, point1.y, point1.z);
+    const glm::vec3 p2(point2.x, point2.y, point2.z);
+    const glm::vec3 seg = p2 - p1;
+    const float segLen = glm::length(seg);
+    const glm::vec3 mid = (p1 + p2) * 0.5f;
+    if (segLen < 1e-4f)
+    {
+        return SphereCast(Vector3(mid.x, mid.y, mid.z), radius, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+    }
+
+    const glm::vec3 up = seg / segLen;
+    glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
+    const float d = glm::dot(glm::vec3(0.0f, 1.0f, 0.0f), up);
+    if (d < -0.9999f)
+    {
+        rot = glm::angleAxis(3.14159265358979323846f, glm::vec3(1.0f, 0.0f, 0.0f));
+    }
+    else if (d < 0.9999f)
+    {
+        const glm::vec3 c = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), up);
+        rot = glm::normalize(glm::quat(1.0f + d, c.x, c.y, c.z));
+    }
+
+    const JPH::CapsuleShape shape(segLen * 0.5f, radius);
+    const JPH::RMat44 start = JPH::RMat44::sRotationTranslation(
+        JPH::Quat(rot.x, rot.y, rot.z, rot.w), JPH::RVec3(mid.x, mid.y, mid.z));
+    return CastShapeClosest(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
+                            start, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+bool PhysicsWorld::BoxCast(const Vector3& center, const Vector3& halfExtents, const Quaternion& orientation,
+    const Vector3& direction, float maxDistance, RaycastHit& outHit,
+    std::uint32_t layerMask, bool ignoreTriggers) const
+{
+    const float hx = std::max(0.005f, std::fabs(halfExtents.x));
+    const float hy = std::max(0.005f, std::fabs(halfExtents.y));
+    const float hz = std::max(0.005f, std::fabs(halfExtents.z));
+    const JPH::BoxShape shape(JPH::Vec3(hx, hy, hz), std::min({ hx, hy, hz, 0.05f }) * 0.5f);
+    const glm::quat q = glm::normalize(glm::quat(orientation.w, orientation.x, orientation.y, orientation.z));
+    const JPH::RMat44 start = JPH::RMat44::sRotationTranslation(
+        JPH::Quat(q.x, q.y, q.z, q.w), JPH::RVec3(center.x, center.y, center.z));
+    return CastShapeClosest(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
+                            start, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+std::size_t PhysicsWorld::OverlapSphereNonAlloc(const Vector3& center, float radius,
+    uint32_t* outObjectIds, std::size_t maxResults, std::uint32_t layerMask, bool ignoreTriggers) const
+{
+    if (!std::isfinite(radius) || radius <= 0.001f) return 0;
+    const JPH::SphereShape shape(radius);
+    const JPH::RMat44 xform = JPH::RMat44::sTranslation(JPH::RVec3(center.x, center.y, center.z));
+    return OverlapShapeNonAllocImpl(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
+                                    xform, outObjectIds, maxResults, layerMask, ignoreTriggers);
+}
+
+std::size_t PhysicsWorld::OverlapBoxNonAlloc(const Vector3& center, const Vector3& halfExtents, const Quaternion& orientation,
+    uint32_t* outObjectIds, std::size_t maxResults, std::uint32_t layerMask, bool ignoreTriggers) const
+{
+    const float hx = std::max(0.005f, std::fabs(halfExtents.x));
+    const float hy = std::max(0.005f, std::fabs(halfExtents.y));
+    const float hz = std::max(0.005f, std::fabs(halfExtents.z));
+    const JPH::BoxShape shape(JPH::Vec3(hx, hy, hz), std::min({ hx, hy, hz, 0.05f }) * 0.5f);
+    const glm::quat q = glm::normalize(glm::quat(orientation.w, orientation.x, orientation.y, orientation.z));
+    const JPH::RMat44 xform = JPH::RMat44::sRotationTranslation(
+        JPH::Quat(q.x, q.y, q.z, q.w), JPH::RVec3(center.x, center.y, center.z));
+    return OverlapShapeNonAllocImpl(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
+                                    xform, outObjectIds, maxResults, layerMask, ignoreTriggers);
+}
+
 // Static Physics gameplay API
 
 void Physics::SetActiveWorld(PhysicsWorld* world)
@@ -1078,9 +2012,78 @@ Vector3 Physics::GetGravity()
     return (g_activeWorld != nullptr) ? g_activeWorld->GetGravity() : Vector3(0.0f, -9.81f, 0.0f);
 }
 
+void Physics::BreakJoint(uint32_t objectId)
+{
+    if (g_activeWorld != nullptr)
+    {
+        g_activeWorld->BreakJoint(objectId);
+    }
+}
+
+void Physics::SetJointMotor(uint32_t objectId, bool enabled, float targetVelocity, float maxForce)
+{
+    if (g_activeWorld != nullptr)
+    {
+        g_activeWorld->SetJointMotor(objectId, enabled, targetVelocity, maxForce);
+    }
+}
+
+bool Physics::GetCurrentCollision(CollisionContact& outContact)
+{
+    if (!g_hasCurrentCollision) return false;
+    outContact = g_currentCollision;
+    return true;
+}
+
 bool Physics::Raycast(const Vector3& origin, const Vector3& direction, float maxDistance,
     RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers)
 {
     return g_activeWorld != nullptr
         && g_activeWorld->Raycast(origin, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+std::size_t Physics::RaycastAllNonAlloc(const Vector3& origin, const Vector3& direction, float maxDistance,
+    RaycastHit* outHits, std::size_t maxHits, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    return (g_activeWorld != nullptr)
+        ? g_activeWorld->RaycastAllNonAlloc(origin, direction, maxDistance, outHits, maxHits, layerMask, ignoreTriggers)
+        : 0u;
+}
+
+bool Physics::SphereCast(const Vector3& origin, float radius, const Vector3& direction, float maxDistance,
+    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    return g_activeWorld != nullptr
+        && g_activeWorld->SphereCast(origin, radius, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+bool Physics::CapsuleCast(const Vector3& point1, const Vector3& point2, float radius, const Vector3& direction, float maxDistance,
+    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    return g_activeWorld != nullptr
+        && g_activeWorld->CapsuleCast(point1, point2, radius, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+bool Physics::BoxCast(const Vector3& center, const Vector3& halfExtents, const Quaternion& orientation,
+    const Vector3& direction, float maxDistance, RaycastHit& outHit,
+    std::uint32_t layerMask, bool ignoreTriggers)
+{
+    return g_activeWorld != nullptr
+        && g_activeWorld->BoxCast(center, halfExtents, orientation, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+}
+
+std::size_t Physics::OverlapSphereNonAlloc(const Vector3& center, float radius,
+    uint32_t* outObjectIds, std::size_t maxResults, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    return (g_activeWorld != nullptr)
+        ? g_activeWorld->OverlapSphereNonAlloc(center, radius, outObjectIds, maxResults, layerMask, ignoreTriggers)
+        : 0u;
+}
+
+std::size_t Physics::OverlapBoxNonAlloc(const Vector3& center, const Vector3& halfExtents, const Quaternion& orientation,
+    uint32_t* outObjectIds, std::size_t maxResults, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    return (g_activeWorld != nullptr)
+        ? g_activeWorld->OverlapBoxNonAlloc(center, halfExtents, orientation, outObjectIds, maxResults, layerMask, ignoreTriggers)
+        : 0u;
 }

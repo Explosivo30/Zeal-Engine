@@ -341,6 +341,7 @@ private:
     void CameraInspector(GameObject& object);
     void ColliderInspector(GameObject& object);
     void RigidBodyInspector(GameObject& object);
+    void JointInspector(GameObject& object);
     void SkinnedMeshInspector(GameObject& object);
     void MaterialsInspector(GameObject& object);
     void AnimatorInspector(GameObject& object);

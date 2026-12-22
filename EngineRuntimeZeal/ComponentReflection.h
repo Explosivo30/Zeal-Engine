@@ -11,6 +11,7 @@ ENGINE_API void ReflectComponent(FieldVisual& fields, LightComponent& light);
 ENGINE_API void ReflectComponent(FieldVisual& fields, CameraComponent& camera);
 ENGINE_API void ReflectComponent(FieldVisual& fields, DecalComponent& decal);
 ENGINE_API void ReflectComponent(FieldVisual& fields, RigidBodyComponent& rb);
+ENGINE_API void ReflectComponent(FieldVisual& fields, JointComponent& joint);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ColliderComponent& collider);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps);
 ENGINE_API void ReflectComponent(FieldVisual& fields, PlayerComponent& player);
