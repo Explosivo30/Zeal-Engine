@@ -276,6 +276,10 @@ void PlayerApp::SetupActiveScene() {
     destructionWorld.PrepareScene(scene, *assets);
     Destruction::Bind(&destructionWorld);
 
+    clothWorld.Clear(assets.get());
+    clothWorld.PrepareScene(scene, *assets);
+    Cloth::Bind(&clothWorld);
+
     for (const GameObject& object : scene.objects) {
         if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
             object.animator && object.animator->enabled) {
@@ -395,6 +399,8 @@ void PlayerApp::TearDownRuntimeBindings() {
     Animator::Unbind();
     Destruction::Unbind();
     destructionWorld.Clear(assets.get());
+    Cloth::Unbind();
+    clothWorld.Clear(assets.get());
     audioEngine.StopAll();
     audioEngine.Shutdown();
     GameUI::Unbind();
@@ -809,6 +815,7 @@ void PlayerApp::TickSimulation(float dt) {
         while (physicsAccumulator >= fixedStep && steps < ZealConstants::Time::MaxStepsPerFrame) {
             destructionWorld.Step(scene, physicsWorld, *assets, fixedStep, &scriptRunner);
             physicsWorld.Step(scene, fixedStep, &scriptRunner);
+            clothWorld.Step(scene, *assets, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             ++steps;
         }

@@ -517,6 +517,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     if (object->rigidBody) RigidBodyInspector(*object);
     if (object->joint) JointInspector(*object);
     if (object->destructible) DestructibleInspector(*object);
+    if (object->cloth) ClothInspector(*object);
     if (object->player) PlayerInspector(*object);
 
     // Scripts
@@ -638,6 +639,15 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             ImGui::MenuItem(TR("Destructible (Voronoi)", "Destructible (Voronoi)"))) {
             object->destructible = DestructibleComponent{};
             commitObjectEdit("Add Destructible (Voronoi)");
+        }
+        if (!object->cloth && matches("Cloth Tela Ropa Bandera Tear Rasgar PBD Fisica") &&
+            ImGui::MenuItem(TR("Cloth (Multithreaded)", "Tela (Multihilo)"))) {
+            object->cloth = ClothComponent{};
+            if (object->mesh.empty() || object->mesh == "builtin:cube") {
+                object->mesh = "builtin:cloth_plane";
+            }
+            object->doubleSided = true;
+            commitObjectEdit("Add Cloth (Multithreaded)");
         }
         if (!object->camera && matches("Camera Camara") && ImGui::MenuItem(TR("Camera", "Cámara"))) {
             object->camera = CameraComponent{};

@@ -13,6 +13,7 @@ ENGINE_API void ReflectComponent(FieldVisual& fields, DecalComponent& decal);
 ENGINE_API void ReflectComponent(FieldVisual& fields, RigidBodyComponent& rb);
 ENGINE_API void ReflectComponent(FieldVisual& fields, JointComponent& joint);
 ENGINE_API void ReflectComponent(FieldVisual& fields, DestructibleComponent& destructible);
+ENGINE_API void ReflectComponent(FieldVisual& fields, ClothComponent& cloth);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ColliderComponent& collider);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps);
 ENGINE_API void ReflectComponent(FieldVisual& fields, PlayerComponent& player);

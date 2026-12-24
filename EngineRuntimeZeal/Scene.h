@@ -164,6 +164,54 @@ struct DestructibleComponent
     bool debrisCollideWithDebris = false; // False puts detached debris on a BroadPhase layer that skips debris-vs-debris collisions
 };
 
+enum class ClothPinningMethod : std::uint8_t
+{
+    None = 0,
+    TopVerticesByY = 1,
+    CustomIndices = 2
+};
+
+// Multithreaded PBD Cloth component (§13 / PR06) with Graph Coloring, stretching limiter, scene collisions & optional tearing.
+struct ClothComponent
+{
+    bool enabled = true;
+
+    // Procedural plane geometry when GameObject::mesh is empty or "builtin:cloth_plane"
+    int gridCols = 20;
+    int gridRows = 20;
+    glm::vec2 planeSize{ 2.0f, 2.0f };
+
+    // Simulation (matches TearableClothMeshJobs / ClothFabric properties)
+    float mass = 0.1f;
+    glm::vec3 gravity{ 0.0f, -9.81f, 0.0f };
+    float damping = 0.98f;            // Velocity retained over 0.02s
+    float stretchDamping = 0.25f;     // Relative stretch velocity removed over 0.02s (does not damp rigid motion)
+    int solverIterations = 10;
+    int substeps = 1;
+    float stiffnessFactor = 0.65f;    // PBD stretch correction per solver iteration
+    float maxStretchPercent = 25.0f;  // Hard geometric stretch limit (%)
+
+    // Wind
+    glm::vec3 wind{ 0.0f, 0.0f, 0.0f };
+    float windTurbulence = 0.35f;
+
+    // Pinning
+    ClothPinningMethod pinningType = ClothPinningMethod::TopVerticesByY;
+    float topVerticesPinPercentage = 0.05f;
+    std::vector<int> customFixedVertexIndices;
+
+    // Scene collisions (Sphere, Box OBB, Capsule)
+    bool collideWithScene = true;
+    float collisionOffset = 0.015f;
+    std::uint32_t collisionLayerMask = 0xFFFFFFFFu;
+
+    // Topological tearing
+    bool allowTearing = false;
+    float tearStretchRatio = 1.65f;
+    float minTearExtension = 0.10f;
+    int maxTears = -1; // -1 = unlimited, 0 = disabled, >0 = explicit split cap
+};
+
 struct SkinnedMeshRendererComponent
 {
     bool enabled = true;
@@ -233,6 +281,7 @@ struct GameObject {
     std::optional<RigidBodyComponent> rigidBody;
     std::optional<JointComponent> joint;
     std::optional<DestructibleComponent> destructible;
+    std::optional<ClothComponent> cloth;
     std::optional<SkinnedMeshRendererComponent> skinnedMesh;
     std::optional<AnimatorComponent> animator;
     std::optional<DecalComponent> decal;

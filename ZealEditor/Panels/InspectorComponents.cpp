@@ -186,6 +186,51 @@ void Editor::DestructibleInspector(GameObject& object) {
         [](GameObject&) {});
 }
 
+void Editor::ClothInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<ClothComponent>(
+        scene, object, &GameObject::cloth, "Cloth",
+        TR("Cloth (Multithreaded)", "Tela (Multihilo)"), RebelUI::Icon::Mesh,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.cloth) return;
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", TR("Fabric Presets", "Presets de Tejido"));
+            const float btnW = (ImGui::GetContentRegionAvail().x - 18.0f) * 0.25f;
+            auto applyPreset = [&](const char* name, float maxStretch, float stiffness, float sDamp, float damp) {
+                const std::string beforeJson = Scene::EncodeObjectJson(obj);
+                obj.cloth->maxStretchPercent = maxStretch;
+                obj.cloth->stiffnessFactor = stiffness;
+                obj.cloth->stretchDamping = sDamp;
+                obj.cloth->damping = damp;
+                const std::string afterJson = Scene::EncodeObjectJson(obj);
+                if (afterJson != beforeJson) {
+                    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                    deltas.push_back({ obj.id, beforeJson, afterJson });
+                    PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(std::string("Cloth Preset: ") + name, std::move(deltas)));
+                    SendObjectToCollab(obj.id);
+                }
+            };
+            if (RebelUI::Button(TR("Cotton", "Algodón"), { btnW, 22.0f }, RebelUI::Kind::Secondary))
+                applyPreset("Cotton", 12.0f, 0.85f, 0.40f, 0.98f);
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Silk", "Seda"), { btnW, 22.0f }, RebelUI::Kind::Secondary))
+                applyPreset("Silk", 18.0f, 0.65f, 0.15f, 0.99f);
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Canvas", "Lona"), { btnW, 22.0f }, RebelUI::Kind::Secondary))
+                applyPreset("Canvas", 6.0f, 0.95f, 0.55f, 0.96f);
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Elastic", "Elástico"), { btnW, 22.0f }, RebelUI::Kind::Secondary))
+                applyPreset("Elastic", 65.0f, 0.35f, 0.12f, 0.985f);
+        },
+        [](GameObject&) {});
+}
+
 void Editor::DecalInspector(GameObject& object) {
     using namespace ZealUI;
     DrawReflectedComponent<DecalComponent>(

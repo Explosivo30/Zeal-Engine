@@ -183,6 +183,12 @@ namespace Zeal::RHI
     {
         if (!handle || !data || bytes == 0 || offsetBytes + bytes > sizeBytes)
             return;
+        if (offsetBytes == 0 && bytes == sizeBytes && usage != BufferUsage::Static)
+        {
+            // Full-buffer orphan avoids GPU-in-flight CPU stalls on dynamic/stream VBOs.
+            glNamedBufferData(handle, static_cast<GLsizeiptr>(sizeBytes), data, ToGlUsage(usage));
+            return;
+        }
         glNamedBufferSubData(handle, static_cast<GLintptr>(offsetBytes), static_cast<GLsizeiptr>(bytes), data);
     }
 

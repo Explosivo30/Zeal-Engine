@@ -19,6 +19,7 @@
 #include "ToastManager.h"
 #include "Panels/BuildGameDialog.h"
 #include "Panels/EditorPanel.h"
+#include "../EngineRuntimeZeal/Cloth.h"
 #include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
@@ -210,6 +211,7 @@ private:
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
     DestructionWorld destructionWorld;
+    ClothWorld clothWorld;
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;
@@ -223,6 +225,7 @@ private:
     std::vector<std::unique_ptr<EditorPanel>> panels;
     EditorProfiler profiler;
     float lastSimCpuMs = 0.0f;
+    bool editorVsync = true;
     float vramPollTimer = 1.0f;
     VramStats cachedVramStats{};
     std::chrono::steady_clock::time_point lastFrameStartTime{};
@@ -346,6 +349,7 @@ private:
     void RigidBodyInspector(GameObject& object);
     void JointInspector(GameObject& object);
     void DestructibleInspector(GameObject& object);
+    void ClothInspector(GameObject& object);
     void SkinnedMeshInspector(GameObject& object);
     void MaterialsInspector(GameObject& object);
     void AnimatorInspector(GameObject& object);

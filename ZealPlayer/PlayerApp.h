@@ -9,6 +9,7 @@
 #include "../EngineRuntimeZeal/Localization.h"
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
 #include "../EngineRuntimeZeal/Particles.h"
+#include "../EngineRuntimeZeal/Cloth.h"
 #include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/PlatformServices.h"
@@ -108,6 +109,7 @@ private:
     ScriptRunner scriptRunner;
     PhysicsWorld physicsWorld;
     DestructionWorld destructionWorld;
+    ClothWorld clothWorld;
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;

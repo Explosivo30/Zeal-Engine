@@ -1436,6 +1436,8 @@ Editor::~Editor() {
     Animator::Unbind();
     Destruction::Unbind();
     destructionWorld.Clear(&assets);
+    Cloth::Unbind();
+    clothWorld.Clear(&assets);
     audioEngine.Shutdown();
     Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
@@ -2669,6 +2671,10 @@ void Editor::SetupPlaySceneObjects() {
     destructionWorld.PrepareScene(playScene, assets);
     Destruction::Bind(&destructionWorld);
 
+    clothWorld.Clear(&assets);
+    clothWorld.PrepareScene(playScene, assets);
+    Cloth::Bind(&clothWorld);
+
     for (const GameObject& object : playScene.objects) {
         if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
             object.animator && object.animator->enabled) {
@@ -2817,6 +2823,8 @@ void Editor::StopPlay() {
     Animator::Unbind();
     Destruction::Unbind();
     destructionWorld.Clear(&assets);
+    Cloth::Unbind();
+    clothWorld.Clear(&assets);
     audioEngine.StopAll();
     uiSystem.Clear();
     GameUI::Unbind();
@@ -2879,6 +2887,7 @@ void Editor::TickPlay(float dt) {
         while (physicsAccumulator >= fixedStep && steps < ZealConstants::Time::MaxStepsPerFrame) {
             destructionWorld.Step(playScene, physicsWorld, assets, fixedStep, &scriptRunner);
             physicsWorld.Step(playScene, fixedStep, &scriptRunner);
+            clothWorld.Step(playScene, assets, fixedStep, &scriptRunner);
             physicsAccumulator -= fixedStep;
             steps++;
         }

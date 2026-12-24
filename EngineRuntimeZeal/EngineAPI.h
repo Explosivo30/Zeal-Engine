@@ -6,10 +6,10 @@ namespace Zeal {
 
     // MAJOR MINOR PATCH
     inline constexpr int kEngineVersionMajor = 1;
-    inline constexpr int kEngineVersionMinor = 2;
+    inline constexpr int kEngineVersionMinor = 3;
     inline constexpr int kEngineVersionPatch = 0;
 
-    inline constexpr int kRuntimeApiVersion = 7;
+    inline constexpr int kRuntimeApiVersion = 8;
 }
 
 ENGINE_API const char* GetEngineVersionString();

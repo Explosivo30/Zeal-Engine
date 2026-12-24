@@ -422,6 +422,40 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.cloth)
+    {
+        const ClothComponent& cl = *o.cloth;
+        const char* pinStr = "topY";
+        if (cl.pinningType == ClothPinningMethod::None) pinStr = "none";
+        else if (cl.pinningType == ClothPinningMethod::CustomIndices) pinStr = "custom";
+        data["cloth"] = {
+            { "enabled", cl.enabled },
+            { "gridCols", cl.gridCols },
+            { "gridRows", cl.gridRows },
+            { "planeSize", { cl.planeSize.x, cl.planeSize.y } },
+            { "mass", cl.mass },
+            { "gravity", Vec(cl.gravity) },
+            { "damping", cl.damping },
+            { "stretchDamping", cl.stretchDamping },
+            { "solverIterations", cl.solverIterations },
+            { "substeps", cl.substeps },
+            { "stiffnessFactor", cl.stiffnessFactor },
+            { "maxStretchPercent", cl.maxStretchPercent },
+            { "wind", Vec(cl.wind) },
+            { "windTurbulence", cl.windTurbulence },
+            { "pinningType", pinStr },
+            { "topVerticesPinPercentage", cl.topVerticesPinPercentage },
+            { "customFixedVertexIndices", cl.customFixedVertexIndices },
+            { "collideWithScene", cl.collideWithScene },
+            { "collisionOffset", cl.collisionOffset },
+            { "collisionLayerMask", cl.collisionLayerMask },
+            { "allowTearing", cl.allowTearing },
+            { "tearStretchRatio", cl.tearStretchRatio },
+            { "minTearExtension", cl.minTearExtension },
+            { "maxTears", cl.maxTears }
+        };
+    }
+
     if (o.skinnedMesh)
     {
         const SkinnedMeshRendererComponent& sm = *o.skinnedMesh;
@@ -911,6 +945,47 @@ GameObject Decode(const Json& j)
         ds.inheritTimeScale = d.value("inheritTimeScale", true);
         ds.debrisCollideWithDebris = d.value("debrisCollideWithDebris", false);
         o.destructible = ds;
+    }
+
+    if (j.contains("cloth") && j.at("cloth").is_object())
+    {
+        const Json& d = j.at("cloth");
+        ClothComponent cl;
+        cl.enabled = d.value("enabled", true);
+        cl.gridCols = std::clamp(d.value("gridCols", 20), 2, 128);
+        cl.gridRows = std::clamp(d.value("gridRows", 20), 2, 128);
+        if (d.contains("planeSize") && d.at("planeSize").is_array() && d.at("planeSize").size() >= 2)
+        {
+            cl.planeSize.x = std::clamp(d.at("planeSize").at(0).get<float>(), 0.1f, 200.0f);
+            cl.planeSize.y = std::clamp(d.at("planeSize").at(1).get<float>(), 0.1f, 200.0f);
+        }
+        cl.mass = Number(d, "mass", cl.mass, 0.001f, 1000.0f);
+        if (d.contains("gravity")) cl.gravity = ReadVec(d.at("gravity"));
+        cl.damping = Number(d, "damping", cl.damping, 0.0f, 1.0f);
+        cl.stretchDamping = Number(d, "stretchDamping", cl.stretchDamping, 0.0f, 1.0f);
+        cl.solverIterations = std::clamp(d.value("solverIterations", 10), 1, 64);
+        cl.substeps = std::clamp(d.value("substeps", 1), 1, 8);
+        cl.stiffnessFactor = Number(d, "stiffnessFactor", cl.stiffnessFactor, 0.0f, 1.0f);
+        cl.maxStretchPercent = Number(d, "maxStretchPercent", cl.maxStretchPercent, 0.0f, 300.0f);
+        if (d.contains("wind")) cl.wind = ReadVec(d.at("wind"));
+        cl.windTurbulence = Number(d, "windTurbulence", cl.windTurbulence, 0.0f, 5.0f);
+        const std::string pinStr = d.value("pinningType", std::string("topY"));
+        if (pinStr == "none") cl.pinningType = ClothPinningMethod::None;
+        else if (pinStr == "custom") cl.pinningType = ClothPinningMethod::CustomIndices;
+        else cl.pinningType = ClothPinningMethod::TopVerticesByY;
+        cl.topVerticesPinPercentage = Number(d, "topVerticesPinPercentage", cl.topVerticesPinPercentage, 0.0f, 1.0f);
+        if (d.contains("customFixedVertexIndices") && d.at("customFixedVertexIndices").is_array())
+        {
+            cl.customFixedVertexIndices = d.at("customFixedVertexIndices").get<std::vector<int>>();
+        }
+        cl.collideWithScene = d.value("collideWithScene", true);
+        cl.collisionOffset = Number(d, "collisionOffset", cl.collisionOffset, 0.0f, 2.0f);
+        cl.collisionLayerMask = d.value("collisionLayerMask", 0xFFFFFFFFu);
+        cl.allowTearing = d.value("allowTearing", false);
+        cl.tearStretchRatio = Number(d, "tearStretchRatio", cl.tearStretchRatio, 1.01f, 10.0f);
+        cl.minTearExtension = Number(d, "minTearExtension", cl.minTearExtension, 0.0f, 10.0f);
+        cl.maxTears = std::clamp(d.value("maxTears", -1), -1, 10000);
+        o.cloth = cl;
     }
 
     if (j.contains("skinnedMesh"))

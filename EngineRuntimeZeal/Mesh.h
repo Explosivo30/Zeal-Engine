@@ -96,6 +96,12 @@ public:
     const glm::vec3& BoundsMax() const { return boundsMax; }
     const glm::vec3& BoundsCenter() const { return boundsCenter; }
     float BoundsRadius() const { return boundsRadius; }
+    void SetBounds(const glm::vec3& minB, const glm::vec3& maxB) {
+        boundsMin = minB;
+        boundsMax = maxB;
+        boundsCenter = (minB + maxB) * 0.5f;
+        boundsRadius = std::max(glm::length(maxB - boundsCenter), 0.001f);
+    }
 
 private:
     std::uint32_t vao = 0;

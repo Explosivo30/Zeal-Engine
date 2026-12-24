@@ -269,7 +269,7 @@ const Model& AssetManager::GetModel(const std::string& key) {
 
 const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
 {
-    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key.rfind("runtime:", 0) == 0);
+    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key == "builtin:cloth_plane" || key.rfind("runtime:", 0) == 0);
     const std::string resolved = isBuiltinOrRuntime ? key : ResolveKey(key);
     if (resolved.empty())
         return nullptr;
@@ -290,6 +290,53 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
             {
                 loaded = BuildMeshAssetFromVertices(Cube(), "Cube");
             }
+            else if (resolved == "builtin:cloth_plane")
+            {
+                // Default 2x2m subdivided cloth preview plane in XY (local Y top = +1, bottom = -1)
+                constexpr int kCols = 16;
+                constexpr int kRows = 16;
+                constexpr float kW = 2.0f;
+                constexpr float kH = 2.0f;
+                loaded.vertices.reserve(static_cast<std::size_t>((kCols + 1) * (kRows + 1)));
+                loaded.indices.reserve(static_cast<std::size_t>(kCols * kRows * 6));
+                for (int r = 0; r <= kRows; ++r)
+                {
+                    const float v = static_cast<float>(r) / static_cast<float>(kRows);
+                    for (int c = 0; c <= kCols; ++c)
+                    {
+                        const float u = static_cast<float>(c) / static_cast<float>(kCols);
+                        MeshVertex mv{};
+                        mv.position = glm::vec3((u - 0.5f) * kW, (v - 0.5f) * kH, 0.0f);
+                        mv.uv = glm::vec2(u, v);
+                        mv.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                        mv.tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                        loaded.vertices.push_back(mv);
+                    }
+                }
+                for (int r = 0; r < kRows; ++r)
+                {
+                    for (int c = 0; c < kCols; ++c)
+                    {
+                        const std::uint32_t i0 = static_cast<std::uint32_t>(r * (kCols + 1) + c);
+                        const std::uint32_t i1 = i0 + 1;
+                        const std::uint32_t i2 = i0 + static_cast<std::uint32_t>(kCols + 1);
+                        const std::uint32_t i3 = i2 + 1;
+                        loaded.indices.push_back(i0); loaded.indices.push_back(i1); loaded.indices.push_back(i3);
+                        loaded.indices.push_back(i0); loaded.indices.push_back(i3); loaded.indices.push_back(i2);
+                    }
+                }
+                loaded.materialNames = { "Cloth" };
+                SubMesh sub{};
+                sub.name = "Cloth";
+                sub.indexOffset = 0;
+                sub.indexCount = static_cast<std::uint32_t>(loaded.indices.size());
+                sub.baseVertex = 0;
+                sub.materialSlot = 0;
+                MeshLod lod0{};
+                lod0.submeshes.push_back(std::move(sub));
+                loaded.lods.push_back(std::move(lod0));
+                ComputeMeshBounds(loaded);
+            }
             else
             {
                 const std::filesystem::path fullPath = Path(resolved);
@@ -301,7 +348,10 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
             }
 
             std::unique_ptr<MeshAsset> asset = std::make_unique<MeshAsset>(std::move(loaded));
-            GenerateMeshLods(*asset);
+            if (resolved != "builtin:cloth_plane")
+            {
+                GenerateMeshLods(*asset);
+            }
             const MeshAsset* ptr = asset.get();
             meshAssets.emplace(resolved, std::move(asset));
             return ptr;
@@ -317,7 +367,7 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
 
 const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
 {
-    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key.rfind("runtime:", 0) == 0);
+    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key == "builtin:cloth_plane" || key.rfind("runtime:", 0) == 0);
     const std::string resolved = isBuiltinOrRuntime ? key : ResolveKey(key);
     if (resolved.empty())
         return nullptr;
@@ -333,7 +383,8 @@ const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
     try
     {
         std::unique_ptr<GpuMesh> gpu = std::make_unique<GpuMesh>();
-        gpu->Upload(*asset, false);
+        const bool isDynamic = (dynamicRuntimeMeshes.count(resolved) > 0);
+        gpu->Upload(*asset, isDynamic);
         const GpuMesh* ptr = gpu.get();
         gpuMeshes.emplace(resolved, std::move(gpu));
         return ptr;
@@ -346,14 +397,48 @@ const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
     }
 }
 
-void AssetManager::RegisterRuntimeMesh(const std::string& key, MeshAsset asset)
+void AssetManager::RegisterRuntimeMesh(const std::string& key, MeshAsset asset, bool dynamic)
 {
     if (key.empty()) return;
     fractureHulls.erase(key);
     runtimeChunkSlices.erase(key);
     gpuMeshes.erase(key);
     failedGpuMeshes.erase(key);
+    if (dynamic) dynamicRuntimeMeshes.insert(key);
+    else dynamicRuntimeMeshes.erase(key);
     meshAssets[key] = std::make_unique<MeshAsset>(std::move(asset));
+}
+
+void AssetManager::UpdateRuntimeMeshVertices(const std::string& key,
+                                             const std::vector<MeshVertex>& vertices,
+                                             const glm::vec3& boundsMin,
+                                             const glm::vec3& boundsMax)
+{
+    if (key.empty() || vertices.empty()) return;
+    const auto assetIt = meshAssets.find(key);
+    if (assetIt == meshAssets.end() || !assetIt->second) return;
+
+    MeshAsset& asset = *assetIt->second;
+    asset.boundsMin = boundsMin;
+    asset.boundsMax = boundsMax;
+    asset.boundsCenter = (boundsMin + boundsMax) * 0.5f;
+    asset.boundsRadius = std::max(glm::length(boundsMax - asset.boundsCenter), 0.001f);
+
+    const auto gpuIt = gpuMeshes.find(key);
+    if (gpuIt != gpuMeshes.end() && gpuIt->second && gpuIt->second->Valid())
+    {
+        if (gpuIt->second->VertexCount() == vertices.size() && gpuIt->second->IsDynamic())
+        {
+            // Fast GPU path: upload directly into the dynamic VBO without a redundant CPU vertex copy.
+            gpuIt->second->UpdateVertices(vertices.data(), vertices.size(), 0);
+            gpuIt->second->SetBounds(boundsMin, boundsMax);
+            return;
+        }
+        gpuMeshes.erase(gpuIt);
+    }
+
+    // Headless / first-upload fallback keeps CPU MeshAsset vertices synchronized.
+    asset.vertices = vertices;
 }
 
 void AssetManager::RegisterFractureMesh(const std::string& key, const MeshAsset& mesh, const std::vector<glm::vec3>& points)
@@ -392,6 +477,7 @@ void AssetManager::UnregisterRuntimeMesh(const std::string& key)
     if (key.empty()) return;
     fractureHulls.erase(key);
     runtimeChunkSlices.erase(key);
+    dynamicRuntimeMeshes.erase(key);
     gpuMeshes.erase(key);
     meshAssets.erase(key);
     failedGpuMeshes.erase(key);

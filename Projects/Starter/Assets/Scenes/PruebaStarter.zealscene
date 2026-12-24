@@ -9,18 +9,21 @@
     "sun": 0,
     "sunVisual": 0
   },
+  "destruction": {
+    "maxActiveDebris": 512
+  },
   "editorView": {
     "camera": {
       "far": 1000.0,
       "fov": 55.0,
       "near": 0.05000000074505806,
-      "pitch": -4.339733600616455,
+      "pitch": -12.339728355407715,
       "position": [
-        -1.4098178148269653,
-        0.924888014793396,
-        5.62005090713501
+        3.817669153213501,
+        1.5609019994735718,
+        6.144367694854736
       ],
-      "yaw": -103.9376449584961
+      "yaw": -151.13758850097656
     },
     "highlightSelection": true,
     "showGrid": true,
@@ -39,6 +42,26 @@
       0.4175282418727875,
       0.8745519518852234
     ],
+    "fog": {
+      "baseHeight": 0.0,
+      "color": [
+        0.6000000238418579,
+        0.699999988079071,
+        0.8399999737739563
+      ],
+      "density": 0.014000000432133675,
+      "enabled": false,
+      "heightFalloff": 0.07999999821186066,
+      "maxOpacity": 0.9200000166893005,
+      "skyFogBlend": 0.6499999761581421,
+      "startDistance": 12.0,
+      "sunScatterColor": [
+        1.0,
+        0.8799999952316284,
+        0.6800000071525574
+      ],
+      "sunScatterIntensity": 0.44999998807907104
+    },
     "mode": "editor",
     "position": [
       0.0,
@@ -56,6 +79,11 @@
           0.0
         ],
         "enabled": true,
+        "height": 2.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
         "size": [
           1.0,
           1.0,
@@ -73,6 +101,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 1,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Suelo",
@@ -109,6 +139,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 2,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Muro norte",
@@ -145,6 +177,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 3,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Muro oeste",
@@ -181,6 +215,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 4,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Plataforma",
@@ -217,6 +253,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 5,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Caja naranja",
@@ -273,6 +311,26 @@
     },
     {
       "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 2.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
       "color": [
         0.14000000059604645,
         0.5,
@@ -282,6 +340,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 6,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Caja azul",
@@ -321,6 +381,8 @@
       "doubleSided": true,
       "emission": 0.0,
       "id": 7,
+      "includeInNavMesh": true,
+      "materials": [],
       "mesh": "builtin:cube",
       "meshVisible": true,
       "name": "Caja apilada",
@@ -342,6 +404,103 @@
           0.8999999761581421,
           0.8999999761581421,
           0.8999999761581421
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "cloth": {
+        "allowTearing": true,
+        "collideWithScene": true,
+        "collisionLayerMask": 4294967295,
+        "collisionOffset": 0.014999999664723873,
+        "customFixedVertexIndices": [],
+        "damping": 0.9800000190734863,
+        "enabled": true,
+        "gravity": [
+          0.0,
+          -9.8100004196167,
+          0.0
+        ],
+        "gridCols": 20,
+        "gridRows": 20,
+        "mass": 0.10000000149011612,
+        "maxStretchPercent": 12.0,
+        "maxTears": -1,
+        "minTearExtension": 0.10000000149011612,
+        "pinningType": "topY",
+        "planeSize": [
+          2.0,
+          2.0
+        ],
+        "solverIterations": 10,
+        "stiffnessFactor": 0.8500000238418579,
+        "stretchDamping": 0.4000000059604645,
+        "substeps": 1,
+        "tearStretchRatio": 1.649999976158142,
+        "topVerticesPinPercentage": 0.05000000074505806,
+        "wind": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "windTurbulence": 0.3499999940395355
+      },
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 2.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "mesh",
+        "useMeshBounds": true
+      },
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 10,
+      "includeInNavMesh": true,
+      "materials": [
+        ""
+      ],
+      "mesh": "Assets/Models/Women's Pleats Skirt OBJ.obj",
+      "meshVisible": true,
+      "name": "Women's Pleats Skirt OBJ",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -1.6570897102355957,
+          -2.4988369941711426,
+          4.42656946182251
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          0.04057606682181358,
+          0.04057606682181358,
+          0.04057606682181358
         ]
       },
       "visible": true

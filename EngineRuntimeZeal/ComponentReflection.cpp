@@ -200,6 +200,50 @@ void ReflectComponent(FieldVisual& fields, DestructibleComponent& ds) {
     fields.String("bakedAsset", "Baked (.zealfracture)", ds.bakedAsset);
 }
 
+void ReflectComponent(FieldVisual& fields, ClothComponent& cl) {
+    fields.Header("Geometry (when using builtin:cloth_plane)");
+    fields.IntRange("gridCols", "Grid Columns", cl.gridCols, 2, 128);
+    fields.IntRange("gridRows", "Grid Rows", cl.gridRows, 2, 128);
+    Vector2 pSize(cl.planeSize.x, cl.planeSize.y);
+    fields.Vector2Field("planeSize", "Plane Size (m)", pSize);
+    cl.planeSize = { std::clamp(pSize.x, 0.1f, 200.0f), std::clamp(pSize.y, 0.1f, 200.0f) };
+
+    fields.Header("Simulation");
+    fields.FloatRange("mass", "Mass", cl.mass, 0.001f, 100.0f);
+    Vector3 grav(cl.gravity.x, cl.gravity.y, cl.gravity.z);
+    fields.Vector3Field("gravity", "Gravity", grav);
+    cl.gravity = { grav.x, grav.y, grav.z };
+    fields.FloatRange("damping", "Damping", cl.damping, 0.0f, 1.0f);
+    fields.FloatRange("stretchDamping", "Stretch Damping", cl.stretchDamping, 0.0f, 1.0f);
+    fields.IntRange("solverIterations", "Solver Iterations", cl.solverIterations, 1, 64);
+    fields.IntRange("substeps", "Substeps", cl.substeps, 1, 8);
+    fields.FloatRange("stiffnessFactor", "Stiffness", cl.stiffnessFactor, 0.0f, 1.0f);
+    fields.FloatRange("maxStretchPercent", "Max Stretch (%)", cl.maxStretchPercent, 0.0f, 300.0f);
+
+    fields.Header("Wind");
+    Vector3 w(cl.wind.x, cl.wind.y, cl.wind.z);
+    fields.Vector3Field("wind", "Wind Velocity", w);
+    cl.wind = { w.x, w.y, w.z };
+    fields.FloatRange("windTurbulence", "Turbulence", cl.windTurbulence, 0.0f, 5.0f);
+
+    fields.Header("Pinning");
+    static const char* kPinOptions[] = { "None", "Top Vertices (Y)", "Custom Indices" };
+    int pinIdx = static_cast<int>(cl.pinningType);
+    fields.EnumField("pinningType", "Pinning Mode", pinIdx, kPinOptions, 3);
+    cl.pinningType = static_cast<ClothPinningMethod>(std::clamp(pinIdx, 0, 2));
+    fields.FloatRange("topVerticesPinPercentage", "Top Pin (%)", cl.topVerticesPinPercentage, 0.0f, 1.0f);
+
+    fields.Header("Collisions");
+    fields.Bool("collideWithScene", "Collide With Scene", cl.collideWithScene);
+    fields.FloatRange("collisionOffset", "Collision Offset", cl.collisionOffset, 0.0f, 1.0f);
+
+    fields.Header("Tearing");
+    fields.Bool("allowTearing", "Allow Tearing", cl.allowTearing);
+    fields.FloatRange("tearStretchRatio", "Tear Stretch Ratio", cl.tearStretchRatio, 1.01f, 5.0f);
+    fields.FloatRange("minTearExtension", "Min Tear Extension", cl.minTearExtension, 0.0f, 2.0f);
+    fields.IntRange("maxTears", "Max Tears (-1=Inf)", cl.maxTears, -1, 10000);
+}
+
 void ReflectComponent(FieldVisual& fields, ColliderComponent& collider) {
     static const char* kShapes[] = {"Box", "Sphere", "Capsule", "Convex Hull", "Static Mesh"};
     int shapeIdx = static_cast<int>(collider.type);

@@ -228,6 +228,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/CrashHandler.cpp
     EngineRuntimeZeal/Debug.cpp
+    EngineRuntimeZeal/Cloth.cpp
     EngineRuntimeZeal/Destruction.cpp
     EngineRuntimeZeal/BlastFracture.cpp
     EngineRuntimeZeal/EngineAPI.cpp
@@ -277,6 +278,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/ComponentReflection.h
     EngineRuntimeZeal/CrashHandler.h
     EngineRuntimeZeal/Debug.h
+    EngineRuntimeZeal/Cloth.h
     EngineRuntimeZeal/Destruction.h
     EngineRuntimeZeal/EngineAPI.h
     EngineRuntimeZeal/EngineExport.h
@@ -751,6 +753,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/PhysicsTests.cpp
     ZealTests/UITests.cpp
     ZealTests/CollabTests.cpp
+    ZealTests/ClothTests.cpp
     ZealTests/DestructionTests.cpp
     ZealTests/PrefabTests.cpp
     ZealTests/NavMeshTests.cpp

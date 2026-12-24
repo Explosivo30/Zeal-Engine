@@ -660,6 +660,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
 
                 const bool isDynamicObject =
                     object.player.has_value() || object.navMeshAgent.has_value() ||
+                    (object.cloth && object.cloth->enabled) ||
                     (object.rigidBody && object.rigidBody->enabled && object.rigidBody->bodyType != BodyType::Static);
 
                 // Route both static geometry AND dynamic fracture-atlas chunks through GpuCuller MultiDrawIndirect

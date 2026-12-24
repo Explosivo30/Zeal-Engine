@@ -44,7 +44,11 @@ public:
     ENGINE_API const Model& GetModel(const std::string& key);
     ENGINE_API const MeshAsset* GetMeshAsset(const std::string& key);
     ENGINE_API const GpuMesh* GetGpuMesh(const std::string& key);
-    ENGINE_API void RegisterRuntimeMesh(const std::string& key, MeshAsset asset);
+    ENGINE_API void RegisterRuntimeMesh(const std::string& key, MeshAsset asset, bool dynamic = false);
+    ENGINE_API void UpdateRuntimeMeshVertices(const std::string& key,
+                                              const std::vector<MeshVertex>& vertices,
+                                              const glm::vec3& boundsMin,
+                                              const glm::vec3& boundsMax);
     void RegisterFractureMesh(const std::string& key, const MeshAsset& mesh, const std::vector<glm::vec3>& points);
     ENGINE_API void RegisterRuntimeChunkSlice(const std::string& chunkKey,
                                               RuntimeSubMeshSlice slice,
@@ -91,6 +95,7 @@ private:
     std::vector<AssetEntry> entries;
     std::unordered_map<std::string,std::unique_ptr<Model>> meshes;
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshAssets;
+    std::unordered_set<std::string> dynamicRuntimeMeshes;
     std::unordered_map<std::string, std::vector<glm::vec3>> fractureHulls;
     std::unordered_map<std::string, RuntimeSubMeshSlice> runtimeChunkSlices;
     std::unordered_map<std::string, std::unique_ptr<GpuMesh>> gpuMeshes;

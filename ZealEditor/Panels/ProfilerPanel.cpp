@@ -4,6 +4,7 @@
 #include "../Editor.h"
 #include "../EditorPreferences.h"
 
+#include <GLFW/glfw3.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -118,6 +119,16 @@ void Editor::DrawProfilerPanel(bool* pOpen) {
         ImGui::SameLine(0.0f, 6.0f);
         if (RebelUI::Button(TR("Clear", "Limpiar"), ImVec2(0.0f, 24.0f), RebelUI::Kind::Secondary)) {
             profiler.Clear();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        const char* vsyncLabel = editorVsync ? "VSync: ON" : "VSync: OFF";
+        if (RebelUI::Button(vsyncLabel, ImVec2(0.0f, 24.0f), RebelUI::Kind::Toggle, editorVsync)) {
+            editorVsync = !editorVsync;
+            glfwSwapInterval(editorVsync ? 1 : 0);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", TR("Toggle editor vertical sync (disable to measure uncapped FPS)",
+                                       "Activa/desactiva VSync del editor (desactívalo para medir FPS sin tope)"));
         }
         if (profiler.SelectedIndex() >= 0) {
             ImGui::SameLine(0.0f, 6.0f);
