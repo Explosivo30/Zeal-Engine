@@ -345,7 +345,7 @@ void TestSupportGraphAtomicSwapAndPR07(const std::filesystem::path& tempRoot)
         wall.destructible->internalStrength = 40.0f;
         wall.destructible->impactThreshold = 5.0f;
         wall.destructible->maxTimerDestruction = 0.25f;
-        wall.destructible->maxActiveDebris = 12;
+        scene.maxActiveDebris = 12;
         const uint32_t wallId = scene.Add(wall);
 
         // JSON round-trip check for DestructibleComponent

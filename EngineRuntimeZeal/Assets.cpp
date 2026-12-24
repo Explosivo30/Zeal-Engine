@@ -350,6 +350,7 @@ void AssetManager::RegisterRuntimeMesh(const std::string& key, MeshAsset asset)
 {
     if (key.empty()) return;
     fractureHulls.erase(key);
+    runtimeChunkSlices.erase(key);
     gpuMeshes.erase(key);
     failedGpuMeshes.erase(key);
     meshAssets[key] = std::make_unique<MeshAsset>(std::move(asset));
@@ -359,6 +360,25 @@ void AssetManager::RegisterFractureMesh(const std::string& key, const MeshAsset&
 {
     RegisterRuntimeMesh(key, mesh);
     if (points.size() >= 4) fractureHulls.emplace(key, points);
+}
+
+void AssetManager::RegisterRuntimeChunkSlice(const std::string& chunkKey,
+                                             RuntimeSubMeshSlice slice,
+                                             const std::vector<glm::vec3>& hullPoints)
+{
+    if (chunkKey.empty()) return;
+    fractureHulls.erase(chunkKey);
+    gpuMeshes.erase(chunkKey);
+    meshAssets.erase(chunkKey);
+    failedGpuMeshes.erase(chunkKey);
+    runtimeChunkSlices[chunkKey] = std::move(slice);
+    if (hullPoints.size() >= 4) fractureHulls.emplace(chunkKey, hullPoints);
+}
+
+const RuntimeSubMeshSlice* AssetManager::ResolveRuntimeChunkSlice(const std::string& key) const
+{
+    const auto it = runtimeChunkSlices.find(key);
+    return it == runtimeChunkSlices.end() ? nullptr : &it->second;
 }
 
 const std::vector<glm::vec3>* AssetManager::FractureHull(const std::string& key) const
@@ -371,6 +391,7 @@ void AssetManager::UnregisterRuntimeMesh(const std::string& key)
 {
     if (key.empty()) return;
     fractureHulls.erase(key);
+    runtimeChunkSlices.erase(key);
     gpuMeshes.erase(key);
     meshAssets.erase(key);
     failedGpuMeshes.erase(key);
@@ -450,7 +471,7 @@ void AssetManager::ReloadMaterial(const std::string& key)
 
 const ImpostorAsset* AssetManager::GetImpostor(const std::string& meshKey)
 {
-    if (meshKey.empty())
+    if (meshKey.empty() || meshKey.rfind("runtime:", 0) == 0)
         return nullptr;
     const std::string resolved = (meshKey == "builtin:cube") ? meshKey : ResolveKey(meshKey);
     if (resolved.empty())

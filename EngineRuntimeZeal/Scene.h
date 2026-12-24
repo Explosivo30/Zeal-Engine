@@ -157,11 +157,11 @@ struct DestructibleComponent
     float fractureToughness = 0.0f; // > 0 requires cumulative impact damage before first fracture
     float colliderShrink = 0.99f;
     float maxTimerDestruction = 30.0f; // Seconds before detached debris despawns (0 = keep forever)
-    int maxActiveDebris = 128;
     std::string insideMaterial;
     std::string outsideMaterial;
     std::string bakedAsset; // Optional pre-baked .zealfracture cache
     bool inheritTimeScale = true;
+    bool debrisCollideWithDebris = false; // False puts detached debris on a BroadPhase layer that skips debris-vs-debris collisions
 };
 
 struct SkinnedMeshRendererComponent
@@ -311,6 +311,7 @@ public:
     SceneLighting lighting;
     SceneView view;
     DayNightCycle dayNight;
+    int maxActiveDebris = 512; // Scene-wide budget for detached fracture debris (shared across all destructibles)
 
     ENGINE_API uint32_t Add(GameObject object);
     ENGINE_API bool Upsert(GameObject object);

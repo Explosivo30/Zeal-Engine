@@ -24,6 +24,78 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr float kPlaneEps = 1e-5f;
+constexpr std::uint32_t kDebrisNoSelfCollisionLayer = 30u;
+constexpr std::uint32_t kDebrisNoSelfCollisionMask = ~(1u << kDebrisNoSelfCollisionLayer);
+
+// Deterministic staggered lifetime in [0.55 * maxLifetime, maxLifetime] so debris fades organically
+// instead of vanishing all on the same frame. Short lifetimes (< 1.5s, e.g. unit tests) stay exact.
+float ComputeStaggeredDebrisLifetime(float maxLifetime, std::uint32_t objectId) noexcept
+{
+    if (maxLifetime <= 0.0f || maxLifetime < 1.5f)
+    {
+        return maxLifetime;
+    }
+    std::uint32_t h = objectId * 2654435761u;
+    h ^= (h >> 16);
+    h *= 2246822519u;
+    h ^= (h >> 13);
+    const float u = static_cast<float>(h & 0xFFFFu) / 65535.0f;
+    return maxLifetime * (0.55f + 0.45f * u);
+}
+
+// Packs all chunks of a FractureAsset into a single shared Mega-VAO MeshAsset (1 VAO/VBO/EBO per destructible)
+// and outputs per-chunk RuntimeSubMeshSlice descriptors so GpuCuller can batch them via MultiDrawIndirect.
+MeshAsset BuildSharedFractureAtlas(const FractureAsset& asset,
+                                   const std::string& atlasKey,
+                                   std::vector<RuntimeSubMeshSlice>& outSlices)
+{
+    MeshAsset combined;
+    combined.materialNames = { "Outside", "Inside" };
+    MeshLod lod0;
+    lod0.screenSizeThreshold = 0.0f;
+
+    std::size_t totalVerts = 0;
+    std::size_t totalIndices = 0;
+    for (const FractureChunkData& ch : asset.chunks)
+    {
+        totalVerts += ch.mesh.vertices.size();
+        totalIndices += ch.mesh.indices.size();
+    }
+    combined.vertices.reserve(totalVerts);
+    combined.indices.reserve(totalIndices);
+    outSlices.clear();
+    outSlices.reserve(asset.chunks.size());
+
+    for (const FractureChunkData& ch : asset.chunks)
+    {
+        RuntimeSubMeshSlice slice;
+        slice.atlasKey = atlasKey;
+        slice.boundsMin = ch.mesh.boundsMin;
+        slice.boundsMax = ch.mesh.boundsMax;
+
+        const std::int32_t vertexOffset = static_cast<std::int32_t>(combined.vertices.size());
+        const std::uint32_t indexBase = static_cast<std::uint32_t>(combined.indices.size());
+        combined.vertices.insert(combined.vertices.end(), ch.mesh.vertices.begin(), ch.mesh.vertices.end());
+        combined.indices.insert(combined.indices.end(), ch.mesh.indices.begin(), ch.mesh.indices.end());
+
+        if (!ch.mesh.lods.empty())
+        {
+            for (const SubMesh& srcSub : ch.mesh.lods[0].submeshes)
+            {
+                SubMesh dstSub = srcSub;
+                dstSub.indexOffset = indexBase + srcSub.indexOffset;
+                dstSub.baseVertex = vertexOffset + srcSub.baseVertex;
+                slice.subMeshIndices.push_back(lod0.submeshes.size());
+                lod0.submeshes.push_back(std::move(dstSub));
+            }
+        }
+        outSlices.push_back(std::move(slice));
+    }
+
+    combined.lods.push_back(std::move(lod0));
+    ComputeMeshBounds(combined);
+    return combined;
+}
 
 glm::vec3 SafeNorm(const glm::vec3& v, const glm::vec3& fallback = glm::vec3(0.0f, 1.0f, 0.0f)) noexcept
 {
@@ -749,13 +821,14 @@ struct DestructionWorld::Impl
     {
         std::uint32_t sourceObjectId = 0;
         glm::mat4 sourceWorld{ 1.0f };
+        std::string atlasMeshKey;
         std::vector<std::uint32_t> chunkObjectIds;
         std::vector<std::string> runtimeMeshKeys;
         std::vector<bool> anchored;
         std::vector<bool> detached;
         std::vector<RuntimeSupportEdge> edges;
         float maxTimerDestruction = 30.0f;
-        int maxActiveDebris = 128;
+        bool debrisCollideWithDebris = false;
     };
 
     struct DebrisRecord
@@ -763,11 +836,16 @@ struct DestructionWorld::Impl
         std::uint32_t chunkObjectId = 0;
         std::uint32_t sourceObjectId = 0;
         std::string runtimeMeshKey;
+        glm::vec3 baseScale{ 1.0f };
         float ageSeconds = 0.0f;
         float maxLifetime = 30.0f;
+        float settleTimer = 0.0f;
+        bool settled = false;
+        bool shrinking = false;
     };
 
     PhysicsWorld* physicsWorld = nullptr;
+    int maxActiveDebris = 512;
     std::unordered_map<std::uint32_t, FractureAsset> preparedCache;
     std::unordered_map<std::uint32_t, float> accumulatedDamage;
     std::unordered_map<std::uint32_t, ActiveFracture> activeFractures;
@@ -897,10 +975,19 @@ struct DestructionWorld::Impl
             const std::uint32_t chunkObjId = frac.chunkObjectIds[i];
             if (GameObject* chunkObj = scene.Find(chunkObjId))
             {
+                if (!frac.debrisCollideWithDebris && chunkObj->collider)
+                {
+                    chunkObj->collider->layer = kDebrisNoSelfCollisionLayer;
+                    chunkObj->collider->layerMask = kDebrisNoSelfCollisionMask;
+                }
                 if (chunkObj->rigidBody)
                 {
                     chunkObj->rigidBody->bodyType = BodyType::Dynamic;
                 }
+            }
+            if (!frac.debrisCollideWithDebris)
+            {
+                phys.SetBodyCollisionFilter(chunkObjId, kDebrisNoSelfCollisionLayer, kDebrisNoSelfCollisionMask);
             }
             phys.SetBodyMotionType(chunkObjId, BodyType::Dynamic);
 
@@ -919,12 +1006,21 @@ struct DestructionWorld::Impl
                 }
             }
 
+            glm::vec3 chunkBaseScale(1.0f);
+            if (const GameObject* chunkObj = scene.Find(chunkObjId))
+            {
+                chunkBaseScale = chunkObj->transform.scale;
+            }
             activeDebris.push_back({
                 chunkObjId,
                 frac.sourceObjectId,
                 frac.runtimeMeshKeys[i],
+                chunkBaseScale,
                 0.0f,
-                frac.maxTimerDestruction
+                ComputeStaggeredDebrisLifetime(frac.maxTimerDestruction, chunkObjId),
+                0.0f,
+                false,
+                false
             });
 
             if (runner != nullptr)
@@ -973,12 +1069,18 @@ struct DestructionWorld::Impl
         ActiveFracture frac;
         frac.sourceObjectId = sourceId;
         frac.sourceWorld = srcWorld;
+        frac.atlasMeshKey = "runtime:fracture_atlas/" + std::to_string(sourceId);
         frac.maxTimerDestruction = ds.maxTimerDestruction;
-        frac.maxActiveDebris = ds.maxActiveDebris;
+        frac.debrisCollideWithDebris = ds.debrisCollideWithDebris;
         frac.chunkObjectIds.reserve(asset->chunks.size());
         frac.runtimeMeshKeys.reserve(asset->chunks.size());
         frac.anchored.reserve(asset->chunks.size());
         frac.detached.assign(asset->chunks.size(), false);
+
+        // Pack all chunks of this destructible into one shared Mega-VAO so GpuCuller batches them in 1 MultiDrawIndirect per material
+        std::vector<RuntimeSubMeshSlice> chunkSlices;
+        MeshAsset atlasMesh = BuildSharedFractureAtlas(*asset, frac.atlasMeshKey, chunkSlices);
+        assets.RegisterRuntimeMesh(frac.atlasMeshKey, std::move(atlasMesh));
 
         const glm::vec3 worldScale(
             std::max(0.001f, glm::length(glm::vec3(srcWorld[0]))),
@@ -998,10 +1100,11 @@ struct DestructionWorld::Impl
         const float effectiveRadius = std::max(0.15f, radius);
 
         // Spawn all chunk GameObjects (anchored/supported start Static; hit/unsupported become Dynamic via BFS)
-        for (const FractureChunkData& ch : asset->chunks)
+        for (std::size_t ci = 0; ci < asset->chunks.size(); ++ci)
         {
+            const FractureChunkData& ch = asset->chunks[ci];
             const std::string meshKey = "runtime:fracture/" + std::to_string(sourceId) + "/" + std::to_string(ch.chunkIndex);
-            assets.RegisterFractureMesh(meshKey, ch.mesh, ch.colliderPoints);
+            assets.RegisterRuntimeChunkSlice(meshKey, std::move(chunkSlices[ci]), ch.colliderPoints);
 
             const glm::vec3 chunkWorldPos = glm::vec3(srcWorld * glm::vec4(ch.centroid, 1.0f));
             GameObject chunkObj;
@@ -1106,6 +1209,8 @@ struct DestructionWorld::Impl
 
         ActiveFracture& frac = fracIt->second;
         const std::uint32_t hitIdx = mapIt->second.second;
+        // Ignore collisions on chunks that are already detached debris (prevents O(E) graph scans per rubble bounce)
+        if (hitIdx < frac.detached.size() && frac.detached[hitIdx]) return;
         const float impactMag = impulseVec.Magnitude();
         const float effRadius = std::max(0.15f, radius);
         const glm::vec3 hitP(hitWorldPoint.x, hitWorldPoint.y, hitWorldPoint.z);
@@ -1171,6 +1276,10 @@ void DestructionWorld::Clear(AssetManager* assets)
     {
         for (const auto& pair : impl->activeFractures)
         {
+            if (!pair.second.atlasMeshKey.empty())
+            {
+                assets->UnregisterRuntimeMesh(pair.second.atlasMeshKey);
+            }
             for (const std::string& key : pair.second.runtimeMeshKeys)
             {
                 assets->UnregisterRuntimeMesh(key);
@@ -1188,6 +1297,7 @@ void DestructionWorld::Clear(AssetManager* assets)
 
 void DestructionWorld::PrepareScene(const Scene& scene, AssetManager& assets)
 {
+    impl->maxActiveDebris = std::clamp(scene.maxActiveDebris, 1, 4096);
     for (const GameObject& obj : scene.objects)
     {
         if (obj.destructible && obj.destructible->enabled && scene.IsVisible(obj.id))
@@ -1291,18 +1401,40 @@ void DestructionWorld::Step(Scene& scene,
         }
     }
 
-    // Update detached debris lifetime & enforce maxActiveDebris budget
+    // Update detached debris lifetime, auto-sleep settled rubble, and smooth shrink-out on expiry/budget
     if (dt > 0.0f && !impl->activeDebris.empty())
     {
-        int globalMaxDebris = 128;
-        for (const auto& pair : impl->activeFractures)
+        const int globalMaxDebris = std::clamp(impl->maxActiveDebris, 1, 4096);
+
+        // Count non-shrinking debris; gracefully start shrinking the oldest excess pieces instead of harsh pop-out
+        int nonShrinkingCount = 0;
+        for (const auto& rec : impl->activeDebris)
         {
-            globalMaxDebris = std::max(globalMaxDebris, pair.second.maxActiveDebris);
+            if (!rec.shrinking) ++nonShrinkingCount;
+        }
+        if (nonShrinkingCount > globalMaxDebris)
+        {
+            int excess = nonShrinkingCount - globalMaxDebris;
+            for (auto& rec : impl->activeDebris)
+            {
+                if (excess <= 0) break;
+                if (rec.shrinking) continue;
+                rec.shrinking = true;
+                const float shrinkEnd = rec.ageSeconds + 0.55f;
+                rec.maxLifetime = (rec.maxLifetime > 0.0f) ? std::min(rec.maxLifetime, shrinkEnd) : shrinkEnd;
+                if (GameObject* obj = scene.Find(rec.chunkObjectId))
+                {
+                    // Disable physics while shrinking so fading debris never nudges active chunks
+                    if (obj->collider) obj->collider->enabled = false;
+                    if (obj->rigidBody) obj->rigidBody->enabled = false;
+                }
+                --excess;
+            }
         }
 
         for (auto it = impl->activeDebris.begin(); it != impl->activeDebris.end();)
         {
-            const GameObject* obj = scene.Find(it->chunkObjectId);
+            GameObject* obj = scene.Find(it->chunkObjectId);
             if (!obj)
             {
                 assets.UnregisterRuntimeMesh(it->runtimeMeshKey);
@@ -1310,22 +1442,66 @@ void DestructionWorld::Step(Scene& scene,
                 it = impl->activeDebris.erase(it);
                 continue;
             }
-            const float objDt = dt * std::max(0.0f, Time::EffectiveScale(obj->timeChannel, obj->timeScale));
+            const float effScale = std::max(0.0f, Time::EffectiveScale(obj->timeChannel, obj->timeScale));
+            const float objDt = dt * effScale;
             it->ageSeconds += objDt;
-            if (it->maxLifetime > 0.0f && it->ageSeconds >= it->maxLifetime)
+
+            // Auto-freeze settled rubble on the ground: 0 Jolt CPU + automatic GPU-driven culling in Renderer
+            if (!it->settled && !it->shrinking && it->ageSeconds > 0.8f && effScale > 0.02f &&
+                !physicsWorld.IsTimeFrozen(it->chunkObjectId))
             {
-                scene.Remove(it->chunkObjectId);
-                assets.UnregisterRuntimeMesh(it->runtimeMeshKey);
-                impl->chunkToSource.erase(it->chunkObjectId);
-                it = impl->activeDebris.erase(it);
+                const Vector3 vel = physicsWorld.GetVelocity(it->chunkObjectId);
+                if (vel.Magnitude() < 0.14f)
+                {
+                    it->settleTimer += objDt;
+                    if (it->settleTimer >= 0.85f)
+                    {
+                        it->settled = true;
+                        if (obj->rigidBody)
+                        {
+                            obj->rigidBody->bodyType = BodyType::Static;
+                        }
+                        physicsWorld.SetBodyMotionType(it->chunkObjectId, BodyType::Static);
+                    }
+                }
+                else
+                {
+                    it->settleTimer = 0.0f;
+                }
             }
-            else
+
+            if (it->maxLifetime > 0.0f)
             {
-                ++it;
+                const float shrinkDur = std::min(0.65f, it->maxLifetime * 0.35f);
+                const float shrinkStart = it->maxLifetime - shrinkDur;
+                if (it->ageSeconds >= it->maxLifetime)
+                {
+                    scene.Remove(it->chunkObjectId);
+                    assets.UnregisterRuntimeMesh(it->runtimeMeshKey);
+                    impl->chunkToSource.erase(it->chunkObjectId);
+                    it = impl->activeDebris.erase(it);
+                    continue;
+                }
+                if (it->ageSeconds >= shrinkStart && shrinkDur > 1e-4f)
+                {
+                    if (!it->shrinking)
+                    {
+                        it->shrinking = true;
+                        if (obj->collider) obj->collider->enabled = false;
+                        if (obj->rigidBody) obj->rigidBody->enabled = false;
+                    }
+                    const float t = std::clamp((it->ageSeconds - shrinkStart) / shrinkDur, 0.0f, 1.0f);
+                    const float factor = std::max(0.01f, (1.0f - t) * (1.0f - t));
+                    obj->transform.scale = it->baseScale * factor;
+                    scene.MarkTransformDirty(it->chunkObjectId);
+                }
             }
+            ++it;
         }
 
-        while (static_cast<int>(impl->activeDebris.size()) > globalMaxDebris)
+        // Hard emergency cap (2x budget) only if massive simultaneous blasts overwhelm the shrink queue
+        const int hardCap = std::max(globalMaxDebris * 2, globalMaxDebris + 64);
+        while (static_cast<int>(impl->activeDebris.size()) > hardCap)
         {
             const Impl::DebrisRecord oldest = impl->activeDebris.front();
             impl->activeDebris.pop_front();
@@ -1349,6 +1525,16 @@ std::size_t DestructionWorld::ActiveFractureCount() const
 std::size_t DestructionWorld::ActiveDebrisCount() const
 {
     return impl->activeDebris.size();
+}
+
+void DestructionWorld::SetMaxActiveDebris(int maxDebris)
+{
+    impl->maxActiveDebris = std::clamp(maxDebris, 1, 4096);
+}
+
+int DestructionWorld::GetMaxActiveDebris() const
+{
+    return impl->maxActiveDebris;
 }
 
 std::size_t DestructionWorld::SupportedChunkCount(std::uint32_t sourceObjectId) const
@@ -1397,5 +1583,15 @@ bool IsFractured(std::uint32_t objectId)
 std::size_t ActiveDebrisCount()
 {
     return g_activeDestructionWorld ? g_activeDestructionWorld->ActiveDebrisCount() : 0u;
+}
+
+void SetMaxActiveDebris(int maxDebris)
+{
+    if (g_activeDestructionWorld) g_activeDestructionWorld->SetMaxActiveDebris(maxDebris);
+}
+
+int GetMaxActiveDebris()
+{
+    return g_activeDestructionWorld ? g_activeDestructionWorld->GetMaxActiveDebris() : 512;
 }
 } // namespace Destruction

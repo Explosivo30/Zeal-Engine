@@ -182,6 +182,82 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
     }
 
+    // Selective Time row: Time Channel + Local Time Scale (supports multi-edit, Undo/Redo, and live Play tweaking)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(pal.textMuted, "%s", TR("Time", "Tiempo"));
+        ImGui::SameLine(0.0f, 8.0f);
+
+        static const char* kTimeChannels[] = {
+            "World (0)", "Player (1)", "Enemies (2)", "Effects (3)", "UI (4)"
+        };
+        const float avail = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+        const float scaleW = std::min(78.0f, avail * 0.36f);
+        const float comboW = std::max(80.0f, avail - scaleW - 6.0f);
+
+        int chIdx = std::clamp(static_cast<int>(object->timeChannel), 0, 4);
+        ImGui::SetNextItemWidth(comboW);
+        if (ImGui::Combo("##ObjTimeChannel", &chIdx, kTimeChannels, 5)) {
+            Scene& targetScene = playing ? playScene : scene;
+            std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+            for (uint32_t selId : selectedSet) {
+                GameObject* target = targetScene.Find(selId);
+                if (!target || (!playing && IsObjectLockedByOther(target->id))) continue;
+                const std::string before = !playing ? Scene::EncodeObjectJson(*target) : std::string();
+                target->timeChannel = static_cast<std::uint32_t>(chIdx);
+                if (!playing) {
+                    const std::string after = Scene::EncodeObjectJson(*target);
+                    if (after != before) {
+                        deltas.push_back({target->id, before, after});
+                        SendObjectToCollab(target->id);
+                    }
+                }
+            }
+            if (!playing && !deltas.empty()) {
+                beforeObjectJson = Scene::EncodeObjectJson(*object);
+                PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Edit Time Channel", std::move(deltas)));
+                history.BreakMergeChain();
+                transformSent = true;
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", TR("Selective Time Channel (Time::SetChannelScale).",
+                                       "Canal de Tiempo Selectivo (Time::SetChannelScale)."));
+        }
+
+        ImGui::SameLine(0.0f, 6.0f);
+        float ts = object->timeScale;
+        ImGui::SetNextItemWidth(scaleW);
+        if (ImGui::DragFloat("##ObjTimeScale", &ts, 0.02f, 0.0f, 10.0f, "%.2fx")) {
+            ts = std::clamp(ts, 0.0f, 10.0f);
+            Scene& targetScene = playing ? playScene : scene;
+            std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+            for (uint32_t selId : selectedSet) {
+                GameObject* target = targetScene.Find(selId);
+                if (!target || (!playing && IsObjectLockedByOther(target->id))) continue;
+                const std::string before = !playing ? Scene::EncodeObjectJson(*target) : std::string();
+                target->timeScale = ts;
+                if (!playing) {
+                    const std::string after = Scene::EncodeObjectJson(*target);
+                    if (after != before) {
+                        deltas.push_back({target->id, before, after});
+                        SendObjectToCollab(target->id);
+                    }
+                }
+            }
+            if (!playing && !deltas.empty()) {
+                beforeObjectJson = Scene::EncodeObjectJson(*object);
+                PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(
+                    "Edit Time Scale", std::move(deltas), CommandHistory::MakeMergeKey(object->id, 203u)));
+                transformSent = true;
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", TR("Per-object local time scale multiplier (0.0 = frozen).",
+                                       "Multiplicador de tiempo local del objeto (0.0 = congelado)."));
+        }
+    }
+
     ImGui::Spacing();
 
     // Transform Component Card

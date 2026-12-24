@@ -27,6 +27,14 @@ enum class NormalsMode { Preserve, Smooth };
 ENGINE_API std::vector<Vertex> ReadOBJ(const std::filesystem::path& path,NormalsMode mode=NormalsMode::Preserve,
                           const std::atomic_bool* cancel=nullptr);
 
+// Maps a runtime chunk key (e.g. "runtime:fracture/10/4") to its submesh range inside a shared Mega-VAO atlas.
+struct RuntimeSubMeshSlice {
+    std::string atlasKey;
+    std::vector<std::size_t> subMeshIndices;
+    glm::vec3 boundsMin{ -0.5f };
+    glm::vec3 boundsMax{ 0.5f };
+};
+
 class AssetManager {
 public:
     ENGINE_API explicit AssetManager(std::filesystem::path root);
@@ -38,6 +46,10 @@ public:
     ENGINE_API const GpuMesh* GetGpuMesh(const std::string& key);
     ENGINE_API void RegisterRuntimeMesh(const std::string& key, MeshAsset asset);
     void RegisterFractureMesh(const std::string& key, const MeshAsset& mesh, const std::vector<glm::vec3>& points);
+    ENGINE_API void RegisterRuntimeChunkSlice(const std::string& chunkKey,
+                                              RuntimeSubMeshSlice slice,
+                                              const std::vector<glm::vec3>& hullPoints);
+    ENGINE_API const RuntimeSubMeshSlice* ResolveRuntimeChunkSlice(const std::string& key) const;
     const std::vector<glm::vec3>* FractureHull(const std::string& key) const;
     ENGINE_API void UnregisterRuntimeMesh(const std::string& key);
     ENGINE_API const SkinnedModelAsset* GetSkinnedAsset(const std::string& key);
@@ -80,6 +92,7 @@ private:
     std::unordered_map<std::string,std::unique_ptr<Model>> meshes;
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshAssets;
     std::unordered_map<std::string, std::vector<glm::vec3>> fractureHulls;
+    std::unordered_map<std::string, RuntimeSubMeshSlice> runtimeChunkSlices;
     std::unordered_map<std::string, std::unique_ptr<GpuMesh>> gpuMeshes;
     std::unordered_map<std::string,std::unique_ptr<SkinnedModelAsset>> skinnedAssets;
     std::unordered_map<std::string,std::unique_ptr<Model>> skinnedModels;

@@ -75,10 +75,25 @@ glm::vec3 PerpendicularUnit(const glm::vec3& axis) noexcept
     return SafeNormalize(glm::cross(axis, ref), glm::vec3(0.0f, 0.0f, 1.0f));
 }
 
-// Object layers: NonMoving (static floors/walls) vs Moving (kinematic/dynamic rigidbodies).
+// Object layers: NonMoving (static floors/walls), Moving (dynamic/kinematic), Debris (detached shards that skip self-collision in BroadPhase).
 constexpr JPH::ObjectLayer kLayerNonMoving = 0;
 constexpr JPH::ObjectLayer kLayerMoving = 1;
-constexpr JPH::uint kNumLayers = 2;
+constexpr JPH::ObjectLayer kLayerDebris = 2;
+constexpr JPH::uint kNumLayers = 3;
+constexpr std::uint32_t kDebrisNoSelfCollisionLayer = 30u;
+
+JPH::ObjectLayer ResolveJoltObjectLayer(BodyType bodyType, std::uint32_t colLayer, std::uint32_t colMask) noexcept
+{
+    if (bodyType == BodyType::Static)
+    {
+        return kLayerNonMoving;
+    }
+    if (colLayer == kDebrisNoSelfCollisionLayer && (colMask & (1u << kDebrisNoSelfCollisionLayer)) == 0u)
+    {
+        return kLayerDebris;
+    }
+    return kLayerMoving;
+}
 
 struct JoltRuntimeGuard
 {
@@ -115,7 +130,9 @@ public:
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override
     {
-        return (layer == JPH::BroadPhaseLayer(kLayerNonMoving)) ? "NON_MOVING" : "MOVING";
+        if (layer == JPH::BroadPhaseLayer(kLayerNonMoving)) return "NON_MOVING";
+        if (layer == JPH::BroadPhaseLayer(kLayerDebris)) return "DEBRIS";
+        return "MOVING";
     }
 #endif
 };
@@ -125,11 +142,9 @@ class ObjectLayerPairFilterImpl final : public JPH::ObjectLayerPairFilter
 public:
     bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override
     {
-        // Static bodies do not need to collide with other static bodies.
-        if (a == kLayerNonMoving && b == kLayerNonMoving)
-        {
-            return false;
-        }
+        // Static bodies do not collide with static bodies; separated debris skips debris-vs-debris in BroadPhase.
+        if (a == kLayerNonMoving && b == kLayerNonMoving) return false;
+        if (a == kLayerDebris && b == kLayerDebris) return false;
         return true;
     }
 };
@@ -139,10 +154,8 @@ class ObjectVsBroadPhaseFilterImpl final : public JPH::ObjectVsBroadPhaseLayerFi
 public:
     bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override
     {
-        if (a == kLayerNonMoving && b == JPH::BroadPhaseLayer(kLayerNonMoving))
-        {
-            return false;
-        }
+        if (a == kLayerNonMoving && b == JPH::BroadPhaseLayer(kLayerNonMoving)) return false;
+        if (a == kLayerDebris && b == JPH::BroadPhaseLayer(kLayerDebris)) return false;
         return true;
     }
 };
@@ -352,16 +365,28 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     bool loadedRuntimeMesh = false;
     if (assetManager != nullptr && !object.mesh.empty() && object.mesh != "builtin:cube")
     {
-        if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh);
-            runtimeMesh != nullptr && !runtimeMesh->vertices.empty())
+        if (const std::vector<glm::vec3>* hull = (type == ColliderType::ConvexHull)
+                ? assetManager->FractureHull(object.mesh)
+                : nullptr;
+            hull != nullptr && hull->size() >= 4)
         {
-            const std::vector<glm::vec3>* hull = type == ColliderType::ConvexHull
-                ? assetManager->FractureHull(object.mesh) : nullptr;
-            if (hull)
+            meshPositions = *hull;
+            if (const RuntimeSubMeshSlice* slice = assetManager->ResolveRuntimeChunkSlice(object.mesh))
             {
-                meshPositions = *hull;
+                meshMin = slice->boundsMin;
+                meshMax = slice->boundsMax;
             }
-            else if (!runtimeMesh->indices.empty())
+            else if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh))
+            {
+                meshMin = runtimeMesh->boundsMin;
+                meshMax = runtimeMesh->boundsMax;
+            }
+            loadedRuntimeMesh = true;
+        }
+        else if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh);
+                 runtimeMesh != nullptr && !runtimeMesh->vertices.empty())
+        {
+            if (!runtimeMesh->indices.empty())
             {
                 meshPositions.reserve(runtimeMesh->indices.size());
                 for (std::uint32_t idx : runtimeMesh->indices)
@@ -1025,16 +1050,18 @@ struct PhysicsWorld::Impl
         JPH::ObjectLayer joltLayer = kLayerNonMoving;
         JPH::EActivation activation = JPH::EActivation::DontActivate;
 
+        const std::uint32_t colLayer = hasCol ? object.collider->layer : 0u;
+        const std::uint32_t colMask = hasCol ? object.collider->layerMask : 0xFFFFFFFFu;
         if (rb.bodyType == BodyType::Dynamic)
         {
             motionType = JPH::EMotionType::Dynamic;
-            joltLayer = kLayerMoving;
+            joltLayer = ResolveJoltObjectLayer(rb.bodyType, colLayer, colMask);
             activation = JPH::EActivation::Activate;
         }
         else if (rb.bodyType == BodyType::Kinematic)
         {
             motionType = JPH::EMotionType::Kinematic;
-            joltLayer = kLayerMoving;
+            joltLayer = ResolveJoltObjectLayer(rb.bodyType, colLayer, colMask);
             activation = JPH::EActivation::Activate;
         }
 
@@ -1223,7 +1250,7 @@ struct PhysicsWorld::Impl
             const bool movedInScene =
                 glm::length(worldPos - entry.lastWorldPos) > 1e-4f ||
                 std::abs(glm::dot(wRot, entry.lastWorldRot)) < ZealConstants::Physics::RotationDotThreshold;
-            if (entry.bodyType == BodyType::Static || movedInScene)
+            if (movedInScene)
             {
                 const glm::vec3 bodyPos = worldPos + wRot * (entry.colliderCenter * entry.worldScale);
                 bodyInterface.SetPositionAndRotationWhenChanged(
@@ -1566,6 +1593,10 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
         {
             continue;
         }
+        if (entry.bodyType == BodyType::Dynamic && !bodyInterface.IsActive(entry.bodyId))
+        {
+            continue; // Sleeping Jolt body: skip transform write-back & scene cache invalidation
+        }
         if (scene.Find(entry.objectId) == nullptr)
         {
             continue;
@@ -1875,12 +1906,12 @@ void PhysicsWorld::SetBodyMotionType(uint32_t objectId, BodyType type)
     if (type == BodyType::Dynamic)
     {
         bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Dynamic, JPH::EActivation::Activate);
-        bodyInterface.SetObjectLayer(entry.bodyId, kLayerMoving);
+        bodyInterface.SetObjectLayer(entry.bodyId, ResolveJoltObjectLayer(type, entry.layer, entry.layerMask));
     }
     else if (type == BodyType::Kinematic)
     {
         bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Kinematic, JPH::EActivation::Activate);
-        bodyInterface.SetObjectLayer(entry.bodyId, kLayerMoving);
+        bodyInterface.SetObjectLayer(entry.bodyId, ResolveJoltObjectLayer(type, entry.layer, entry.layerMask));
     }
     else
     {
@@ -1888,6 +1919,17 @@ void PhysicsWorld::SetBodyMotionType(uint32_t objectId, BodyType type)
         bodyInterface.SetMotionType(entry.bodyId, JPH::EMotionType::Static, JPH::EActivation::DontActivate);
         bodyInterface.SetObjectLayer(entry.bodyId, kLayerNonMoving);
     }
+}
+
+void PhysicsWorld::SetBodyCollisionFilter(uint32_t objectId, std::uint32_t layer, std::uint32_t layerMask)
+{
+    const auto it = impl->bodies.find(objectId);
+    if (it == impl->bodies.end()) return;
+    BodyEntry& entry = it->second;
+    entry.layer = std::min<std::uint32_t>(layer, 31u);
+    entry.layerMask = layerMask;
+    const JPH::ObjectLayer targetLayer = ResolveJoltObjectLayer(entry.bodyType, entry.layer, entry.layerMask);
+    impl->system.GetBodyInterface().SetObjectLayer(entry.bodyId, targetLayer);
 }
 
 bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, float maxDistance,

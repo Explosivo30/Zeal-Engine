@@ -76,6 +76,7 @@ uniform int uHiZEnabled;
 uniform int uImpostorsEnabled;
 uniform int uForceImpostors;
 uniform float uImpostorDistanceScale;
+uniform float uMinShadowRadius;
 uniform int uWriteStats;
 uniform sampler2D uHiZPyramid;
 
@@ -167,6 +168,11 @@ void main() {
     vec3 center = inst.boundsSphere.xyz;
     float radius = max(inst.boundsSphere.w, 0.001);
 
+    // Skip sub-texel small debris/props in distant shadow cascades directly on the GPU
+    if (uMinShadowRadius > 0.0 && radius < uMinShadowRadius) {
+        return;
+    }
+
     // Frustum culling against the six normalized camera planes
     if (uFrustumEnabled != 0) {
         for (int p = 0; p < 6; ++p) {
@@ -178,8 +184,12 @@ void main() {
         }
     }
 
+    // Top bit of meta.z disables previous-frame Hi-Z occlusion for dynamic moving objects (e.g. flying debris)
+    bool skipHiZ = (inst.meta.z & 0x80000000u) != 0u;
+    uint lodCount = clamp(inst.meta.z & 0x7FFFFFFFu, 1u, 3u);
+
     // Hi-Z occlusion culling against previous frame's depth pyramid
-    if (uHiZEnabled != 0 && IsOccludedByHiZ(center, radius)) {
+    if (uHiZEnabled != 0 && !skipHiZ && IsOccludedByHiZ(center, radius)) {
         if (uWriteStats != 0)
             atomicAdd(uStats.hiZCulled, 1u);
         return;
@@ -190,7 +200,6 @@ void main() {
     float screenFrac = radius / max(dist * uCullHalfTanFov, 0.0001);
 
     uint firstCmd = inst.meta.y;
-    uint lodCount = clamp(inst.meta.z, 1u, 3u);
     uint impBatch = inst.meta.w;
     bool hasImp = (uImpostorsEnabled != 0) && (inst.lodThresholds.w > 0.5);
 

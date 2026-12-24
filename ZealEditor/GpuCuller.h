@@ -24,11 +24,19 @@ struct GpuCullConfig
     float impostorDistanceScale = 1.0f;
 };
 
+struct GpuSubMeshSlot
+{
+    std::size_t subMeshIndex = 0;
+    std::uint32_t maxInstances = 0;
+    std::uint32_t firstCmdIndex = 0;
+};
+
 struct GpuGeometryBatch
 {
     const GpuMesh* mesh = nullptr;
-    std::size_t subMeshIndex = 0;
+    std::string materialKey;
     MaterialAsset material;
+    std::vector<GpuSubMeshSlot> subMeshSlots;
     std::uint32_t firstCmdIndex = 0;
     std::uint32_t cmdCount = 0;
     std::uint32_t maxInstances = 0;
@@ -70,10 +78,12 @@ public:
         const std::string& materialBatchKey,
         bool hasAssignedMaterial,
         const ImpostorAsset* impostor,
-        bool emitImpostorForThisSubmesh);
+        bool emitImpostorForThisSubmesh,
+        bool skipHiZ = false);
 
     void PrepareFrameBuffers();
-    void DispatchShadowCull(const glm::mat4& lightViewProjection, const CameraView& mainCamera, const GpuCullConfig& config);
+    void DispatchShadowCull(const glm::mat4& lightViewProjection, const CameraView& mainCamera,
+        const GpuCullConfig& config, float minShadowRadius = 0.0f);
     void DispatchCull(const CameraView& cameraView, const GpuCullConfig& config);
 
     bool HasStagedInstances() const { return !stagedInstances.empty(); }
@@ -118,12 +128,20 @@ private:
     glm::mat4 frozenPrevView{ 1.0f };
     glm::mat4 frozenPrevProjection{ 1.0f };
 
+    struct StagedSlotRef
+    {
+        std::uint32_t batchIndex = 0;
+        std::uint32_t slotIndex = 0;
+    };
+
     std::vector<GpuInstanceData> stagedInstances;
+    std::vector<StagedSlotRef> stagedSlotRefs;
     std::vector<GpuGeometryBatch> geometryBatches;
     std::vector<GpuImpostorBatch> impostorBatches;
     std::vector<DrawElementsIndirectCommand> stagedDrawCommands;
     std::vector<DrawArraysIndirectCommand> stagedImpostorCommands;
     std::unordered_map<std::string, std::uint32_t> geometryBatchLookup;
+    std::unordered_map<std::uint64_t, std::uint32_t> subMeshSlotLookup;
     std::unordered_map<const ImpostorAsset*, std::uint32_t> impostorBatchLookup;
 
     void EnsureBufferCapacity(Zeal::RHI::GpuBuffer& buffer, std::size_t requiredBytes, Zeal::RHI::BufferUsage usage);

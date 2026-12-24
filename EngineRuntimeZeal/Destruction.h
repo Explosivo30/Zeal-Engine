@@ -36,6 +36,8 @@ namespace Destruction
     ENGINE_API void FractureObject(std::uint32_t objectId);
     ENGINE_API bool IsFractured(std::uint32_t objectId);
     ENGINE_API std::size_t ActiveDebrisCount();
+    ENGINE_API void SetMaxActiveDebris(int maxDebris);
+    ENGINE_API int GetMaxActiveDebris();
 }
 
 #ifndef ZEAL_SCRIPT_MODULE
@@ -150,6 +152,8 @@ public:
     ENGINE_API bool IsFractured(std::uint32_t objectId) const;
     ENGINE_API std::size_t ActiveFractureCount() const;
     ENGINE_API std::size_t ActiveDebrisCount() const;
+    ENGINE_API void SetMaxActiveDebris(int maxDebris);
+    ENGINE_API int GetMaxActiveDebris() const;
     ENGINE_API std::size_t SupportedChunkCount(std::uint32_t sourceObjectId) const;
     ENGINE_API std::size_t DetachedChunkCount(std::uint32_t sourceObjectId) const;
 

@@ -186,9 +186,8 @@ void ReflectComponent(FieldVisual& fields, DestructibleComponent& ds) {
     fields.FloatRange("fractureToughness", "Toughness (0=Instant)", ds.fractureToughness, 0.0f, 100000.0f);
     fields.FloatRange("colliderShrink", "Collider Shrink", ds.colliderShrink, 0.90f, 1.0f);
     fields.FloatRange("maxTimerDestruction", "Debris Lifetime (s)", ds.maxTimerDestruction, 0.0f, 600.0f);
-    fields.Int("maxActiveDebris", "Max Active Debris", ds.maxActiveDebris);
-    ds.maxActiveDebris = std::clamp(ds.maxActiveDebris, 1, 2048);
     fields.Bool("inheritTimeScale", "Inherit TimeScale", ds.inheritTimeScale);
+    fields.Bool("debrisCollideWithDebris", "Debris Self-Collide", ds.debrisCollideWithDebris);
 
     AssetReference inMat{ ds.insideMaterial, AssetRefKind::Material };
     fields.Asset("insideMaterial", "Inside Material", inMat);

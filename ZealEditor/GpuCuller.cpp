@@ -148,11 +148,13 @@ void GpuCuller::BeginFrame()
 {
     PollStatsReadback();
     stagedInstances.clear();
+    stagedSlotRefs.clear();
     geometryBatches.clear();
     impostorBatches.clear();
     stagedDrawCommands.clear();
     stagedImpostorCommands.clear();
     geometryBatchLookup.clear();
+    subMeshSlotLookup.clear();
     impostorBatchLookup.clear();
 }
 
@@ -167,13 +169,16 @@ void GpuCuller::SubmitStaticSubmesh(const GameObject& object,
     const std::string& materialBatchKey,
     bool hasAssignedMaterial,
     const ImpostorAsset* impostor,
-    bool emitImpostorForThisSubmesh)
+    bool emitImpostorForThisSubmesh,
+    bool skipHiZ)
 {
     if (!gpuMesh.Valid() || gpuMesh.Lods().empty())
         return;
 
+    // Group all submeshes sharing the same (VAO, Material) into ONE MultiDrawIndirect batch.
+    // This lets a 244-chunk Fracture Atlas render all Outside or Inside shards in 1 single draw call.
     char ptrBuf[ZealConstants::Buffers::GpuCuller::PtrBufCapacity]{};
-    std::snprintf(ptrBuf, sizeof(ptrBuf), "%p|%zu|", static_cast<const void*>(&gpuMesh), subMeshIndex);
+    std::snprintf(ptrBuf, sizeof(ptrBuf), "%p|", static_cast<const void*>(&gpuMesh));
     const std::string fullBatchKey = std::string(ptrBuf) + materialBatchKey;
 
     std::uint32_t batchIdx = 0;
@@ -187,7 +192,7 @@ void GpuCuller::SubmitStaticSubmesh(const GameObject& object,
         batchIdx = static_cast<std::uint32_t>(geometryBatches.size());
         GpuGeometryBatch batch;
         batch.mesh = &gpuMesh;
-        batch.subMeshIndex = subMeshIndex;
+        batch.materialKey = materialBatchKey;
         batch.material = material;
         // Untinted default PBR materials carry per-instance color in GpuInstanceData::tint
         if (!hasAssignedMaterial)
@@ -195,7 +200,24 @@ void GpuCuller::SubmitStaticSubmesh(const GameObject& object,
         geometryBatches.push_back(std::move(batch));
         geometryBatchLookup.emplace(fullBatchKey, batchIdx);
     }
-    ++geometryBatches[batchIdx].maxInstances;
+
+    GpuGeometryBatch& batch = geometryBatches[batchIdx];
+    ++batch.maxInstances;
+
+    const std::uint64_t slotKey = (static_cast<std::uint64_t>(batchIdx) << 32) | static_cast<std::uint32_t>(subMeshIndex);
+    std::uint32_t slotIdx = 0;
+    const auto slotIt = subMeshSlotLookup.find(slotKey);
+    if (slotIt != subMeshSlotLookup.end())
+    {
+        slotIdx = slotIt->second;
+    }
+    else
+    {
+        slotIdx = static_cast<std::uint32_t>(batch.subMeshSlots.size());
+        batch.subMeshSlots.push_back({ subMeshIndex, 0u, 0u });
+        subMeshSlotLookup.emplace(slotKey, slotIdx);
+    }
+    ++batch.subMeshSlots[slotIdx].maxInstances;
 
     std::uint32_t impBatchIdx = kInvalidGpuBatch;
     if (impostor != nullptr && emitImpostorForThisSubmesh)
@@ -219,19 +241,21 @@ void GpuCuller::SubmitStaticSubmesh(const GameObject& object,
 
     const std::vector<MeshLod>& lods = gpuMesh.Lods();
     const std::uint32_t lodCount = static_cast<std::uint32_t>(std::min<std::size_t>(lods.size(), 3));
+    const std::uint32_t packedLodFlags = lodCount | (skipHiZ ? 0x80000000u : 0u);
 
     GpuInstanceData inst;
     inst.model = model;
     inst.invModel = invModel;
     inst.boundsSphere = glm::vec4(worldCenter, std::max(worldRadius, 0.001f));
     inst.tint = hasAssignedMaterial ? glm::vec4(1.0f) : object.color;
-    inst.meta = glm::uvec4(object.id, batchIdx, lodCount, impBatchIdx);
+    inst.meta = glm::uvec4(object.id, 0u, packedLodFlags, impBatchIdx);
     inst.lodThresholds = glm::vec4(
         lodCount >= 2 ? lods[1].screenSizeThreshold : 0.0f,
         lodCount >= 3 ? lods[2].screenSizeThreshold : 0.0f,
         impostor ? impostor->screenSizeThreshold : 0.0f,
         impostor ? 1.0f : 0.0f);
     stagedInstances.push_back(inst);
+    stagedSlotRefs.push_back({ batchIdx, slotIdx });
 }
 
 void GpuCuller::EnsureBufferCapacity(Zeal::RHI::GpuBuffer& buffer, std::size_t requiredBytes, Zeal::RHI::BufferUsage usage)
@@ -250,7 +274,7 @@ void GpuCuller::PrepareFrameBuffers()
     if (!IsInitialized() || stagedInstances.empty())
         return;
 
-    // Build indirect draw command templates and contiguous visible-index slices per batch and LOD
+    // Build contiguous indirect draw commands per (VAO, Material) batch across all its submesh slices & LODs
     std::uint32_t runningGeomSlice = 0;
     stagedDrawCommands.clear();
     for (GpuGeometryBatch& batch : geometryBatches)
@@ -258,28 +282,32 @@ void GpuCuller::PrepareFrameBuffers()
         const std::vector<MeshLod>& lods = batch.mesh->Lods();
         const std::uint32_t lodCount = static_cast<std::uint32_t>(std::min<std::size_t>(lods.size(), 3));
         batch.firstCmdIndex = static_cast<std::uint32_t>(stagedDrawCommands.size());
-        batch.cmdCount = lodCount;
 
-        for (std::uint32_t l = 0; l < lodCount; ++l)
+        for (GpuSubMeshSlot& slot : batch.subMeshSlots)
         {
-            const std::vector<SubMesh>& subs = lods[l].submeshes;
-            const SubMesh& sub = (batch.subMeshIndex < subs.size()) ? subs[batch.subMeshIndex] : lods[0].submeshes[batch.subMeshIndex];
-            DrawElementsIndirectCommand cmd;
-            cmd.count = sub.indexCount;
-            cmd.instanceCount = 0u;
-            cmd.firstIndex = sub.indexOffset;
-            cmd.baseVertex = sub.baseVertex;
-            cmd.baseInstance = runningGeomSlice;
-            stagedDrawCommands.push_back(cmd);
-            runningGeomSlice += batch.maxInstances;
+            slot.firstCmdIndex = static_cast<std::uint32_t>(stagedDrawCommands.size());
+            for (std::uint32_t l = 0; l < lodCount; ++l)
+            {
+                const std::vector<SubMesh>& subs = lods[l].submeshes;
+                const SubMesh& sub = (slot.subMeshIndex < subs.size()) ? subs[slot.subMeshIndex] : lods[0].submeshes[slot.subMeshIndex];
+                DrawElementsIndirectCommand cmd;
+                cmd.count = sub.indexCount;
+                cmd.instanceCount = 0u;
+                cmd.firstIndex = sub.indexOffset;
+                cmd.baseVertex = sub.baseVertex;
+                cmd.baseInstance = runningGeomSlice;
+                stagedDrawCommands.push_back(cmd);
+                runningGeomSlice += slot.maxInstances;
+            }
         }
+        batch.cmdCount = static_cast<std::uint32_t>(stagedDrawCommands.size()) - batch.firstCmdIndex;
     }
 
-    // Patch each instance's batch index to its resolved firstCmdIndex for O(1) GPU lookup
-    for (GpuInstanceData& inst : stagedInstances)
+    // Patch each instance's meta.y to its resolved submesh-slot firstCmdIndex for O(1) GPU lookup
+    for (std::size_t i = 0; i < stagedInstances.size(); ++i)
     {
-        const std::uint32_t bIdx = inst.meta.y;
-        inst.meta.y = geometryBatches[bIdx].firstCmdIndex;
+        const StagedSlotRef ref = stagedSlotRefs[i];
+        stagedInstances[i].meta.y = geometryBatches[ref.batchIndex].subMeshSlots[ref.slotIndex].firstCmdIndex;
     }
 
     std::uint32_t runningImpSlice = 0;
@@ -305,7 +333,8 @@ void GpuCuller::PrepareFrameBuffers()
     instanceSsbo.Update(0, stagedInstances.size() * sizeof(GpuInstanceData), stagedInstances.data());
 }
 
-void GpuCuller::DispatchShadowCull(const glm::mat4& lightViewProjection, const CameraView& mainCamera, const GpuCullConfig& config)
+void GpuCuller::DispatchShadowCull(const glm::mat4& lightViewProjection, const CameraView& mainCamera,
+    const GpuCullConfig& config, float minShadowRadius)
 {
     if (!IsInitialized() || stagedInstances.empty())
         return;
@@ -342,6 +371,7 @@ void GpuCuller::DispatchShadowCull(const glm::mat4& lightViewProjection, const C
     cullShader.SetInt("uImpostorsEnabled", config.impostorsEnabled ? 1 : 0);
     cullShader.SetInt("uForceImpostors", config.forceImpostors ? 1 : 0);
     cullShader.SetFloat("uImpostorDistanceScale", config.impostorDistanceScale);
+    cullShader.SetFloat("uMinShadowRadius", std::max(0.0f, minShadowRadius));
     cullShader.SetInt("uWriteStats", 0);
     cullShader.SetInt("uHiZPyramid", 0);
 
@@ -436,6 +466,7 @@ void GpuCuller::DispatchCull(const CameraView& cameraView, const GpuCullConfig& 
     cullShader.SetInt("uImpostorsEnabled", config.impostorsEnabled ? 1 : 0);
     cullShader.SetInt("uForceImpostors", config.forceImpostors ? 1 : 0);
     cullShader.SetFloat("uImpostorDistanceScale", config.impostorDistanceScale);
+    cullShader.SetFloat("uMinShadowRadius", 0.0f);
     cullShader.SetInt("uWriteStats", 1);
     cullShader.SetInt("uHiZPyramid", 0);
 

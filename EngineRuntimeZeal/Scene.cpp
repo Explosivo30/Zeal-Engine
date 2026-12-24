@@ -414,11 +414,11 @@ Json Encode(const GameObject& o)
             { "fractureToughness", ds.fractureToughness },
             { "colliderShrink", ds.colliderShrink },
             { "maxTimerDestruction", ds.maxTimerDestruction },
-            { "maxActiveDebris", ds.maxActiveDebris },
             { "insideMaterial", ds.insideMaterial },
             { "outsideMaterial", ds.outsideMaterial },
             { "bakedAsset", ds.bakedAsset },
-            { "inheritTimeScale", ds.inheritTimeScale }
+            { "inheritTimeScale", ds.inheritTimeScale },
+            { "debrisCollideWithDebris", ds.debrisCollideWithDebris }
         };
     }
 
@@ -905,11 +905,11 @@ GameObject Decode(const Json& j)
         ds.fractureToughness = Number(d, "fractureToughness", ds.fractureToughness, 0.0f, 1000000.0f);
         ds.colliderShrink = Number(d, "colliderShrink", ds.colliderShrink, 0.85f, 1.0f);
         ds.maxTimerDestruction = Number(d, "maxTimerDestruction", ds.maxTimerDestruction, 0.0f, 3600.0f);
-        ds.maxActiveDebris = std::clamp(d.value("maxActiveDebris", 128), 1, 2048);
         ds.insideMaterial = d.value("insideMaterial", std::string());
         ds.outsideMaterial = d.value("outsideMaterial", std::string());
         ds.bakedAsset = d.value("bakedAsset", std::string());
         ds.inheritTimeScale = d.value("inheritTimeScale", true);
+        ds.debrisCollideWithDebris = d.value("debrisCollideWithDebris", false);
         o.destructible = ds;
     }
 
@@ -1216,6 +1216,9 @@ Json EncodeSceneData(const Scene& scene)
             { "moon", scene.dayNight.moon },
             { "sunVisual", scene.dayNight.sunVisual },
             { "moonVisual", scene.dayNight.moonVisual }
+        }},
+        { "destruction", {
+            { "maxActiveDebris", scene.maxActiveDebris }
         }}
     };
 
@@ -1907,6 +1910,12 @@ Scene Scene::FromJsonString(const std::string& text)
         scene.dayNight.moon = Id(c, "moon");
         scene.dayNight.sunVisual = Id(c, "sunVisual");
         scene.dayNight.moonVisual = Id(c, "moonVisual");
+    }
+
+    if (data.contains("destruction") && data.at("destruction").is_object())
+    {
+        const Json& d = data.at("destruction");
+        scene.maxActiveDebris = std::clamp(d.value("maxActiveDebris", 512), 1, 4096);
     }
 
     std::unordered_set<uint32_t> ids;

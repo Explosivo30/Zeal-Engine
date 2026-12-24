@@ -83,6 +83,7 @@ public:
     ENGINE_API Vector3 GetLogicalVelocity(uint32_t objectId) const;
     ENGINE_API bool IsTimeFrozen(uint32_t objectId) const;
     ENGINE_API void SetBodyMotionType(uint32_t objectId, BodyType type);
+    ENGINE_API void SetBodyCollisionFilter(uint32_t objectId, std::uint32_t layer, std::uint32_t layerMask);
 
     // Runtime joint controls
     ENGINE_API void BreakJoint(uint32_t objectId);

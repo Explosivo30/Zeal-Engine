@@ -406,6 +406,102 @@ void Editor::SceneSettings() {
         }
     }
 
+    // Selective Time Channels Card (live global & per-channel scales, works directly during Play)
+    {
+        const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+            "SelectiveTimeChannels", TR("Selective Time (Channels)", "Tiempo Selectivo (Canales)"),
+            RebelUI::Icon::Play, nullptr, true, false, false);
+        if (card.open) {
+            if (ImGui::BeginTable("##TimeChannelProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                RebelUI::PropertyLabel(TR("Global Scale", "Escala Global"));
+                float globalScale = Time::GetTimeScale();
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::SliderFloat("##GlobalTimeScale", &globalScale, 0.0f, 3.0f, "%.2fx")) {
+                    Time::SetTimeScale(globalScale);
+                }
+
+                const struct {
+                    const char* label;
+                    const char* id;
+                    TimeChannelId channel;
+                } channels[5] = {
+                    {"World (0)", "##TimeChWorld", TimeChannels::World},
+                    {"Player (1)", "##TimeChPlayer", TimeChannels::Player},
+                    {"Enemies (2)", "##TimeChEnemies", TimeChannels::Enemies},
+                    {"Effects (3)", "##TimeChEffects", TimeChannels::Effects},
+                    {"UI (4)", "##TimeChUI", TimeChannels::UI}
+                };
+                for (int i = 0; i < 5; ++i) {
+                    RebelUI::PropertyLabel(channels[i].label);
+                    float chScale = Time::GetChannelScale(channels[i].channel);
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat(channels[i].id, &chScale, 0.0f, 3.0f,
+                                           chScale <= 0.02f ? "0.00x (FROZEN)" : "%.2fx")) {
+                        Time::SetChannelScale(channels[i].channel, chScale);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            const float btnW = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
+            if (RebelUI::Button(TR("Freeze FX", "Congelar FX"), {btnW, 22.0f}, RebelUI::Kind::Secondary)) {
+                const float cur = Time::GetChannelScale(TimeChannels::Effects);
+                Time::SetChannelScale(TimeChannels::Effects, cur > 0.02f ? 0.0f : 1.0f);
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Slow Enemies", "Lento Enem."), {btnW, 22.0f}, RebelUI::Kind::Secondary)) {
+                const float cur = Time::GetChannelScale(TimeChannels::Enemies);
+                Time::SetChannelScale(TimeChannels::Enemies, cur > 0.5f ? 0.25f : 1.0f);
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Reset 1x", "Reset 1x"), {btnW, 22.0f}, RebelUI::Kind::Utility)) {
+                Time::SetTimeScale(1.0f);
+                Time::SetChannelScale(TimeChannels::World, 1.0f);
+                Time::SetChannelScale(TimeChannels::Player, 1.0f);
+                Time::SetChannelScale(TimeChannels::Enemies, 1.0f);
+                Time::SetChannelScale(TimeChannels::Effects, 1.0f);
+                Time::SetChannelScale(TimeChannels::UI, 1.0f);
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
+    // Destruction Budget Card (single scene-wide debris cap instead of repeating per DestructibleComponent)
+    {
+        const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
+            "SceneDestruction", TR("Destruction (Global)", "Destrucción (Global)"),
+            RebelUI::Icon::Cube, nullptr, true, false, false);
+        if (card.open) {
+            if (ImGui::BeginTable("##DestructionGlobalProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                RebelUI::PropertyLabel(TR("Max Debris", "Máx. Escombros"));
+                int maxDebris = settings.maxActiveDebris;
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::SliderInt("##SceneMaxActiveDebris", &maxDebris, 16, 4096)) {
+                    maxDebris = std::clamp(maxDebris, 1, 4096);
+                    settings.maxActiveDebris = maxDebris;
+                    if (playing) {
+                        destructionWorld.SetMaxActiveDebris(maxDebris);
+                    }
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", TR("Scene-wide cap on detached fracture shards alive at once.",
+                                               "Límite global en escena de fragmentos de fractura activos a la vez."));
+                }
+                ImGui::EndTable();
+            }
+            if (playing) {
+                ImGui::TextDisabled("%s: %zu / %d", TR("Active Debris", "Escombros activos"),
+                                    destructionWorld.ActiveDebrisCount(), destructionWorld.GetMaxActiveDebris());
+            }
+            RebelUI::EndComponentCard();
+        }
+    }
+
     // Audio Mixer Card (Master / SFX / Music / Voice buses)
     {
         const RebelUI::ComponentCardResult card = RebelUI::BeginComponentCard(
@@ -467,7 +563,7 @@ namespace
     public:
         const char* Id() const override { return "SceneSettings"; }
         const char* Name() const override { return ZealUI::TR("Scene Settings", "Ajustes de Escena"); }
-        bool DisableDuringPlay() const override { return true; }
+        bool DisableDuringPlay() const override { return false; }
         void Draw(Editor& editor, float) override { editor.DrawSceneSettingsPanel(&open); }
     };
 }
