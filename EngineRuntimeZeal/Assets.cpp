@@ -510,6 +510,13 @@ const Model* AssetManager::GetSkinnedModel(const std::string& key) {
     if (!asset || asset->vertices.empty()) return nullptr;
     try {
         std::unique_ptr<Model> model = std::make_unique<Model>(asset->vertices, asset->indices, asset->submeshes);
+        if (!asset->deltas.empty()) {
+            GLint64 maxBytes = 0;
+            glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &maxBytes);
+            const size_t bytes = asset->deltas.size() * sizeof(MorphDelta);
+            if (bytes > static_cast<size_t>(maxBytes)) throw std::runtime_error("Morphs exceed GPU buffer limit: " + resolved);
+            model->shapeDeltas.Create(bytes, asset->deltas.data());
+        }
         const Model* ptr = model.get();
         skinnedModels.emplace(resolved, std::move(model));
         return ptr;
@@ -799,6 +806,10 @@ void AssetManager::Scan() {
         AssetKind kind;
         if (ext == ".obj" || ext == ".glb" || ext == ".gltf") kind = AssetKind::Mesh;
         else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".ktx2") kind = AssetKind::Texture;
+        else if (ext == ".zealanim") kind = AssetKind::Clip;
+        else if (ext == ".zealgraph") kind = AssetKind::AnimatorGraph;
+        else if (ext == ".zealrig") kind = AssetKind::ControlRig;
+        else if (ext == ".zealface") kind = AssetKind::Expressions;
         else if (ext == ".zealmat") kind = AssetKind::Material;
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;

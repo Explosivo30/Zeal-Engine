@@ -213,7 +213,9 @@ void Editor::DrawViewportPanel(float dt) {
     TickPlay(dt);
     SyncCursorLock();
     if (!playing) {
+        const auto animationStart = std::chrono::steady_clock::now();
         UpdateEditSkinPalettes();
+        animationCpuMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - animationStart).count();
     }
     const Scene& visibleScene = RenderScene();
     if (!playing) {

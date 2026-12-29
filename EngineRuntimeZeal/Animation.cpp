@@ -24,6 +24,8 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include "AnimationImport.inl"
+#include "AnimationStudio.h"
 
 namespace {
 
@@ -63,6 +65,9 @@ glm::vec3 SampleVec3Track(const std::vector<Vec3Key>& keys, float t, const glm::
 
     const float span = keys[high].time - keys[low].time;
     const float factor = (span > ZealConstants::Animation::MinKeySpan) ? std::clamp((t - keys[low].time) / span, 0.0f, 1.0f) : 0.0f;
+    if (keys[low].mode == TrackInterpolation::Step) return keys[low].value;
+    if (keys[low].mode == TrackInterpolation::Cubic)
+        return InterpolateCubic(keys[low].value, keys[low].outgoing, keys[high].value, keys[high].incoming, factor, span);
     return glm::mix(keys[low].value, keys[high].value, factor);
 }
 
@@ -83,6 +88,10 @@ glm::quat SampleQuatTrack(const std::vector<QuatKey>& keys, float t, const glm::
 
     const float span = keys[high].time - keys[low].time;
     const float factor = (span > ZealConstants::Animation::MinKeySpan) ? std::clamp((t - keys[low].time) / span, 0.0f, 1.0f) : 0.0f;
+    if (keys[low].mode == TrackInterpolation::Step) return keys[low].value;
+    if (keys[low].mode == TrackInterpolation::Cubic)
+        return glm::normalize(InterpolateCubic(keys[low].value, keys[low].outgoing, keys[high].value,
+                                               keys[high].incoming, factor, span));
     return glm::normalize(glm::slerp(keys[low].value, keys[high].value, factor));
 }
 
@@ -104,7 +113,7 @@ void ResolveGlobalTransform(std::size_t index,
         return;
     }
 
-    const glm::mat4 local = ComposeTRS(localPoses[index]);
+    const glm::mat4 local = skeleton.bones[index].parentSpace * ComposeTRS(localPoses[index]);
     const int parent = skeleton.bones[index].parentIndex;
     if (parent >= 0 && static_cast<std::size_t>(parent) < skeleton.bones.size() && static_cast<std::size_t>(parent) != index)
     {
@@ -403,14 +412,17 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
         throw std::runtime_error("Failed to load glTF buffers: " + pathStr);
     }
 
+    if (cgltf_validate(data) != cgltf_result_success) throw std::runtime_error("Invalid glTF: " + pathStr);
+    if (data->skins_count > 1) throw std::runtime_error("Expected one skeleton per character: " + pathStr);
     SkinnedModelAsset asset;
+    std::vector<size_t> firstShapes(data->meshes_count);
 
     // 1. Load skeleton from the first skin (if present).
     std::unordered_map<const cgltf_node*, int> nodeToBoneIndex;
     if (data->skins_count > 0)
     {
         const cgltf_skin& skin = data->skins[0];
-        const std::size_t jointCount = std::min<std::size_t>(skin.joints_count, kMaxSkinJoints);
+        const std::size_t jointCount = skin.joints_count;
         asset.skeleton.bones.resize(jointCount);
 
         for (std::size_t i = 0; i < jointCount; i++)
@@ -458,6 +470,10 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                     asset.skeleton.bones[i].parentIndex = it->second;
                     break;
                 }
+                float local[16];
+                cgltf_node_transform_local(parentNode, local);
+                Bone& bone = asset.skeleton.bones[i];
+                bone.parentSpace = glm::make_mat4(local) * bone.parentSpace;
                 parentNode = parentNode->parent;
             }
         }
@@ -488,6 +504,11 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
     for (std::size_t m = 0; m < data->meshes_count; m++)
     {
         const cgltf_mesh& mesh = data->meshes[m];
+        firstShapes[m] = asset.shapeNames.size();
+        const cgltf_node* meshNode = nullptr;
+        for (size_t n = 0; n < data->nodes_count; ++n)
+            if (data->nodes[n].mesh == &mesh) { meshNode = &data->nodes[n]; break; }
+        ReadShapes(asset, mesh, meshNode);
         for (std::size_t p = 0; p < mesh.primitives_count; p++)
         {
             const cgltf_primitive& prim = mesh.primitives[p];
@@ -498,11 +519,15 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
             const cgltf_accessor* uvAcc = nullptr;
             const cgltf_accessor* tanAcc = nullptr;
             const cgltf_accessor* jointsAcc = nullptr;
+            const cgltf_accessor* tangentAcc = nullptr;
             const cgltf_accessor* weightsAcc = nullptr;
 
             for (std::size_t a = 0; a < prim.attributes_count; a++)
             {
                 const cgltf_attribute& attr = prim.attributes[a];
+                if (attr.type == cgltf_attribute_type_joints && attr.index != 0)
+                    throw std::runtime_error("Maximum four skin influences per vertex: " + pathStr);
+                if (attr.type == cgltf_attribute_type_tangent) tangentAcc = attr.data;
                 if (attr.type == cgltf_attribute_type_position) posAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_normal) normAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_texcoord && attr.index == 0) uvAcc = attr.data;
@@ -514,7 +539,6 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
             if (posAcc == nullptr || posAcc->count == 0) continue;
 
             const std::uint32_t baseVertex = static_cast<std::uint32_t>(asset.vertices.size());
-            const std::uint32_t indexOffset = static_cast<std::uint32_t>(asset.indices.size());
             asset.vertices.resize(baseVertex + posAcc->count);
             hasExplicitTangent.resize(asset.vertices.size(), false);
 
@@ -522,6 +546,7 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
             {
                 SkinnedVertex& vert = asset.vertices[baseVertex + v];
 
+                if (tangentAcc) cgltf_accessor_read_float(tangentAcc, v, glm::value_ptr(vert.tangent), 4);
                 cgltf_float pos[3]{ 0.0f, 0.0f, 0.0f };
                 cgltf_accessor_read_float(posAcc, v, pos, 3);
                 vert.position = glm::vec3(pos[0], pos[1], pos[2]);
@@ -554,13 +579,9 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                 {
                     cgltf_uint j[4]{ 0, 0, 0, 0 };
                     cgltf_accessor_read_uint(jointsAcc, v, j, 4);
-                    const std::uint32_t maxJoint = asset.skeleton.bones.empty()
-                        ? 0u : static_cast<std::uint32_t>(asset.skeleton.bones.size() - 1);
-                    vert.joints = glm::uvec4(
-                        std::min<std::uint32_t>(j[0], maxJoint),
-                        std::min<std::uint32_t>(j[1], maxJoint),
-                        std::min<std::uint32_t>(j[2], maxJoint),
-                        std::min<std::uint32_t>(j[3], maxJoint));
+                    for (cgltf_uint index : j)
+                        if (index >= asset.skeleton.bones.size()) throw std::runtime_error("Invalid joint index: " + pathStr);
+                    vert.joints = glm::uvec4(j[0], j[1], j[2], j[3]);
                 }
 
                 if (weightsAcc != nullptr && v < weightsAcc->count)
@@ -579,6 +600,13 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                 }
             }
 
+            SkinPrimitive part;
+            part.firstVertex = baseVertex;
+            part.vertexCount = static_cast<uint32_t>(posAcc->count);
+            part.firstIndex = static_cast<uint32_t>(asset.indices.size());
+            part.firstShape = static_cast<uint32_t>(firstShapes[m]);
+            if (prim.material) part.materialSlot = static_cast<uint32_t>(prim.material - data->materials);
+            ReadDeltas(asset, part, prim);
             if (prim.indices != nullptr)
             {
                 asset.indices.reserve(asset.indices.size() + prim.indices->count);
@@ -595,14 +623,17 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                     asset.indices.push_back(baseVertex + static_cast<std::uint32_t>(idx));
                 }
             }
+            const std::uint32_t matSlot = resolveMaterialSlot(prim.material);
+            part.materialSlot = matSlot;
+            part.indexCount = static_cast<std::uint32_t>(asset.indices.size()) - part.firstIndex;
+            if (!tangentAcc) GenerateSkinTangents(asset, part);
+            asset.primitives.push_back(part);
 
-            const std::uint32_t indexCount = static_cast<std::uint32_t>(asset.indices.size()) - indexOffset;
-            if (indexCount > 0)
+            if (part.indexCount > 0)
             {
-                const std::uint32_t matSlot = resolveMaterialSlot(prim.material);
                 SkinnedSubMesh sub;
-                sub.indexOffset = indexOffset;
-                sub.indexCount = indexCount;
+                sub.indexOffset = part.firstIndex;
+                sub.indexCount = part.indexCount;
                 sub.materialSlot = matSlot;
                 sub.name = (mesh.name != nullptr && mesh.name[0] != '\0')
                     ? std::string(mesh.name)
@@ -635,6 +666,12 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
             const cgltf_animation_channel& channel = anim.channels[ch];
             if (channel.target_node == nullptr || channel.sampler == nullptr) continue;
 
+            if (channel.target_path == cgltf_animation_path_type_weights && channel.target_node->mesh)
+            {
+                const cgltf_mesh& mesh = *channel.target_node->mesh;
+                ReadMorphTracks(clip, *channel.sampler, firstShapes[&mesh - data->meshes], mesh.primitives[0].targets_count);
+                continue;
+            }
             const auto boneIt = nodeToBoneIndex.find(channel.target_node);
             if (boneIt == nodeToBoneIndex.end()) continue;
 
@@ -654,57 +691,16 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                 boneToChannel[boneIndex] = channelIdx;
             }
 
-            const cgltf_animation_sampler& sampler = *channel.sampler;
-            if (sampler.input == nullptr || sampler.output == nullptr) continue;
-            const std::size_t keyCount = std::min(sampler.input->count, sampler.output->count);
-            if (keyCount == 0) continue;
-
-            BoneChannel& dst = clip.channels[channelIdx];
-
-            if (channel.target_path == cgltf_animation_path_type_translation)
-            {
-                dst.positions.resize(keyCount);
-                for (std::size_t k = 0; k < keyCount; k++)
-                {
-                    cgltf_float t = 0.0f;
-                    cgltf_float v[3]{ 0.0f, 0.0f, 0.0f };
-                    cgltf_accessor_read_float(sampler.input, k, &t, 1);
-                    cgltf_accessor_read_float(sampler.output, k, v, 3);
-                    dst.positions[k] = { t, glm::vec3(v[0], v[1], v[2]) };
-                    clip.duration = std::max(clip.duration, t);
-                }
-            }
-            else if (channel.target_path == cgltf_animation_path_type_rotation)
-            {
-                dst.rotations.resize(keyCount);
-                for (std::size_t k = 0; k < keyCount; k++)
-                {
-                    cgltf_float t = 0.0f;
-                    cgltf_float q[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-                    cgltf_accessor_read_float(sampler.input, k, &t, 1);
-                    cgltf_accessor_read_float(sampler.output, k, q, 4);
-                    dst.rotations[k] = { t, glm::normalize(glm::quat(q[3], q[0], q[1], q[2])) };
-                    clip.duration = std::max(clip.duration, t);
-                }
-            }
-            else if (channel.target_path == cgltf_animation_path_type_scale)
-            {
-                dst.scales.resize(keyCount);
-                for (std::size_t k = 0; k < keyCount; k++)
-                {
-                    cgltf_float t = 0.0f;
-                    cgltf_float v[3]{ 1.0f, 1.0f, 1.0f };
-                    cgltf_accessor_read_float(sampler.input, k, &t, 1);
-                    cgltf_accessor_read_float(sampler.output, k, v, 3);
-                    dst.scales[k] = { t, glm::vec3(v[0], v[1], v[2]) };
-                    clip.duration = std::max(clip.duration, t);
-                }
-            }
+            ReadBoneTrack(clip, clip.channels[channelIdx], channel);
         }
 
         asset.clips.push_back(std::move(clip));
     }
 
+    std::vector<BonePose> rest;
+    std::vector<glm::mat4> globals;
+    SampleClipPose(asset.skeleton, {}, 0, false, rest);
+    ComputeSkinMatrices(asset.skeleton, rest, globals, asset.restMatrices);
     return asset;
 }
 
@@ -986,6 +982,11 @@ void ComputeSkinMatrices(const SkeletonAsset& skeleton,
     }
 }
 
+void AnimatorInstance::ApplyPose(const SkeletonAsset& skeleton, const std::vector<BonePose>& pose)
+{
+    ComputeSkinMatrices(skeleton, pose, globalTransforms, skinMatrices);
+}
+
 void AnimatorInstance::Play(const char* clipName, bool shouldLoop, float playbackSpeed)
 {
     currentClip = (clipName != nullptr) ? clipName : "";
@@ -1044,6 +1045,7 @@ bool AnimatorInstance::EvaluateAtTime(const SkinnedModelAsset& model,
         return false;
     }
 
+    SampleMorphWeights(model, model.clips[clipIdx], timeSeconds, shouldLoop, morphWeights);
     currentClip = model.clips[static_cast<std::size_t>(clipIdx)].name;
     currentTime = timeSeconds;
     loop = shouldLoop;
@@ -1110,6 +1112,7 @@ void AnimatorInstance::Update(const SkinnedModelAsset& model,
         }
     }
 
+    SampleMorphWeights(model, clip, currentTime, loop, morphWeights);
     SampleClipPose(model.skeleton, clip, currentTime, loop, poseB);
 
     // Handle active CrossFade transition between prevClip and currentClip.
@@ -1122,6 +1125,10 @@ void AnimatorInstance::Update(const SkinnedModelAsset& model,
             prevTime += logicalDt * speed;
             SampleClipPose(model.skeleton, model.clips[static_cast<std::size_t>(prevIdx)], prevTime, prevLoop, poseA);
             const float alpha = std::clamp(fadeElapsed / fadeDuration, 0.0f, 1.0f);
+            std::vector<float> previousWeights;
+            SampleMorphWeights(model, model.clips[prevIdx], prevTime, prevLoop, previousWeights);
+            for (size_t i = 0; i < morphWeights.size(); ++i)
+                morphWeights[i] = glm::mix(previousWeights[i], morphWeights[i], alpha);
             BlendPoses(poseA, poseB, alpha, finalPose);
         }
         else
@@ -1207,11 +1214,265 @@ void Unbind()
     gAnimInstances = nullptr;
 }
 
+static AnimationPlayback* ResolvePlayback(GameObject& object, AnimatorInstance& instance,
+                                          AssetManager& assets, const SkinnedModelAsset& asset)
+{
+    AnimatorComponent& component = *object.animator;
+    if (!instance.playback || instance.playback->key != component.animationAsset ||
+        instance.playback->modelKey != object.skinnedMesh->modelAsset ||
+        instance.playback->overrides != component.clipOverrides || instance.playback->loop != component.loop)
+    {
+        instance.playback = std::make_shared<AnimationPlayback>();
+        AnimationPlayback& player = *instance.playback;
+        player.key = component.animationAsset;
+        player.modelKey = object.skinnedMesh->modelAsset;
+        player.overrides = component.clipOverrides;
+        player.loop = component.loop;
+        player.actorId = object.id;
+        try
+        {
+            const AnimationDocument document = AnimationDocument::Load(assets.Path(player.key));
+            if (!document.model.empty() && assets.ResolveKey(object.skinnedMesh->modelAsset) != assets.ResolveKey(document.model))
+                throw std::runtime_error("Animation belongs to a different model");
+            player.Initialize(document, asset, &assets, &component);
+        }
+        catch (const std::exception& error)
+        {
+            player.error = error.what();
+            assets.messages.push_back(player.key + ": " + player.error);
+        }
+    }
+    return instance.playback->error.empty() ? instance.playback.get() : nullptr;
+}
+
+bool PreviewAtTime(GameObject& object, AnimatorInstance& instance, AssetManager& assets,
+                   const SkinnedModelAsset& asset)
+{
+    if (!object.animator || !object.skinnedMesh)
+        return false;
+    const AnimatorComponent& component = *object.animator;
+    if (component.animationAsset.empty())
+    {
+        instance.playback.reset();
+        if (asset.clips.empty())
+            return false;
+        const std::string& clip = component.clipName.empty() ? asset.clips.front().name : component.clipName;
+        return instance.EvaluateAtTime(asset, clip.c_str(), component.currentTime, component.loop);
+    }
+
+    AnimationPlayback* player = ResolvePlayback(object, instance, assets, asset);
+    if (!player)
+        return false;
+    // Scrubbing never starts dialogue or dispatches gameplay events.
+    player->actorId = 0;
+    for (LayerPlayback& layer : player->layers)
+        layer.time = component.currentTime;
+    player->Advance(asset, 0);
+    instance.ApplyPose(asset.skeleton, player->result.bones);
+    instance.morphWeights = player->result.shapes;
+    return true;
+}
+
+void PrepareScene(Scene& scene, AssetManager& assets,
+                  std::unordered_map<std::uint32_t, AnimatorInstance>& instances,
+                  std::unordered_map<std::uint32_t, std::vector<glm::mat4>>& skinPalettes)
+{
+    for (GameObject& object : scene.objects)
+    {
+        if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty() ||
+            !object.animator || !object.animator->enabled)
+            continue;
+        const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
+        if (!asset)
+            continue;
+        AnimatorInstance& instance = instances[object.id];
+        if (!PreviewAtTime(object, instance, assets, *asset))
+            continue;
+        const AnimatorComponent& component = *object.animator;
+        if (instance.playback)
+        {
+            instance.playback->actorId = object.id;
+            instance.playback->activeVoice.clear();
+        }
+        else if (component.playing)
+        {
+            const std::string clip = instance.CurrentClip();
+            instance.Play(clip.c_str(), component.loop, component.speed);
+        }
+        instance.SetCurrentTime(component.currentTime);
+        object.skinnedMesh->morphWeights = instance.morphWeights;
+        skinPalettes[object.id] = instance.GetSkinMatrices();
+    }
+}
+
+static bool SetParameter(uint32_t id, const char* name, int type, float value)
+{
+    if (!name || !gAnimScene || !gAnimInstances || !gAnimAssets || !std::isfinite(value)) return false;
+    GameObject* object = gAnimScene->Find(id);
+    if (!object || !object->animator || !object->skinnedMesh || object->animator->animationAsset.empty()) return false;
+    const SkinnedModelAsset* asset = gAnimAssets->GetSkinnedAsset(object->skinnedMesh->modelAsset);
+    if (!asset) return false;
+    AnimationPlayback* player = ResolvePlayback(*object, (*gAnimInstances)[id], *gAnimAssets, *asset);
+    if (!player) return false;
+    if (type == 3 && player->weights.count(name))
+    {
+        player->weights[name] = std::clamp(value, 0.f, 1.f);
+        return true;
+    }
+    for (const GraphParameter& parameter : player->graph.parameters)
+        if (parameter.type == type && parameter.name == name)
+        {
+            player->values[name] = value;
+            return true;
+        }
+    return false;
+}
+
+bool SetFloat(uint32_t id, const char* name, float value)
+{
+    return SetParameter(id, name, 0, value);
+}
+
+bool SetBool(uint32_t id, const char* name, bool value)
+{
+    return SetParameter(id, name, 1, value ? 1.0f : 0.0f);
+}
+
+bool SetTrigger(uint32_t id, const char* name)
+{
+    return SetParameter(id, name, 2, 1.0f);
+}
+
+bool SetLayerWeight(uint32_t id, const char* name, float value)
+{
+    return SetParameter(id, name, 3, value);
+}
+
+float GetFloat(std::uint32_t objectId, const char* name, float fallback)
+{
+    if (!name || !gAnimInstances)
+    {
+        return fallback;
+    }
+
+    const auto it = gAnimInstances->find(objectId);
+
+    if (it == gAnimInstances->end() || !it->second.playback)
+    {
+        return fallback;
+    }
+
+    const auto found = it->second.playback->values.find(name);
+    return (found != it->second.playback->values.end()) ? found->second : fallback;
+}
+
+bool GetBool(std::uint32_t objectId, const char* name, bool fallback)
+{
+    if (!name || !gAnimInstances)
+    {
+        return fallback;
+    }
+
+    const auto it = gAnimInstances->find(objectId);
+
+    if (it == gAnimInstances->end() || !it->second.playback)
+    {
+        return fallback;
+    }
+
+    const auto found = it->second.playback->values.find(name);
+    return (found != it->second.playback->values.end()) ? (found->second >= 0.5f) : fallback;
+}
+
+float GetLayerWeight(std::uint32_t objectId, const char* name, float fallback)
+{
+    if (!name || !gAnimInstances)
+    {
+        return fallback;
+    }
+
+    const auto it = gAnimInstances->find(objectId);
+
+    if (it == gAnimInstances->end() || !it->second.playback)
+    {
+        return fallback;
+    }
+
+    const auto found = it->second.playback->weights.find(name);
+    return (found != it->second.playback->weights.end()) ? found->second : fallback;
+}
+
+std::string CurrentState(std::uint32_t objectId, const char* layerName)
+{
+    if (!gAnimInstances)
+    {
+        return {};
+    }
+
+    const auto it = gAnimInstances->find(objectId);
+
+    if (it == gAnimInstances->end() || !it->second.playback)
+    {
+        return {};
+    }
+
+    return it->second.playback->CurrentStateName(layerName ? layerName : "");
+}
+
+float NormalizedTime(std::uint32_t objectId, const char* layerName)
+{
+    if (!gAnimInstances)
+    {
+        return 0.0f;
+    }
+
+    const auto it = gAnimInstances->find(objectId);
+
+    if (it == gAnimInstances->end() || !it->second.playback)
+    {
+        return 0.0f;
+    }
+
+    return it->second.playback->StateNormalizedTime(layerName ? layerName : "");
+}
+
+bool PlayMontage(std::uint32_t objectId, const char* clipPath, const char* slotOrLayer,
+                 float fadeIn, float fadeOut)
+{
+    if (!clipPath || clipPath[0] == '\0' || !gAnimScene || !gAnimAssets || !gAnimInstances)
+    {
+        return false;
+    }
+
+    GameObject* object = gAnimScene->Find(objectId);
+
+    if (!object || !object->animator || !object->skinnedMesh || object->animator->animationAsset.empty())
+    {
+        return false;
+    }
+
+    const SkinnedModelAsset* asset = gAnimAssets->GetSkinnedAsset(object->skinnedMesh->modelAsset);
+
+    if (!asset)
+    {
+        return false;
+    }
+
+    AnimationPlayback* player = ResolvePlayback(*object, (*gAnimInstances)[objectId], *gAnimAssets, *asset);
+
+    if (!player)
+    {
+        return false;
+    }
+
+    return player->PlayMontage(clipPath, *asset, gAnimAssets, slotOrLayer ? slotOrLayer : "", fadeIn, fadeOut);
+}
+
 bool Play(std::uint32_t objectId, const char* clipName, bool loop, float speed)
 {
     if (!gAnimScene || !gAnimInstances || !clipName || clipName[0] == '\0') return false;
     GameObject* obj = gAnimScene->Find(objectId);
-    if (!obj || !obj->animator) return false;
+    if (!obj || !obj->animator || !obj->animator->animationAsset.empty()) return false;
     obj->animator->clipName = clipName;
     obj->animator->loop = loop;
     obj->animator->speed = speed;
@@ -1224,7 +1485,7 @@ bool CrossFade(std::uint32_t objectId, const char* clipName, float fadeDuration,
 {
     if (!gAnimScene || !gAnimInstances || !clipName || clipName[0] == '\0') return false;
     GameObject* obj = gAnimScene->Find(objectId);
-    if (!obj || !obj->animator) return false;
+    if (!obj || !obj->animator || !obj->animator->animationAsset.empty()) return false;
     obj->animator->clipName = clipName;
     obj->animator->loop = loop;
     obj->animator->playing = true;
@@ -1247,7 +1508,10 @@ void Stop(std::uint32_t objectId)
     if (gAnimInstances)
     {
         const auto it = gAnimInstances->find(objectId);
-        if (it != gAnimInstances->end()) it->second.Stop();
+        if (it != gAnimInstances->end()) {
+            it->second.Stop();
+            it->second.playback.reset();
+        }
     }
 }
 
@@ -1271,6 +1535,10 @@ bool IsPlaying(std::uint32_t objectId)
 {
     if (!gAnimInstances) return false;
     const auto it = gAnimInstances->find(objectId);
+    if (it != gAnimInstances->end() && it->second.playback && gAnimScene) {
+        const GameObject* object = gAnimScene->Find(objectId);
+        return object && object->animator && object->animator->playing && it->second.playback->error.empty();
+    }
     return (it != gAnimInstances->end()) && it->second.IsPlaying();
 }
 
@@ -1278,6 +1546,12 @@ std::string CurrentClip(std::uint32_t objectId)
 {
     if (!gAnimInstances) return {};
     const auto it = gAnimInstances->find(objectId);
+    if (it != gAnimInstances->end() && it->second.playback && !it->second.playback->layers.empty()) {
+        const AnimationPlayback& player = *it->second.playback;
+        const LayerPlayback& layer = player.layers.front();
+        return player.graph.layers.front().states[layer.state].clip.empty() ? player.key :
+            player.graph.layers.front().states[layer.state].clip;
+    }
     return (it != gAnimInstances->end()) ? it->second.CurrentClip() : std::string{};
 }
 
@@ -1301,6 +1575,55 @@ bool GetBoneWorldMatrix(std::uint32_t objectId, const char* boneName, glm::mat4&
     return true;
 }
 
+bool GetBoneWorldPosition(std::uint32_t objectId, const char* boneName, Vector3& outPosition)
+{
+    glm::mat4 world(1.0f);
+
+    if (!GetBoneWorldMatrix(objectId, boneName, world))
+    {
+        return false;
+    }
+
+    outPosition = Vector3(world[3].x, world[3].y, world[3].z);
+    return true;
+}
+
+bool GetBoneWorldRotation(std::uint32_t objectId, const char* boneName, Quaternion& outRotation)
+{
+    glm::mat4 world(1.0f);
+
+    if (!GetBoneWorldMatrix(objectId, boneName, world))
+    {
+        return false;
+    }
+
+    glm::vec3 col0(world[0]);
+    glm::vec3 col1(world[1]);
+    glm::vec3 col2(world[2]);
+
+    const float len0 = glm::length(col0);
+    const float len1 = glm::length(col1);
+    const float len2 = glm::length(col2);
+
+    if (len0 > ZealConstants::Animation::ReachEpsilon)
+    {
+        col0 /= len0;
+    }
+
+    if (len1 > ZealConstants::Animation::ReachEpsilon)
+    {
+        col1 /= len1;
+    }
+
+    if (len2 > ZealConstants::Animation::ReachEpsilon)
+    {
+        col2 /= len2;
+    }
+
+    outRotation = Quaternion(glm::normalize(glm::quat_cast(glm::mat3(col0, col1, col2))));
+    return true;
+}
+
 void StepScene(Scene& scene,
                AssetManager& assets,
                std::unordered_map<std::uint32_t, AnimatorInstance>& instances,
@@ -1308,6 +1631,7 @@ void StepScene(Scene& scene,
                ScriptRunner* scriptRunner)
 {
     std::vector<AnimationEvent> extraEvents;
+    std::vector<GraphEvent> graphEvents;
     for (GameObject& object : scene.objects)
     {
         if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
@@ -1319,6 +1643,20 @@ void StepScene(Scene& scene,
             continue;
 
         AnimatorInstance& inst = instances[object.id];
+        if (!object.animator->animationAsset.empty())
+        {
+            AnimationPlayback* player = ResolvePlayback(object, inst, assets, *asset);
+            if (!player) continue;
+            AnimatorComponent& component = *object.animator;
+            const float dt = component.playing ? Time::DeltaTimeFor(component.timeChannel, object.timeScale) * component.speed : 0;
+            player->Advance(*asset, dt, &graphEvents);
+            component.currentTime = player->layers.front().time;
+            inst.SetCurrentTime(component.currentTime);
+            inst.ApplyPose(asset->skeleton, player->result.bones);
+            object.skinnedMesh->morphWeights = player->result.shapes;
+            skinPalettes[object.id] = inst.GetSkinMatrices();
+            continue;
+        }
         if (!object.animator->clipName.empty() && inst.CurrentClip() != object.animator->clipName &&
             object.animator->playing)
         {
@@ -1365,7 +1703,14 @@ void StepScene(Scene& scene,
             inst.EvaluateAtTime(*asset, object.animator->clipName.c_str(), object.animator->currentTime,
                                 object.animator->loop);
         }
+        object.skinnedMesh->morphWeights = inst.morphWeights;
         skinPalettes[object.id] = inst.GetSkinMatrices();
+    }
+    // A script can stop the current graph or change the scene from inside OnEvent.
+    for (const GraphEvent& item : graphEvents)
+    {
+        EventDispatchContext context{item.actorId, item.clip.c_str(), item.event.time, scriptRunner};
+        DispatchEventToScripts(item.event.name.c_str(), &context);
     }
 }
 

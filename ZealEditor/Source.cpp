@@ -5,6 +5,7 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include "Editor.h"
+#include "Panels/AnimationPanel.h"
 #include "GamePackager.h"
 #include "Project.h"
 #include "../EngineRuntimeZeal/CrashHandler.h"
@@ -147,6 +148,25 @@ void VerifyOpenGL46Context() {
         glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
         glDebugMessageControl(GL_DONT_CARE, GL_DEBUG_TYPE_PERFORMANCE, GL_DONT_CARE, 0, nullptr, GL_FALSE);
     }
+}
+
+void BakeProjectAnimation(const std::filesystem::path& projectRoot, const std::string& reference) {
+    AssetManager assets(projectRoot);
+    const std::filesystem::path path = assets.Path(reference);
+    if (path.extension() != ".zealanim")
+        throw std::runtime_error("Expected a .zealanim clip");
+    AnimationDocument document = AnimationDocument::Load(path);
+    if (document.model.empty() || !document.layers.empty())
+        throw std::runtime_error("The clip needs a model and cannot contain graph layers.");
+    const SkinnedModelAsset model = LoadGltfSkinnedAsset(assets.Path(document.model));
+    if (!document.clip.voice.empty()) {
+        document.clip.analysis = AnalyzeDialogue(assets.Path(document.clip.voice));
+        document.clip.duration = std::max(document.clip.duration, document.clip.analysis.keys.back().time);
+    }
+    BakeAnimation(document, model);
+    document.Save(path);
+    std::cout << "Baked " << reference << " | Bones=" << document.clip.baked.size()
+              << " | Lip keys=" << document.clip.analysis.keys.size() << '\n';
 }
 
 void ProbeOpenGL46Capabilities(Renderer& renderer) {
@@ -400,6 +420,8 @@ void main() {
 int main(int argc, char** argv) {
     bool uiPreview = false;
     bool componentPreview = false;
+    std::string animationPreview;
+    bool animationWindowTest = false;
     bool glProbe = false;
     bool forceImpostorsFlag = false;
     bool buildGameCli = false;
@@ -407,6 +429,7 @@ int main(int argc, char** argv) {
     bool attachConsoleFlag = false;
     std::string buildPlatformCli;
     std::string bakeImpostorMesh;
+    std::string animationToBake;
     int previewWidth = 1440, previewHeight = 900;
     std::string requestedScene;
     std::filesystem::path requestedProject;
@@ -418,10 +441,17 @@ int main(int argc, char** argv) {
         else if (argument == "--console") { attachConsoleFlag = true; }
         else if (argument == "--no-open") { noOpenFolderCli = true; }
         else if (argument == "--platform" && i + 1 < argc) { buildPlatformCli = argv[++i]; }
+        else if (argument == "--animation-preview" && i + 1 < argc) { animationPreview = argv[++i]; uiPreview = true; }
+        else if (argument == "--open-animation" && i + 1 < argc) { animationPreview = argv[++i]; }
+        else if (argument == "--animation-window-test" && i + 1 < argc) {
+            animationPreview = argv[++i];
+            animationWindowTest = uiPreview = true;
+        }
         else if (argument == "--ui-preview") { uiPreview = true; }
         else if (argument == "--ui-components") { uiPreview = true; componentPreview = true; }
         else if (argument == "--force-impostors") { forceImpostorsFlag = true; }
         else if (argument == "--bake-impostor" && i + 1 < argc) { bakeImpostorMesh = argv[++i]; uiPreview = true; }
+        else if (argument == "--bake-animation" && i + 1 < argc) { animationToBake = argv[++i]; uiPreview = true; }
         else if (argument == "--width" && i + 1 < argc) previewWidth = std::clamp(std::atoi(argv[++i]), 1024, 3840);
         else if (argument == "--height" && i + 1 < argc) previewHeight = std::clamp(std::atoi(argv[++i]), 700, 2160);
         else if (argument == "--scene" && i + 1 < argc) requestedScene = argv[++i];
@@ -468,6 +498,10 @@ int main(int argc, char** argv) {
         const std::filesystem::path projectRoot =
             activeProject.has_value() ? activeProject->Root() : root;
 
+        if (!animationToBake.empty()) {
+            BakeProjectAnimation(projectRoot, animationToBake);
+            return 0;
+        }
         if (buildGameCli) {
             std::string startupScene = requestedScene;
             if (startupScene.empty()) {
@@ -532,6 +566,11 @@ int main(int argc, char** argv) {
         ImGui::CreateContext();
         runtime.imgui = true;
         auto& io = ImGui::GetIO();
+        bool platformWindows = !uiPreview || animationWindowTest;
+#if defined(__linux__)
+        if (std::getenv("WAYLAND_DISPLAY") && !std::getenv("DISPLAY")) platformWindows = false;
+#endif
+        if (platformWindows) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
         io.IniFilename = uiPreview ? nullptr : layout.c_str();
         if (io.IniFilename) LoadEditorLayout(root / "editor-layout.ini");
@@ -541,10 +580,23 @@ int main(int argc, char** argv) {
         runtime.platform = true;
         if (!ImGui_ImplOpenGL3_Init("#version 460 core")) throw std::runtime_error("Could not initialize the OpenGL interface.");
         runtime.backend = true;
+        if (animationWindowTest) {
+            if (!platformWindows) throw std::runtime_error("Platform windows unavailable in this session.");
+            // Exercise the real GLFW contexts offscreen and retain their back buffers for capture.
+            ImGui::GetPlatformIO().Platform_ShowWindow = [](ImGuiViewport*) {};
+            ImGui::GetPlatformIO().Platform_SwapBuffers = [](ImGuiViewport*, void*) {};
+        }
 
         std::unique_ptr<ProjectSession> session = std::make_unique<ProjectSession>(root, projectRoot, requestedScene);
         Editor& initialEditor = session->editor;
         initialEditor.AttachWindow(runtime.window);
+        if (!animationPreview.empty()) {
+            for (const GameObject& object : initialEditor.scene.objects) {
+                if (!object.skinnedMesh) continue;
+                initialEditor.OpenAnimation(object.id, animationPreview == "new" ? "" : animationPreview);
+                break;
+            }
+        }
 
         // Route OS drag-and-drop files (Windows Explorer) directly into the active Editor session
         ProjectSession* activeSessionPtr = session.get();
@@ -631,7 +683,7 @@ int main(int argc, char** argv) {
 
             int w = 0, h = 0;
             glfwGetFramebufferSize(runtime.window, &w, &h);
-            if (w == 0 || h == 0) {
+            if ((w == 0 || h == 0) && (!platformWindows || ImGui::GetPlatformIO().Viewports.Size < 2)) {
                 glfwWaitEventsTimeout(.05);
                 continue;
             }
@@ -639,6 +691,18 @@ int main(int argc, char** argv) {
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
+            AnimationPanel* studio = animationWindowTest
+                ? static_cast<AnimationPanel*>(editor.FindPanel("Animation")) : nullptr;
+            if (animationWindowTest && !studio) throw std::runtime_error("Animation panel missing");
+            if (studio && frame == 3) {
+                studio->SeekFrame(18);
+                studio->SetSeparateWindow(true);
+            }
+            if (studio && frame == 8) studio->SetSceneReference(true);
+            if (studio && frame == 16) {
+                studio->SetSceneReference(false);
+                studio->SetSeparateWindow(false);
+            }
             if (componentPreview) DrawEditorButtonShowcase();
             else editor.Frame(dt);
             ImGui::Render();
@@ -651,6 +715,8 @@ int main(int argc, char** argv) {
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
             if (uiPreview && frame == 24) {
+                if (studio && (studio->ViewportId() != ImGui::GetMainViewport()->ID || studio->CurrentFrame() != 18))
+                    throw std::runtime_error("Animation window did not return to the editor at frame 18");
                 const auto folder = ExecutableFolder() / "UIReview";
                 std::filesystem::create_directories(folder);
                 renderer.Capture(folder / ((componentPreview ? "buttons-" : "editor-") +
@@ -660,7 +726,30 @@ int main(int argc, char** argv) {
                 break;
             }
 
-            glfwSwapBuffers(runtime.window);
+            if (platformWindows) {
+                GLFWwindow* previousContext = glfwGetCurrentContext();
+                ImGui::UpdatePlatformWindows();
+                ImGui::RenderPlatformWindowsDefault();
+                if (studio && frame == 13) {
+                    ImGuiViewport* viewport = ImGui::FindViewportByID(studio->ViewportId());
+                    if (!viewport || !viewport->PlatformHandle || viewport == ImGui::GetMainViewport() ||
+                        studio->CurrentFrame() != 18)
+                        throw std::runtime_error("Could not display frame 18 in the separate animation window");
+                    GLFWwindow* other = static_cast<GLFWwindow*>(viewport->PlatformHandle);
+                    glfwMakeContextCurrent(other);
+                    int width = 0, height = 0;
+                    glfwGetFramebufferSize(other, &width, &height);
+                    const auto folder = ExecutableFolder() / "UIReview";
+                    std::filesystem::create_directories(folder);
+                    renderer.Capture(folder / "animation-window.tga", width, height);
+                    const GLenum error = glGetError();
+                    glfwMakeContextCurrent(previousContext);
+                    if (error != GL_NO_ERROR) throw std::runtime_error("OpenGL error in animation window");
+                    std::cout << "PASS: Separate animation window " << width << "x" << height << " at frame 18\n";
+                }
+                glfwMakeContextCurrent(previousContext);
+            }
+            if (w > 0 && h > 0) glfwSwapBuffers(runtime.window);
             ++frame;
         }
         return 0;

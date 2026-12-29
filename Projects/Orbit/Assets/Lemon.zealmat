@@ -1,0 +1,12 @@
+{
+  "name": "Lemon",
+  "version": 1,
+  "shader": "Unlit",
+  "albedoColor": [
+    0.98,
+    0.97,
+    0.18,
+    1
+  ],
+  "roughness": 0.5
+}

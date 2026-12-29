@@ -16,6 +16,7 @@ public:
     virtual const char* Category() const { return "Panels"; }
     virtual bool DisableDuringPlay() const { return false; }
     virtual bool CanClose() const { return true; }
+    virtual bool PrepareClose(Editor&) { return true; }
 
     virtual void Draw(Editor& editor, float dt) = 0;
     virtual void Shortcuts(Editor& editor) { (void)editor; }
@@ -31,4 +32,5 @@ std::unique_ptr<EditorPanel> CreateProjectPanel();
 std::unique_ptr<EditorPanel> CreateConsolePanel();
 std::unique_ptr<EditorPanel> CreateViewportPanel();
 std::unique_ptr<EditorPanel> CreateHistoryPanel();
+std::unique_ptr<EditorPanel> CreateAnimationPanel();
 std::unique_ptr<EditorPanel> CreateProfilerPanel();

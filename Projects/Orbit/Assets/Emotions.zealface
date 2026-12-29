@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "model": "Assets/Orbit.gltf",
+  "rig": {
+    "controls": [
+      {
+        "name": "Smile",
+        "shape": "Smile",
+        "minimum": 0,
+        "facial": true
+      },
+      {
+        "name": "Concern",
+        "shape": "BrowInnerUp",
+        "minimum": 0,
+        "facial": true
+      },
+      {
+        "name": "Open",
+        "bindings": [
+          {
+            "bone": "Jaw",
+            "axis": 4,
+            "gain": -0.043
+          }
+        ],
+        "facial": true,
+        "minimum": 0
+      }
+    ],
+    "jaw": "Open",
+    "expressions": {
+      "Joy": {
+        "Smile": 1
+      },
+      "Worry": {
+        "Concern": 1
+      },
+      "Sonrisa nerviosa": {
+        "Smile": 0.65,
+        "Concern": 0.8
+      }
+    }
+  }
+}

@@ -114,6 +114,7 @@ Model::Model(Model&& o) noexcept { *this = std::move(o); }
 Model& Model::operator=(Model&& o) noexcept {
     if (this != &o) {
         Release();
+        shapeDeltas = std::move(o.shapeDeltas);
         vao = std::exchange(o.vao, 0);
         vbo = std::exchange(o.vbo, 0);
         ebo = std::exchange(o.ebo, 0);
@@ -124,6 +125,13 @@ Model& Model::operator=(Model&& o) noexcept {
         submeshes = std::move(o.submeshes);
     }
     return *this;
+}
+
+void Model::DrawPrimitive(const SkinPrimitive& part) const {
+    glBindVertexArray(vao);
+    glDrawElements(GL_TRIANGLES, part.indexCount, GL_UNSIGNED_INT,
+                   reinterpret_cast<void*>(sizeof(std::uint32_t) * part.firstIndex));
+    glBindVertexArray(0);
 }
 
 void Model::Render() const {

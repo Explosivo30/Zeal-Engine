@@ -1,0 +1,12 @@
+{
+  "name": "Carbon",
+  "version": 1,
+  "shader": "StandardPBR",
+  "albedoColor": [
+    0.025,
+    0.04,
+    0.065,
+    1
+  ],
+  "roughness": 0.5
+}

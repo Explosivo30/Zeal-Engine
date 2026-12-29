@@ -220,6 +220,9 @@ set_target_properties(zeal_recast PROPERTIES FOLDER "Dependencies")
 # ------------------------------------------------------------------------------
 set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Animation.cpp
+    EngineRuntimeZeal/AnimationStudio.cpp
+    EngineRuntimeZeal/AnimationRig.cpp
+    EngineRuntimeZeal/AnimatorGraph.cpp
     EngineRuntimeZeal/AssetRegistry.cpp
     EngineRuntimeZeal/Assets.cpp
     EngineRuntimeZeal/Audio.cpp
@@ -523,6 +526,11 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Editor.cpp
     ZealEditor/EditorSelection.cpp
     ZealEditor/GamePackager.cpp
+    ZealEditor/Panels/AnimationPanel.cpp
+    ZealEditor/Panels/AnimationControls.cpp
+    ZealEditor/Panels/AnimationTimeline.cpp
+    ZealEditor/Panels/AnimationGraphEditor.cpp
+    ZealEditor/Panels/AnimationPreview.cpp
     ZealEditor/Panels/BuildGameDialog.cpp
     ZealEditor/Panels/ConsolePanel.cpp
     ZealEditor/Panels/HierarchyPanel.cpp
@@ -751,6 +759,7 @@ enable_testing()
 
 set(ZEAL_TESTS_SOURCES
     ZealTests/Main.cpp
+    ZealTests/AnimationStudioTests.cpp
     ZealTests/PhysicsTests.cpp
     ZealTests/UITests.cpp
     ZealTests/CollabTests.cpp

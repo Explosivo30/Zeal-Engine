@@ -1,0 +1,399 @@
+{
+  "clip": {
+    "analysis": {
+      "interpolation": 1,
+      "keys": []
+    },
+    "baked": {},
+    "corrections": {
+      "interpolation": 1,
+      "keys": []
+    },
+    "duration": 1.0,
+    "events": [],
+    "fps": 30,
+    "source": "",
+    "tracks": {},
+    "voice": ""
+  },
+  "layers": [],
+  "model": "4c7c5d3199a18ce87b28a3aa4496e1df",
+  "parameters": [],
+  "rig": {
+    "controls": [
+      {
+        "bindings": [],
+        "effector": "",
+        "facial": true,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 6.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "name": "Smile",
+        "shape": "Smile"
+      },
+      {
+        "bindings": [],
+        "effector": "",
+        "facial": true,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 6.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "name": "BrowInnerUp",
+        "shape": "BrowInnerUp"
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Hips",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Hips",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Chest",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Chest",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Head",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Head",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Jaw",
+            "gain": 20.0
+          }
+        ],
+        "effector": "",
+        "facial": true,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Jaw",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Arm.L",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Arm.L",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Forearm.L",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Forearm.L",
+        "shape": ""
+      },
+      {
+        "bindings": [],
+        "effector": "Hand.L",
+        "facial": false,
+        "handleColor": [
+          1.0,
+          0.7200000286102295,
+          0.15000000596046448
+        ],
+        "handleRadius": 10.0,
+        "handleShape": 2,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "IK Hand.L",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Thigh.L",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Thigh.L",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Shin.L",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Shin.L",
+        "shape": ""
+      },
+      {
+        "bindings": [],
+        "effector": "Foot.L",
+        "facial": false,
+        "handleColor": [
+          1.0,
+          0.7200000286102295,
+          0.15000000596046448
+        ],
+        "handleRadius": 10.0,
+        "handleShape": 2,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "IK Foot.L",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Arm.R",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Arm.R",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Forearm.R",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Forearm.R",
+        "shape": ""
+      },
+      {
+        "bindings": [],
+        "effector": "Hand.R",
+        "facial": false,
+        "handleColor": [
+          1.0,
+          0.7200000286102295,
+          0.15000000596046448
+        ],
+        "handleRadius": 10.0,
+        "handleShape": 2,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "IK Hand.R",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Thigh.R",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Thigh.R",
+        "shape": ""
+      },
+      {
+        "bindings": [
+          {
+            "axis": 0,
+            "bone": "Shin.R",
+            "gain": 90.0
+          }
+        ],
+        "effector": "",
+        "facial": false,
+        "handleColor": [
+          0.20000000298023224,
+          0.800000011920929,
+          1.0
+        ],
+        "handleRadius": 4.0,
+        "handleShape": 0,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "FK Shin.R",
+        "shape": ""
+      },
+      {
+        "bindings": [],
+        "effector": "Foot.R",
+        "facial": false,
+        "handleColor": [
+          1.0,
+          0.7200000286102295,
+          0.15000000596046448
+        ],
+        "handleRadius": 10.0,
+        "handleShape": 2,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "IK Foot.R",
+        "shape": ""
+      }
+    ],
+    "expressions": {
+      "Joy": {
+        "Smile": 1.0
+      },
+      "Surprise": {
+        "FK Jaw": 0.6000000238418579
+      },
+      "Worry": {
+        "BrowInnerUp": 1.0
+      }
+    },
+    "jaw": "FK Jaw"
+  },
+  "version": 1
+}

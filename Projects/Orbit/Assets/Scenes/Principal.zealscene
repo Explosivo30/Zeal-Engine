@@ -1,0 +1,123 @@
+{
+  "format": "zeal-scene",
+  "version": 1,
+  "editorView": {
+    "camera": {
+      "position": [
+        0,
+        1.65,
+        5.3
+      ],
+      "yaw": -90,
+      "pitch": -4,
+      "fov": 40,
+      "near": 0.05,
+      "far": 100
+    },
+    "showGrid": false
+  },
+  "objects": [
+    {
+      "id": 1,
+      "name": "Orbit 01",
+      "mesh": "",
+      "skinnedMesh": {
+        "modelAsset": "Assets/Orbit.gltf"
+      },
+      "materials": [
+        "Assets/Carbon.zealmat",
+        "Assets/Copper.zealmat",
+        "Assets/Ivory.zealmat",
+        "Assets/Lemon.zealmat"
+      ],
+      "animator": {
+        "animationAsset": "Assets/Orbit.zealgraph",
+        "playing": true
+      },
+      "scripts": [
+        "Greeting"
+      ],
+      "transform": {
+        "position": [
+          -1,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "name": "Orbit 02",
+      "mesh": "",
+      "skinnedMesh": {
+        "modelAsset": "Assets/Orbit.gltf"
+      },
+      "materials": [
+        "Assets/Carbon.zealmat",
+        "Assets/Copper.zealmat",
+        "Assets/Ivory.zealmat",
+        "Assets/Lemon.zealmat"
+      ],
+      "animator": {
+        "animationAsset": "Assets/Orbit.zealgraph",
+        "playing": true
+      },
+      "scripts": [],
+      "transform": {
+        "position": [
+          1,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Platform",
+      "id": 3,
+      "mesh": "builtin:cube",
+      "transform": {
+        "position": [
+          0,
+          -0.08,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          7,
+          0.16,
+          4
+        ]
+      },
+      "color": [
+        0.13,
+        0.19,
+        0.27,
+        1
+      ]
+    }
+  ]
+}

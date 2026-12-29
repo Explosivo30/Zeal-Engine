@@ -227,7 +227,10 @@ void Editor::DrawProjectPanel(bool* pOpen) {
 
     auto activateAssetEntry = [&](const AssetEntry& e) {
         const uint32_t activeId = selection.Active();
-        if (e.kind == AssetKind::Script)
+        if (e.kind == AssetKind::Clip || e.kind == AssetKind::AnimatorGraph ||
+            e.kind == AssetKind::Expressions || e.kind == AssetKind::ControlRig)
+            OpenAnimation(activeId, e.key);
+        else if (e.kind == AssetKind::Script)
             OpenScript(e.key);
         else if (e.kind == AssetKind::Scene)
             OpenScene(assets.Path(e.key));
@@ -252,7 +255,8 @@ void Editor::DrawProjectPanel(bool* pOpen) {
                                      ? TR("Apply to Selected Object", "Aplicar al objeto seleccionado")
                                  : e.kind == AssetKind::Scene ? TR("Open Scene", "Abrir escena")
                                  : e.kind == AssetKind::Audio ? TR("Preview Audio", "Escuchar audio")
-                                                              : TR("Open Script", "Abrir script");
+                                                              : e.kind == AssetKind::Script ? TR("Open Script", "Abrir script")
+                                 : TR("Open Animation Studio", "Abrir estudio de animación");
         if (ImGui::MenuItem(actionText)) activateAssetEntry(e);
         if (e.key != "builtin:cube") {
             ImGui::Separator();

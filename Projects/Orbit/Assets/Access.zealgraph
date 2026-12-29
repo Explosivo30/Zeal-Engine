@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "model": "Assets/Orbit.gltf",
+  "layers": [
+    {
+      "name": "Hand",
+      "states": [
+        {
+          "name": "Press",
+          "clip": "Assets/Press.zealanim"
+        }
+      ]
+    },
+    {
+      "name": "Face",
+      "faceOnly": true,
+      "states": [
+        {
+          "name": "Talk",
+          "clip": "Assets/Dialogue.zealanim"
+        }
+      ]
+    }
+  ]
+}

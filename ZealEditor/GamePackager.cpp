@@ -1,4 +1,7 @@
 #include "GamePackager.h"
+#include "AnimationStudio.h"
+#include "Assets.h"
+#include "Scene.h"
 #include <NvBlastNotice.h>
 #include "LiveScripts.h"
 #include "../EngineRuntimeZeal/Platform.h"
@@ -286,6 +289,28 @@ BuildPackageResult GamePackager::Package(
         if (!fs::is_regular_file(startupSceneFile)) {
             result.error = "Startup scene does not exist: " + startupSceneFile.u8string();
             return result;
+        }
+
+        // Resolve animation references before replacing any files in an existing build.
+        const Scene startup = Scene::Load(startupSceneFile);
+        std::unique_ptr<AssetManager> animationAssets;
+        for (const GameObject& actor : startup.objects) {
+            if (!actor.animator || actor.animator->animationAsset.empty()) continue;
+            if (!animationAssets) animationAssets = std::make_unique<AssetManager>(projectRoot);
+            AssetManager& assets = *animationAssets;
+            const SkinnedModelAsset* model = actor.skinnedMesh ? assets.GetSkinnedAsset(actor.skinnedMesh->modelAsset) : nullptr;
+            if (!model) throw std::runtime_error(actor.name + ": missing animated model");
+            const AnimationDocument document = AnimationDocument::Load(assets.Path(actor.animator->animationAsset));
+            AnimationPlayback playback;
+            playback.Initialize(document, *model, &assets, &*actor.animator);
+            for (const LayerPlayback& layer : playback.layers) {
+                for (const AnimationDocument& state : layer.clips) {
+                    if (!state.clip.voice.empty() && !fs::is_regular_file(assets.Path(state.clip.voice)))
+                        throw std::runtime_error(actor.name + ": missing voice " + state.clip.voice);
+                    if (!state.model.empty() && assets.ResolveKey(state.model) != assets.ResolveKey(actor.skinnedMesh->modelAsset))
+                        throw std::runtime_error(actor.name + ": clip belongs to a different character");
+                }
+            }
         }
 
         const PlatformTemplateStatus tmpl = InspectPlatformAvailability(engineRoot, spec.platform);

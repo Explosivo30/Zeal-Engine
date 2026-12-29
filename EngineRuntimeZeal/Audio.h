@@ -166,6 +166,11 @@ public:
     // Editor Play/Pause/Stop cleanup (Q-D10): silences and releases all active voices
     ENGINE_API void SetPausedAll(bool paused);
     ENGINE_API void StopAll();
+    ENGINE_API bool PreviewDialogue(const std::filesystem::path& path, float time);
+    ENGINE_API float DialoguePosition() const;
+    ENGINE_API void StopDialoguePreview();
+    ENGINE_API float SyncAnimationVoice(uint32_t actor, const AssetManager& assets, const std::string& clip,
+                                        float sampleTime, bool restart, bool running);
 
     // Probes clip duration in seconds without keeping the file open
     ENGINE_API static float ProbeDurationSeconds(const std::filesystem::path& filePath);
@@ -180,6 +185,7 @@ namespace Audio {
     ENGINE_API void Bind(AudioEngine* engine, Scene* scene, const AssetManager* assets);
     ENGINE_API void Unbind();
 
+    float SyncAnimationVoice(uint32_t actor, const std::string& clip, float sampleTime, bool restart, bool running);
     ENGINE_API bool Play(uint32_t objectId);
     ENGINE_API bool PlayFrom(uint32_t objectId, float startSeconds);
     ENGINE_API void Pause(uint32_t objectId);

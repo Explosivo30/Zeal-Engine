@@ -16,6 +16,10 @@ struct ProfilerFrameSample {
     float frameTotalMs = 0.0f;
     float cpuActiveMs = 0.0f;
     float simCpuMs = 0.0f;
+    float animationCpuMs = 0.0f;
+    float studioGpuMs = 0.0f;
+    std::uint32_t skinMatrices = 0;
+    std::uint32_t activeMorphs = 0;
     float renderCpuMs = 0.0f;
     float uiCpuMs = 0.0f;
 

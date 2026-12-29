@@ -38,6 +38,8 @@ struct RenderStats {
     float postFxMs = 0.0f;
     float totalGpuMs = 0.0f;
     float cpuRenderSubmitMs = 0.0f;
+    std::uint32_t skinMatrices = 0;
+    std::uint32_t activeMorphs = 0;
     std::uint32_t drawCalls = 0;
     std::uint32_t impostorDraws = 0;
     GpuCullStats cullStats;
@@ -142,7 +144,7 @@ private:
     struct Pipeline {
         GLuint program=0;
         GLint model=-1,view=-1,projection=-1,tint=-1,id=-1,unlit=-1,linearOutput=-1,rotation=-1,light=-1,emission=-1,alphaCutoff=-1;
-        GLint skinned=-1,joints=-1, lodFade = -1;
+        GLint skinned=-1, lodFade = -1;
     };
     GraphicsCapabilities capabilities;
     Pipeline modern;
@@ -182,6 +184,8 @@ private:
     Zeal::RHI::ShaderProgram impostorShadowShader;
     ImpostorBaker impostorBaker;
     GpuCuller gpuCuller;
+    Zeal::RHI::GpuBuffer skinBuffer, shapeBuffer;
+    GLint64 maxStorageBytes = 0;
     ClusteredLightManager clusteredLights;
 
     Zeal::RHI::GpuBuffer shadowsUbo;

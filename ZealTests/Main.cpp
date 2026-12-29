@@ -8,6 +8,8 @@
 #include "../EngineRuntimeZeal/AssetRegistry.h"
 #include "../EngineRuntimeZeal/SceneManager.h"
 #include "../EngineRuntimeZeal/Animation.h"
+#include "../EngineRuntimeZeal/AnimationStudio.h"
+void TestAnimationStudio(const std::filesystem::path& dir);
 #include "../EngineRuntimeZeal/CameraView.h"
 #include "../EngineRuntimeZeal/RHI.h"
 #include "../EngineRuntimeZeal/Mesh.h"
@@ -972,6 +974,58 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
             Require(static_cast<bool>(out), "Write rig.gltf");
         }
 
+        // Two primitives share a facial channel, but each has its own vertex range and material.
+        {
+            nlohmann::json face = gltf;
+            face["materials"] = {{{"name", "Skin"}}, {{"name", "Lips"}}};
+            face["accessors"].push_back({
+                {"componentType", 5126}, {"type", "VEC3"}, {"count", 3},
+                {"sparse", {{"count", 1},
+                            {"indices", {{"bufferView", 5}, {"byteOffset", 4}, {"componentType", 5123}}},
+                            {"values", {{"bufferView", 0}, {"byteOffset", 24}}}}}
+            });
+            nlohmann::json& mesh = face["meshes"][0];
+            mesh["extras"]["targetNames"] = {"Smile"};
+            mesh["primitives"][0]["material"] = 0;
+            mesh["primitives"][0]["targets"] = {{{"POSITION", 0}}};
+            nlohmann::json lips = mesh["primitives"][0];
+            lips["material"] = 1;
+            lips["targets"][0]["POSITION"] = 10;
+            mesh["primitives"].push_back(lips);
+            nlohmann::json& motion = face["animations"][0];
+            motion["channels"][0]["target"] = {{"node", 2}, {"path", "weights"}};
+            motion["samplers"][0]["output"] = 7;
+            std::ofstream(dir / "face.gltf") << face.dump();
+            const SkinnedModelAsset character = LoadGltfSkinnedAsset(dir / "face.gltf");
+            Require(character.primitives.size() == 2 && character.primitives[1].firstVertex == 3 &&
+                    character.primitives[1].materialSlot != character.primitives[0].materialSlot,
+                    "Preserve each primitive and material");
+            Require(character.deltas.size() == 6 && character.deltas[4].position.x == 0 &&
+                    character.deltas[5].position.y == 2, "Unpack sparse deformations");
+            std::vector<float> smile;
+            SampleMorphWeights(character, character.clips[0], 0.5f, false, smile);
+            Require(character.shapeNames.size() == 1 && character.shapeNames.front() == "Smile" &&
+                    smile.size() == 1 && std::abs(smile.front() - 0.5f) < 0.001f, "Sample a shared shape once");
+        }
+
+        // A high joint index must survive loading a character without embedded clips.
+        for (const int count : {127, 128, 129, 180}) {
+            nlohmann::json large = gltf;
+            large.erase("animations");
+            large["skins"][0].erase("inverseBindMatrices");
+            for (int i = 2; i < count; ++i) {
+                large["nodes"].push_back({{"name", "Bone" + std::to_string(i)}});
+                large["skins"][0]["joints"].push_back(i + 1);
+            }
+            large["buffers"][0]["uri"] = "large.bin";
+            std::vector<uint8_t> bytes = bin;
+            bytes[jointsOff + 8 * sizeof(uint16_t)] = static_cast<uint8_t>(count - 1);
+            std::ofstream(dir / "large.bin", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            std::ofstream(dir / "large.gltf") << large.dump();
+            const SkinnedModelAsset rig = LoadGltfSkinnedAsset(dir / "large.gltf");
+            Require(rig.clips.empty() && rig.restMatrices.size() == static_cast<size_t>(count) &&
+                    rig.vertices.back().joints.x == static_cast<uint32_t>(count - 1), "Joint count and rest palette");
+        }
         // 1. Load glTF via cgltf
         SkinnedModelAsset asset = LoadGltfSkinnedAsset(gltfPath);
         Require(asset.vertices.size() == 3, "Loaded 3 skinned vertices");
@@ -1897,6 +1951,8 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
         std::filesystem::create_directories(dir / "Assets" / "Audio");
         const std::filesystem::path wavPath = dir / "Assets" / "Audio" / "tone.wav";
         WriteSyntheticWav(wavPath, 44100u, 1.0f);
+        const AnimationCurve envelope = AnalyzeDialogue(wavPath);
+        Require(envelope.keys.size() >= 50 && envelope.keys.back().value == 0, "RMS voice curve with closed final mouth");
 
         // Scan WAV as AssetKind::Audio with persistent GUID + probe duration
         AssetManager mgr(dir);
@@ -2135,6 +2191,7 @@ int main() {
         {"Debug Draw Geometry & Lifetimes", [&] { TestDebugDraw(); }},
         {"SceneManager Async Load & DontDestroyOnLoad", [&] { TestSceneManagerAsyncAndDontDestroy(tempRoot / "scenemanager"); }},
         {"Jolt Physics Character Controller", [&] { RunPhysicsTests(tempRoot / "physics"); }},
+        {"Animation Studio: IK, native clips, graph masks and voice", [&] { TestAnimationStudio(tempRoot / "studio"); }},
         {"glTF Skeletal Animation, CrossFade, TimeChannels & Serialization", [&] { TestSkeletalAnimationGltf(tempRoot / "gltf_anim"); }},
         {"CameraView, Cinema Lenses (mm), std140 UBO & RHI RAII", [&] { TestCameraViewAndRhiTypes(); }},
         {"glTF Static Multi-Material MeshAsset, Tangents & Bounds", [&] { TestGltfStaticMeshAndTangents(tempRoot / "gltf_static"); }},

@@ -16,7 +16,7 @@
 #include <vector>
 #include "AssetRegistry.h"
 
-enum class AssetKind { Mesh, Texture, Material, Prefab, Scene, Script, Audio };
+enum class AssetKind { Mesh, Texture, Material, Prefab, Scene, Script, Audio, Clip, AnimatorGraph, ControlRig, Expressions };
 struct AssetEntry 
 {
     std::string key, label; 

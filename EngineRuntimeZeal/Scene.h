@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "ZealConstants.h"
 #include <cstdint>
 #include <filesystem>
@@ -236,6 +237,7 @@ struct ClothComponent
 
 struct SkinnedMeshRendererComponent
 {
+    std::vector<float> morphWeights; // Evaluated per instance, never serialized.
     bool enabled = true;
     std::string modelAsset; // Typed .glb / .gltf assets
     std::string texture;
@@ -261,6 +263,8 @@ struct AnimatorComponent
     std::string clipName;
     std::uint32_t timeChannel = 0; // TimeChannels::World for selective time
     std::vector<AnimatorClipEvent> events;
+    std::string animationAsset;
+    std::map<std::string, std::string> clipOverrides;
 };
 
 struct DecalComponent

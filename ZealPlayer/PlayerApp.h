@@ -79,6 +79,7 @@ private:
     static std::vector<DisplayResolution> OnQueryResolutions(void* userData);
 
     PlayerLaunchOptions options;
+    double animationCpuMs = 0.0;
     std::filesystem::path gameRoot;
     std::filesystem::path shaderHostRoot;
 

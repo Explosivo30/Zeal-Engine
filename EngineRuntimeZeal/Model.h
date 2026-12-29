@@ -1,5 +1,6 @@
 #pragma once
 #include "Animation.h"
+#include "RHI.h"
 #include "EngineExport.h"
 #include <cstdint>
 #include <vector>
@@ -28,6 +29,8 @@ public:
     ENGINE_API void Render() const;
     ENGINE_API void RenderSubMesh(std::size_t subMeshIndex) const;
     const std::vector<SkinnedSubMesh>& SubMeshes() const { return submeshes; }
+    Zeal::RHI::GpuBuffer shapeDeltas;
+    ENGINE_API void DrawPrimitive(const SkinPrimitive& part) const;
     glm::vec3 Min() const { return boundsMin; }
     glm::vec3 Max() const { return boundsMax; }
     unsigned int VertexCount() const { return count; }

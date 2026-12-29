@@ -1,5 +1,6 @@
 #include "../../EngineRuntimeZeal/ZealConstants.h"
 #include "../Editor.h"
+#include "AnimationStudio.h"
 #include "../ComponentInspectorDrawer.h"
 #include "EditorPanelHelpers.h"
 #include "../RebelUI.h"
@@ -667,6 +668,8 @@ void Editor::SkinnedMeshInspector(GameObject& object) {
         [this](GameObject& obj) {
             if (obj.skinnedMesh && !obj.skinnedMesh->modelAsset.empty()) {
                 if (const SkinnedModelAsset* asset = assets.GetSkinnedAsset(obj.skinnedMesh->modelAsset)) {
+                    if (ImGui::Button(TR("Open Animation Studio", "Abrir estudio de animación")))
+                        OpenAnimation(obj.id, obj.animator ? obj.animator->animationAsset : "");
                     ImGui::TextDisabled("%s: %zu %s, %zu %s, %zu %s, %zu %s",
                                         TR("Info", "Info"),
                                         asset->skeleton.bones.size(), TR("bones", "huesos"),
@@ -756,6 +759,53 @@ void Editor::AnimatorInspector(GameObject& object) {
         const SkinnedModelAsset* asset = (object.skinnedMesh && !object.skinnedMesh->modelAsset.empty())
                                              ? assets.GetSkinnedAsset(object.skinnedMesh->modelAsset)
                                              : nullptr;
+        const std::string path = anim.animationAsset.empty() ? TR("Imported clips", "Clips importados") :
+            assets.ResolveKey(anim.animationAsset);
+        if (ImGui::BeginCombo(TR("Animation", "Animación"), path.c_str())) {
+            if (ImGui::Selectable(TR("Imported clips", "Clips importados"), anim.animationAsset.empty())) {
+                anim.animationAsset.clear();
+                anim.clipOverrides.clear();
+                commitAnimator("Use imported clips");
+            }
+            for (const AssetEntry& entry : assets.Entries()) {
+                if (entry.kind != AssetKind::Clip && entry.kind != AssetKind::AnimatorGraph) continue;
+                if (ImGui::Selectable(entry.key.c_str(), path == entry.key)) {
+                    anim.animationAsset = entry.guid.empty() ? entry.key : entry.guid;
+                    anim.clipOverrides.clear();
+                    anim.currentTime = 0;
+                    commitAnimator("Assign animation");
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (std::filesystem::path(path).extension() == ".zealgraph" &&
+            ImGui::TreeNode(TR("Actor clip overrides", "Clips de este personaje"))) {
+            try {
+                const AnimationDocument graph = AnimationDocument::Load(assets.Path(path));
+                for (const GraphLayer& layer : graph.layers) {
+                    for (const GraphState& state : layer.states) {
+                        const std::string id = layer.name + "/" + state.name;
+                        const auto found = anim.clipOverrides.find(id);
+                        const std::string label = found == anim.clipOverrides.end()
+                            ? TR("Graph default", "Usar el grafo") : assets.ResolveKey(found->second);
+                        if (!ImGui::BeginCombo(id.c_str(), label.c_str())) continue;
+                        if (ImGui::Selectable(TR("Graph default", "Usar el grafo"))) {
+                            anim.clipOverrides.erase(id);
+                            commitAnimator("Restore graph clip");
+                        }
+                        for (const AssetEntry& entry : assets.Entries()) {
+                            if (entry.kind != AssetKind::Clip) continue;
+                            if (ImGui::Selectable(entry.key.c_str(), label == entry.key)) {
+                                anim.clipOverrides[id] = entry.guid.empty() ? entry.key : entry.guid;
+                                commitAnimator("Override state clip");
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                }
+            } catch (const std::exception& error) { ImGui::TextWrapped("%s", error.what()); }
+            ImGui::TreePop();
+        }
         float clipDuration = 0.0f;
 
         if (ImGui::BeginTable("##AnimatorProps", 2, ImGuiTableFlags_SizingStretchProp)) {

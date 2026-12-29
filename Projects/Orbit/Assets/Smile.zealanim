@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "model": "Assets/Orbit.gltf",
+  "rig": {
+    "controls": [
+      {
+        "name": "Smile",
+        "shape": "Smile"
+      }
+    ],
+    "expressions": {
+      "Joy": {
+        "Smile": 1
+      }
+    }
+  },
+  "clip": {
+    "duration": 2.2,
+    "tracks": {
+      "Expression/Joy": {
+        "keys": [
+          {
+            "time": 0,
+            "value": 1
+          }
+        ]
+      }
+    }
+  }
+}
