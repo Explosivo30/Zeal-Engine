@@ -1,0 +1,110 @@
+{
+  "manual": [
+    {
+      "id": "core",
+      "title": { "en": "Core & Setup", "es": "Base y Configuración" },
+      "items": [
+        { "slug": "overview", "title": { "en": "Architecture Overview", "es": "Arquitectura del Motor" } },
+        { "slug": "getting-started", "title": { "en": "Building & Getting Started", "es": "Compilación y Primeros Pasos" } },
+        { "slug": "editor-interface", "title": { "en": "ZealEditor Workspace", "es": "Interfaz de ZealEditor" } },
+        { "slug": "scenes-and-prefabs", "title": { "en": "Scenes, GameObjects & Prefabs", "es": "Escenas, GameObjects y Prefabs" } }
+      ]
+    },
+    {
+      "id": "scripting",
+      "title": { "en": "C++ Scripting", "es": "Programación en C++" },
+      "items": [
+        { "slug": "scripting-overview", "title": { "en": "Live C++ Scripting & Fields", "es": "Scripts C++ en Vivo y Campos" } },
+        { "slug": "execution-order", "title": { "en": "Lifecycle & Execution Order", "es": "Ciclo de Vida y Orden de Ejecución" } }
+      ]
+    },
+    {
+      "id": "graphics",
+      "title": { "en": "Graphics & Rendering", "es": "Gráficos y Renderizado" },
+      "items": [
+        { "slug": "rendering-and-materials", "title": { "en": "Rendering Pipeline & Materials", "es": "Pipeline de Render y Materiales" } },
+        { "slug": "lighting-and-probes", "title": { "en": "Clustered Lighting, Fog & Probes", "es": "Iluminación Clustered, Niebla y Probes" } },
+        { "slug": "gpu-culling-and-impostors", "title": { "en": "GPU Culling & Octahedral Impostors", "es": "GPU Culling e Impostors Octaédricos" } }
+      ]
+    },
+    {
+      "id": "simulation",
+      "title": { "en": "Physics, Animation & AI", "es": "Física, Animación e IA" },
+      "items": [
+        { "slug": "physics-jolt", "title": { "en": "Physics (Jolt) & Joints", "es": "Física (Jolt) y Articulaciones" } },
+        { "slug": "destruction-and-cloth", "title": { "en": "Destruction (Blast) & PBD Cloth", "es": "Destrucción (Blast) y Telas PBD" } },
+        { "slug": "animation", "title": { "en": "Skeletal Animation & Events", "es": "Animación Esquelética y Eventos" } },
+        { "slug": "navigation-navmesh", "title": { "en": "Navigation & NavMesh", "es": "Navegación y NavMesh" } }
+      ]
+    },
+    {
+      "id": "gameplay-systems",
+      "title": { "en": "Audio, UI & Services", "es": "Audio, UI y Servicios" },
+      "items": [
+        { "slug": "particles-and-audio", "title": { "en": "Particles & Spatial Audio", "es": "Partículas y Audio Espacial" } },
+        { "slug": "ui-system", "title": { "en": "Runtime UI System", "es": "Sistema de UI en Tiempo Real" } },
+        { "slug": "saves-localization-platform", "title": { "en": "Saves, Localization & Platforms", "es": "Guardado, Localización y Plataformas" } }
+      ]
+    },
+    {
+      "id": "production",
+      "title": { "en": "Collaboration & Shipping", "es": "Colaboración y Publicación" },
+      "items": [
+        { "slug": "collab-and-building", "title": { "en": "Collaborative Editing & Builds", "es": "Edición Colaborativa y Exportación" } }
+      ]
+    }
+  ],
+  "api": [
+    {
+      "id": "api-core",
+      "title": { "en": "Core Scripting", "es": "Núcleo de Scripting" },
+      "items": [
+        { "slug": "index", "title": { "en": "Scripting API Index", "es": "Índice de la Scripting API" } },
+        { "slug": "component", "title": { "en": "Component", "es": "Component" } },
+        { "slug": "gameobject", "title": { "en": "ScriptGameObject", "es": "ScriptGameObject" } },
+        { "slug": "transform", "title": { "en": "ScriptTransform", "es": "ScriptTransform" } },
+        { "slug": "script-fields", "title": { "en": "FieldVisual & ScriptFields", "es": "FieldVisual y ScriptFields" } }
+      ]
+    },
+    {
+      "id": "api-runtime",
+      "title": { "en": "Input, Time, Debug & Math", "es": "Input, Tiempo, Debug y Matemáticas" },
+      "items": [
+        { "slug": "input", "title": { "en": "Input", "es": "Input" } },
+        { "slug": "time", "title": { "en": "Time & TimeChannels", "es": "Time y TimeChannels" } },
+        { "slug": "debug", "title": { "en": "Debug", "es": "Debug" } },
+        { "slug": "math", "title": { "en": "Vector2, Vector3, Quaternion & Polar", "es": "Vector2, Vector3, Quaternion y Polar" } }
+      ]
+    },
+    {
+      "id": "api-world",
+      "title": { "en": "Scene & Simulation", "es": "Escena y Simulación" },
+      "items": [
+        { "slug": "scene-and-prefabs", "title": { "en": "Scene, SceneManager & PrefabSystem", "es": "Scene, SceneManager y PrefabSystem" } },
+        { "slug": "physics", "title": { "en": "Physics & PhysicsWorld", "es": "Physics y PhysicsWorld" } },
+        { "slug": "destruction-and-cloth", "title": { "en": "Destruction & Cloth", "es": "Destruction y Cloth" } },
+        { "slug": "animation", "title": { "en": "Animator & AnimatorInstance", "es": "Animator y AnimatorInstance" } },
+        { "slug": "navmesh", "title": { "en": "NavMesh & NavMeshWorld", "es": "NavMesh y NavMeshWorld" } }
+      ]
+    },
+    {
+      "id": "api-systems",
+      "title": { "en": "Audio, UI & Platform Services", "es": "Audio, UI y Servicios" },
+      "items": [
+        { "slug": "audio", "title": { "en": "Audio & AudioEngine", "es": "Audio y AudioEngine" } },
+        { "slug": "game-ui", "title": { "en": "GameUI & UISystem", "es": "GameUI y UISystem" } },
+        { "slug": "save-and-prefs", "title": { "en": "SaveSystem, SaveData & PlayerPrefs", "es": "SaveSystem, SaveData y PlayerPrefs" } },
+        { "slug": "localization-and-platform", "title": { "en": "Loc, PlatformServices & JobSystem", "es": "Loc, PlatformServices y JobSystem" } }
+      ]
+    },
+    {
+      "id": "api-engine",
+      "title": { "en": "Assets, Rendering & Platform Core", "es": "Assets, Renderizado y Plataforma" },
+      "items": [
+        { "slug": "component-registry", "title": { "en": "ComponentRegistry & ScriptRunner", "es": "ComponentRegistry y ScriptRunner" } },
+        { "slug": "assets-and-materials", "title": { "en": "AssetManager, Materials, Probes & Impostors", "es": "AssetManager, Materiales, Probes e Impostors" } },
+        { "slug": "platform-and-boot", "title": { "en": "Zeal::Platform, CrashHandler & ZealBoot", "es": "Zeal::Platform, CrashHandler y ZealBoot" } }
+      ]
+    }
+  ]
+}

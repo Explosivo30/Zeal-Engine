@@ -15,7 +15,28 @@ Zeal-Engine is licensed under the GNU LGPLv2.1
 * `EngineRuntimeZeal/` — Shared runtime library (`EngineRuntimeZeal.dll` / `libEngineRuntimeZeal.so`) providing core math, transforms, portable `ENGINE_API`, and the Platform Abstraction Layer (`Platform.h` / `Platform.cpp`).
 * `Projects/Starter/` — Default starter project (`Starter.zeal`) loaded on launch.
 * `Dependencies/` — Vendored third-party libraries (GLFW, GLEW, GLM, ImGui, ImGuizmo, JoltPhysics, nlohmann/json, stb, Asio).
-* `scripts/` — PowerShell helpers for Windows.
+* `scripts/` — PowerShell helpers for Windows (including local docs preview and search index builder).
+* `docs/` — Standalone bilingual (English / Spanish) Manual and C++ Scripting API Reference website.
+
+## Documentation
+
+The official **Manual** and **C++ Scripting API Reference** live in `docs/` as a zero-build static web application (English and Spanish, dark/light themes, full-text search, and SVG architecture diagrams).
+
+* **GitHub Pages:** Automatically deployed from `docs/` via `.github/workflows/docs.yml` (once GitHub Pages is set to *GitHub Actions* in repository Settings → Pages).
+* **Any Static Host:** Upload the `docs/` folder directly to Netlify, Cloudflare Pages, Vercel, S3, or any standard web server—all asset paths are relative and require no build step.
+* **Local / Offline Preview (Windows, no Node/Python required):** Windows uses built-in PowerShell via `scripts/ServeDocs.ps1`—no extra tools are needed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/ServeDocs.ps1
+```
+
+> **Note:** Opening `docs/index.html` directly by double-clicking (`file://...`) will not load the Markdown pages because modern browsers (Chrome, Edge, Firefox) block `fetch()` over `file://` for CORS security reasons. Always use `scripts/ServeDocs.ps1` on Windows or `python3 -m http.server 8080 --directory docs` on Linux/macOS. See `docs/README.md` for details.
+
+After adding or editing Markdown pages under `docs/content/`, refresh the search index with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/BuildDocsIndex.ps1
+```
 
 ## Building from Source (CMake)
 

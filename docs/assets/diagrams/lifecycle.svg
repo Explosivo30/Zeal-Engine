@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 380" role="img" aria-label="Component Lifecycle and Per-Frame Execution Order">
+  <defs>
+    <marker id="arr-life" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--diagram-line, #657286)"/>
+    </marker>
+  </defs>
+  <style>
+    .box { fill: var(--diagram-box, #1B2028); stroke: var(--diagram-border, #343C4A); stroke-width: 1.4; }
+    .box-hl { fill: var(--diagram-box-alt, #22171B); stroke: var(--accent, #D11A30); stroke-width: 1.7; }
+    .t-group { font: 700 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: var(--diagram-muted, #9AA5B4); letter-spacing: 0.06em; }
+    .t-title { font: 600 12.5px Consolas, "Cascadia Code", monospace; fill: var(--diagram-text, #ECEFF4); }
+    .t-sub { font: 400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: var(--diagram-muted, #9AA5B4); }
+    .edge { stroke: var(--diagram-line, #657286); stroke-width: 1.5; fill: none; marker-end: url(#arr-life); }
+  </style>
+
+  <!-- Row 1: Initialization -->
+  <text x="24" y="22" class="t-group">INITIALIZATION</text>
+  <rect x="24" y="32" width="175" height="52" rx="6" class="box"/>
+  <text x="111" y="54" text-anchor="middle" class="t-title">SerializeFields()</text>
+  <text x="111" y="71" text-anchor="middle" class="t-sub">ScriptFieldApplier</text>
+
+  <path d="M 199 58 L 227 58" class="edge"/>
+  <rect x="231" y="32" width="165" height="52" rx="6" class="box-hl"/>
+  <text x="313" y="54" text-anchor="middle" class="t-title">Awake()</text>
+  <text x="313" y="71" text-anchor="middle" class="t-sub">Once on creation</text>
+
+  <path d="M 396 58 L 424 58" class="edge"/>
+  <rect x="428" y="32" width="165" height="52" rx="6" class="box-hl"/>
+  <text x="510" y="54" text-anchor="middle" class="t-title">OnEnable()</text>
+  <text x="510" y="71" text-anchor="middle" class="t-sub">Active in hierarchy</text>
+
+  <path d="M 593 58 L 621 58" class="edge"/>
+  <rect x="625" y="32" width="171" height="52" rx="6" class="box-hl"/>
+  <text x="710" y="54" text-anchor="middle" class="t-title">Start()</text>
+  <text x="710" y="71" text-anchor="middle" class="t-sub">Before first Update</text>
+
+  <!-- Down into Frame Loop -->
+  <path d="M 710 84 L 710 108 L 111 108 L 111 130" class="edge"/>
+
+  <!-- Row 2: Fixed & Simulation -->
+  <text x="24" y="124" class="t-group">PER-FRAME LOOP</text>
+  <rect x="24" y="134" width="175" height="60" rx="6" class="box-hl"/>
+  <text x="111" y="157" text-anchor="middle" class="t-title">FixedUpdate(dt)</text>
+  <text x="111" y="175" text-anchor="middle" class="t-sub">Fixed timestep tick</text>
+
+  <path d="M 199 164 L 227 164" class="edge"/>
+  <rect x="231" y="134" width="215" height="60" rx="6" class="box"/>
+  <text x="338" y="155" text-anchor="middle" class="t-title">PhysicsWorld::Step()</text>
+  <text x="338" y="172" text-anchor="middle" class="t-sub">OnCollision* / OnTrigger*</text>
+  <text x="338" y="186" text-anchor="middle" class="t-sub">Jolt + ContactHook</text>
+
+  <path d="M 446 164 L 474 164" class="edge"/>
+  <rect x="478" y="134" width="318" height="60" rx="6" class="box"/>
+  <text x="637" y="155" text-anchor="middle" class="t-title">Simulation &amp; OnEvent()</text>
+  <text x="637" y="172" text-anchor="middle" class="t-sub">Destruction · Cloth · NavMesh · Animator</text>
+  <text x="637" y="186" text-anchor="middle" class="t-sub">Dispatches Animation / Fracture / Tear events</text>
+
+  <!-- Down to Gameplay Update Row -->
+  <path d="M 637 194 L 637 214 L 111 214 L 111 228" class="edge"/>
+
+  <!-- Row 3: Update, LateUpdate, Render -->
+  <rect x="24" y="232" width="175" height="58" rx="6" class="box-hl"/>
+  <text x="111" y="255" text-anchor="middle" class="t-title">Update(dt)</text>
+  <text x="111" y="273" text-anchor="middle" class="t-sub">Selective TimeChannel dt</text>
+
+  <path d="M 199 261 L 227 261" class="edge"/>
+  <rect x="231" y="232" width="185" height="58" rx="6" class="box-hl"/>
+  <text x="323" y="255" text-anchor="middle" class="t-title">LateUpdate(dt)</text>
+  <text x="323" y="273" text-anchor="middle" class="t-sub">Camera &amp; bone sockets</text>
+
+  <path d="M 416 261 L 444 261" class="edge"/>
+  <rect x="448" y="232" width="348" height="58" rx="6" class="box"/>
+  <text x="622" y="255" text-anchor="middle" class="t-title">UI · Audio · OpenGL 4.6 · Pump()</text>
+  <text x="622" y="273" text-anchor="middle" class="t-sub">UISystem · AudioEngine · Renderer · SceneManager</text>
+
+  <!-- Row 4: Teardown -->
+  <text x="24" y="314" class="t-group">DEACTIVATION &amp; TEARDOWN</text>
+  <rect x="24" y="324" width="240" height="44" rx="6" class="box"/>
+  <text x="144" y="350" text-anchor="middle" class="t-title">OnDisable()</text>
+
+  <path d="M 264 346 L 302 346" class="edge"/>
+  <rect x="306" y="324" width="240" height="44" rx="6" class="box"/>
+  <text x="426" y="350" text-anchor="middle" class="t-title">OnDestroy()</text>
+
+  <path d="M 546 346 L 584 346" class="edge"/>
+  <rect x="588" y="324" width="208" height="44" rx="6" class="box"/>
+  <text x="692" y="350" text-anchor="middle" class="t-sub">Destroy() / Stop Play</text>
+</svg>
