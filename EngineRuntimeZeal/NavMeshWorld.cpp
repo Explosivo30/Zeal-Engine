@@ -97,7 +97,7 @@ bool HasExcludedNavAncestor(const Scene& scene, uint32_t parentId) {
 bool ShouldIncludeInNavBake(const Scene& scene, const GameObject& obj) {
     if (!scene.IsVisible(obj.id)) return false;
     if (!obj.includeInNavMesh) return false;
-    if (obj.player || obj.navMeshAgent || obj.uiCanvas || obj.rectTransform) return false;
+    if (obj.player || obj.characterController || obj.navMeshAgent || obj.uiCanvas || obj.rectTransform) return false;
     if (obj.rigidBody && obj.rigidBody->enabled && obj.rigidBody->bodyType == BodyType::Dynamic) return false;
     if (obj.collider && obj.collider->isTrigger) return false;
     if (HasExcludedNavAncestor(scene, obj.parent)) return false;

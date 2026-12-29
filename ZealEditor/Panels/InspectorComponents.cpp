@@ -231,6 +231,285 @@ void Editor::ClothInspector(GameObject& object) {
         [](GameObject&) {});
 }
 
+void Editor::CameraBrainInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<CameraBrainComponent>(
+        scene, object, &GameObject::cameraBrain, "CameraBrain",
+        TR("Camera Brain", "Cerebro de Cámara"), RebelUI::Icon::Camera,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.cameraBrain) return;
+            CameraBrainComponent& br = *obj.cameraBrain;
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", TR("Custom Blend Overrides (From -> To)", "Blends Personalizados (De -> A)"));
+            const std::string beforeJson = Scene::EncodeObjectJson(obj);
+            bool modified = false;
+            static const char* kStyles[] = { "Cut", "EaseInOut", "EaseIn", "EaseOut", "Linear", "HardIn", "HardOut" };
+            int removeIdx = -1;
+            for (int i = 0; i < static_cast<int>(br.customBlends.size()); ++i) {
+                ImGui::PushID(i);
+                CameraBlendOverride& ov = br.customBlends[static_cast<std::size_t>(i)];
+                char fromBuf[64]{};
+                char toBuf[64]{};
+                std::snprintf(fromBuf, sizeof(fromBuf), "%s", ov.fromName.c_str());
+                std::snprintf(toBuf, sizeof(toBuf), "%s", ov.toName.c_str());
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::InputText("##From", fromBuf, sizeof(fromBuf))) { ov.fromName = fromBuf; modified = true; }
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::TextUnformatted("->");
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::InputText("##To", toBuf, sizeof(toBuf))) { ov.toName = toBuf; modified = true; }
+                ImGui::SameLine(0.0f, 4.0f);
+                int st = static_cast<int>(ov.blend.style);
+                ImGui::SetNextItemWidth(80.0f);
+                if (ImGui::Combo("##Style", &st, kStyles, 7)) {
+                    ov.blend.style = static_cast<CameraBlendStyle>(std::clamp(st, 0, 6));
+                    modified = true;
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(52.0f);
+                if (ImGui::DragFloat("##Dur", &ov.blend.duration, 0.05f, 0.0f, 15.0f, "%.2fs")) { modified = true; }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::SmallButton("X")) removeIdx = i;
+                ImGui::PopID();
+            }
+            if (removeIdx >= 0) {
+                br.customBlends.erase(br.customBlends.begin() + removeIdx);
+                modified = true;
+            }
+            if (RebelUI::Button(TR("+ Add Blend Override", "+ Añadir Blend"), { 0.0f, 22.0f }, RebelUI::Kind::Secondary)) {
+                br.customBlends.push_back({ "*", "", { CameraBlendStyle::EaseInOut, 0.6f } });
+                modified = true;
+            }
+            if (modified) {
+                std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                deltas.push_back({ obj.id, beforeJson, Scene::EncodeObjectJson(obj) });
+                PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Edit CameraBrain Blends", std::move(deltas)));
+                SendObjectToCollab(obj.id);
+            }
+        },
+        [](GameObject&) {});
+}
+
+void Editor::VirtualCameraInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<VirtualCameraComponent>(
+        scene, object, &GameObject::virtualCamera, "VirtualCamera",
+        TR("Virtual Camera", "Cámara Virtual"), RebelUI::Icon::Camera,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.virtualCamera) return;
+            ImGui::Spacing();
+            const bool isSolo = (soloVirtualCameraId == obj.id);
+            if (!playing) {
+                if (RebelUI::Button(isSolo ? TR("Exit Solo Preview", "Salir de Vista Previa")
+                                           : TR("Solo Preview in Viewport", "Previsualizar en Viewport (Solo)"),
+                                    { -1.0f, 24.0f }, isSolo ? RebelUI::Kind::Primary : RebelUI::Kind::Toggle, isSolo)) {
+                    soloVirtualCameraId = isSolo ? 0 : obj.id;
+                }
+            }
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", TR("Camera Rig Presets", "Presets de Cámara"));
+            const float btnW = (ImGui::GetContentRegionAvail().x - 18.0f) * 0.25f;
+            auto applyRigPreset = [&](const char* label, auto configureFn) {
+                const std::string beforeJson = Scene::EncodeObjectJson(obj);
+                configureFn(*obj.virtualCamera);
+                const std::string afterJson = Scene::EncodeObjectJson(obj);
+                if (afterJson != beforeJson) {
+                    std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                    deltas.push_back({ obj.id, beforeJson, afterJson });
+                    PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(std::string("VCam Preset: ") + label, std::move(deltas)));
+                    SendObjectToCollab(obj.id);
+                }
+            };
+            if (RebelUI::Button("TPS Orbital", { btnW, 22.0f }, RebelUI::Kind::Secondary)) {
+                applyRigPreset("TPS Orbital", [](VirtualCameraComponent& vc) {
+                    vc.bodyMode = CameraBodyMode::Orbital;
+                    vc.aimMode = CameraAimMode::Composer;
+                    vc.orbitalRadius = 4.5f;
+                    vc.orbitalPitch = 16.0f;
+                    vc.followDamping = { 0.12f, 0.18f, 0.12f };
+                    vc.trackedObjectOffset = { 0.0f, 1.4f, 0.0f };
+                    vc.avoidObstacles = true;
+                    vc.dynamicFovEnabled = true;
+                    vc.dynamicFovMaxAdd = 12.0f;
+                });
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button("Parkour FPS", { btnW, 22.0f }, RebelUI::Kind::Secondary)) {
+                applyRigPreset("Parkour FPS", [](VirtualCameraComponent& vc) {
+                    vc.bodyMode = CameraBodyMode::HardLock;
+                    vc.bindingMode = CameraBindingMode::WorldSpace;
+                    vc.followOffset = { 0.0f, 1.6f, 0.0f };
+                    vc.aimMode = CameraAimMode::POV;
+                    vc.fov = 78.0f;
+                    vc.dynamicFovEnabled = true;
+                    vc.dynamicFovMaxAdd = 22.0f;
+                    vc.dynamicFovReferenceSpeed = 18.0f;
+                    vc.avoidObstacles = false;
+                    vc.noisePreset = CameraNoisePreset::SprintBob;
+                    vc.noiseAmplitude = 0.25f;
+                });
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button("Lock-On", { btnW, 22.0f }, RebelUI::Kind::Secondary)) {
+                applyRigPreset("Lock-On", [](VirtualCameraComponent& vc) {
+                    vc.bodyMode = CameraBodyMode::Transposer;
+                    vc.aimMode = CameraAimMode::LockOn;
+                    vc.lockOnShoulderOffset = { 0.9f, 1.85f, -4.4f };
+                    vc.lockOnBlendWeight = 0.55f;
+                    vc.lockOnDamping = 0.12f;
+                    vc.avoidObstacles = true;
+                });
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button("Dolly Cut", { btnW, 22.0f }, RebelUI::Kind::Secondary)) {
+                applyRigPreset("Dolly Cut", [](VirtualCameraComponent& vc) {
+                    vc.bodyMode = CameraBodyMode::TrackedDolly;
+                    vc.aimMode = CameraAimMode::Composer;
+                    vc.usePhysicalLens = true;
+                    vc.focalLengthMm = 50.0f;
+                    vc.followDamping = { 0.35f, 0.35f, 0.35f };
+                    vc.avoidObstacles = false;
+                    vc.noisePreset = CameraNoisePreset::HandheldMild;
+                    vc.noiseAmplitude = 0.45f;
+                });
+            }
+        },
+        [this](GameObject& obj) {
+            if (soloVirtualCameraId == obj.id) soloVirtualCameraId = 0;
+        });
+}
+
+void Editor::CameraTargetGroupInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<CameraTargetGroupComponent>(
+        scene, object, &GameObject::cameraTargetGroup, "CameraTargetGroup",
+        TR("Camera Target Group", "Grupo de Objetivos de Cámara"), RebelUI::Icon::Camera,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.cameraTargetGroup) return;
+            CameraTargetGroupComponent& tg = *obj.cameraTargetGroup;
+            const std::string beforeJson = Scene::EncodeObjectJson(obj);
+            bool modified = false;
+            int removeIdx = -1;
+            for (int i = 0; i < static_cast<int>(tg.members.size()); ++i) {
+                ImGui::PushID(i);
+                CameraTargetGroupMember& m = tg.members[static_cast<std::size_t>(i)];
+                const GameObject* targetObj = scene.Find(m.targetId);
+                const std::string preview = targetObj ? targetObj->name : std::string(TR("<None>", "<Ninguno>"));
+                ImGui::SetNextItemWidth(115.0f);
+                if (ImGui::BeginCombo("##Tgt", preview.c_str())) {
+                    if (ImGui::Selectable(TR("<None>", "<Ninguno>"), m.targetId == 0)) { m.targetId = 0; modified = true; }
+                    for (const GameObject& cand : scene.objects) {
+                        if (cand.id == obj.id) continue;
+                        if (ImGui::Selectable((cand.name + "##" + std::to_string(cand.id)).c_str(), m.targetId == cand.id)) {
+                            m.targetId = cand.id;
+                            modified = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(58.0f);
+                if (ImGui::DragFloat("##W", &m.weight, 0.05f, 0.0f, 20.0f, "W:%.2f")) modified = true;
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(58.0f);
+                if (ImGui::DragFloat("##R", &m.radius, 0.05f, 0.0f, 50.0f, "R:%.2f")) modified = true;
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::SmallButton("X")) removeIdx = i;
+                ImGui::PopID();
+            }
+            if (removeIdx >= 0) {
+                tg.members.erase(tg.members.begin() + removeIdx);
+                modified = true;
+            }
+            if (RebelUI::Button(TR("+ Add Target", "+ Añadir Objetivo"), { 0.0f, 22.0f }, RebelUI::Kind::Secondary)) {
+                tg.members.push_back({ 0u, 1.0f, 0.5f });
+                modified = true;
+            }
+            if (modified) {
+                std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                deltas.push_back({ obj.id, beforeJson, Scene::EncodeObjectJson(obj) });
+                PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Edit CameraTargetGroup", std::move(deltas)));
+                SendObjectToCollab(obj.id);
+            }
+        },
+        [](GameObject&) {});
+}
+
+void Editor::CameraDollyTrackInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<CameraDollyTrackComponent>(
+        scene, object, &GameObject::cameraDollyTrack, "CameraDollyTrack",
+        TR("Camera Dolly Track", "Raíl de Cámara (Dolly)"), RebelUI::Icon::Camera,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [this](GameObject& obj) {
+            if (!obj.cameraDollyTrack) return;
+            CameraDollyTrackComponent& dt = *obj.cameraDollyTrack;
+            const std::string beforeJson = Scene::EncodeObjectJson(obj);
+            bool modified = false;
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s (%d)", TR("Waypoints (Local)", "Puntos del Raíl (Local)"),
+                                static_cast<int>(dt.waypoints.size()));
+            int removeIdx = -1;
+            for (int i = 0; i < static_cast<int>(dt.waypoints.size()); ++i) {
+                ImGui::PushID(i);
+                char lbl[24];
+                std::snprintf(lbl, sizeof(lbl), "#%d", i);
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 28.0f);
+                if (ImGui::DragFloat3(lbl, &dt.waypoints[static_cast<std::size_t>(i)].x, 0.1f)) modified = true;
+                ImGui::SameLine(0.0f, 4.0f);
+                if (dt.waypoints.size() > 2u && ImGui::SmallButton("X")) removeIdx = i;
+                ImGui::PopID();
+            }
+            if (removeIdx >= 0) {
+                dt.waypoints.erase(dt.waypoints.begin() + removeIdx);
+                modified = true;
+            }
+            if (RebelUI::Button(TR("+ Add Waypoint", "+ Añadir Punto"), { 0.0f, 22.0f }, RebelUI::Kind::Secondary)) {
+                const glm::vec3 nextPt = dt.waypoints.empty()
+                    ? glm::vec3(0.0f)
+                    : (dt.waypoints.back() + glm::vec3(2.0f, 0.0f, 0.0f));
+                dt.waypoints.push_back(nextPt);
+                modified = true;
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button(TR("Reverse", "Invertir"), { 0.0f, 22.0f }, RebelUI::Kind::Secondary)) {
+                std::reverse(dt.waypoints.begin(), dt.waypoints.end());
+                modified = true;
+            }
+            if (modified) {
+                std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                deltas.push_back({ obj.id, beforeJson, Scene::EncodeObjectJson(obj) });
+                PushExecutedCommand(std::make_unique<ModifyObjectsCommand>("Edit CameraDollyTrack", std::move(deltas)));
+                SendObjectToCollab(obj.id);
+            }
+        },
+        [](GameObject&) {});
+}
+
 void Editor::DecalInspector(GameObject& object) {
     using namespace ZealUI;
     DrawReflectedComponent<DecalComponent>(
@@ -335,6 +614,24 @@ void Editor::AudioSourceInspector(GameObject& object) {
         [this](GameObject& obj) { audioEngine.Stop(obj.id); });
 }
 
+void Editor::CharacterControllerInspector(GameObject& object) {
+    using namespace ZealUI;
+    DrawReflectedComponent<CharacterControllerComponent>(
+        scene, object, &GameObject::characterController, "CharacterController",
+        TR("Character Controller (Jolt)", "Controlador de Personaje (Jolt)"), RebelUI::Icon::Player,
+        ActiveSelection(), MakeAssetFieldContext(),
+        [this](uint32_t id) { return IsObjectLockedByOther(id); },
+        [this](std::unique_ptr<IEditCommand> cmd) { PushExecutedCommand(std::move(cmd)); },
+        [this](uint32_t id) { SendObjectToCollab(id); },
+        [this]() { history.BreakMergeChain(); },
+        [](GameObject&, const std::string&) {},
+        [](GameObject&) {
+            ImGui::TextDisabled("%s", TR("Backed by JPH::CharacterVirtual. Control from scripts via CharacterController::MoveAndSlide().",
+                                         "Basado en JPH::CharacterVirtual. Contrólalo desde scripts con CharacterController::MoveAndSlide()."));
+        },
+        [](GameObject&) {});
+}
+
 void Editor::PlayerInspector(GameObject& object) {
     using namespace ZealUI;
     DrawReflectedComponent<PlayerComponent>(
@@ -370,8 +667,12 @@ void Editor::SkinnedMeshInspector(GameObject& object) {
         [this](GameObject& obj) {
             if (obj.skinnedMesh && !obj.skinnedMesh->modelAsset.empty()) {
                 if (const SkinnedModelAsset* asset = assets.GetSkinnedAsset(obj.skinnedMesh->modelAsset)) {
-                    ImGui::TextDisabled("%s: %zu %s, %zu %s", TR("Info", "Info"), asset->skeleton.bones.size(),
-                                        TR("bones", "huesos"), asset->clips.size(), TR("clips", "clips"));
+                    ImGui::TextDisabled("%s: %zu %s, %zu %s, %zu %s, %zu %s",
+                                        TR("Info", "Info"),
+                                        asset->skeleton.bones.size(), TR("bones", "huesos"),
+                                        asset->clips.size(), TR("clips", "clips"),
+                                        asset->submeshes.size(), TR("submeshes", "submallas"),
+                                        asset->materialNames.size(), TR("materials", "materiales"));
                 }
             }
         },

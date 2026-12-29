@@ -16,6 +16,7 @@
 #include "UIComponents.h"
 #include "PrefabData.h"
 #include "NavMeshComponents.h"
+#include "CameraRigComponents.h"
 #include <map>
 
 
@@ -65,6 +66,27 @@ struct ColliderComponent {
     float height = ZealConstants::Collider::DefaultHeight;
     std::uint32_t layer = 0;               // Collision layer index (0..31)
     std::uint32_t layerMask = 0xFFFFFFFFu; // Bitmask of layers this collider interacts with
+};
+
+struct CharacterControllerComponent
+{
+    bool enabled = true;
+    float radius = 0.35f;
+    float height = 1.80f;
+    float minHeight = 0.90f;
+    float slopeLimit = 50.0f;           // Max walkable slope angle in degrees
+    float stepOffset = 0.40f;           // Max automatic stair step-up height (m)
+    float stickToFloorDistance = 0.35f; // Max snap-down distance on slopes/stairs (m)
+    float skinWidth = 0.02f;            // Character padding (m)
+    float mass = 70.0f;                 // Character mass for pushing dynamic bodies (kg)
+    float maxPushStrength = 100.0f;     // Max force applied when pushing rigid bodies (N)
+    float gravityScale = 1.0f;          // Multiplier over Physics::GetGravity()
+    bool useGravity = true;             // Automatically applies gravity when stepped by PhysicsWorld
+    bool enableInnerBody = true;        // Adds a Jolt inner rigid body so raycasts/fast bodies see the character
+    bool enhancedInternalEdgeRemoval = true;
+    glm::vec3 center{ 0.0f };           // Local offset of feet origin
+    std::uint32_t layer = 0u;
+    std::uint32_t layerMask = 0xFFFFFFFFu;
 };
 
 struct PlayerComponent {
@@ -215,8 +237,9 @@ struct ClothComponent
 struct SkinnedMeshRendererComponent
 {
     bool enabled = true;
-    std::string modelAsset; //Typed .glb .gltf assets .fbx
+    std::string modelAsset; // Typed .glb / .gltf assets
     std::string texture;
+    std::vector<std::string> materials; // Per-submesh .zealmat asset keys (overrides GameObject::materials when set)
     glm::vec4 color{ 1.0f };
 };
 
@@ -276,7 +299,12 @@ struct GameObject {
     float alphaCutoff=0.f; // Zero disables alpha testing; otherwise discard below this value.
     std::optional<LightComponent> light;
     std::optional<CameraComponent> camera;
+    std::optional<CameraBrainComponent> cameraBrain;
+    std::optional<VirtualCameraComponent> virtualCamera;
+    std::optional<CameraTargetGroupComponent> cameraTargetGroup;
+    std::optional<CameraDollyTrackComponent> cameraDollyTrack;
     std::optional<ColliderComponent> collider;
+    std::optional<CharacterControllerComponent> characterController;
     std::optional<PlayerComponent> player;
     std::optional<RigidBodyComponent> rigidBody;
     std::optional<JointComponent> joint;

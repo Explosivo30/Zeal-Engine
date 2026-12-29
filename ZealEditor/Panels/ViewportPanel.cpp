@@ -62,13 +62,26 @@ void Editor::DrawViewportPanel(float dt) {
                     const GameSettings& gs = SaveSystem::ActiveSettings();
                     const float sensitivity = std::clamp(gs.mouseSensitivity, 0.01f, 2.0f);
                     const float ySign = gs.invertY ? 1.0f : -1.0f;
-                    camera.yaw += static_cast<float>(x - lastMouseX) * sensitivity;
-                    camera.pitch =
-                        std::clamp(camera.pitch + static_cast<float>(y - lastMouseY) * sensitivity * ySign, -89.f, 89.f);
+                    const float dx = static_cast<float>(x - lastMouseX);
+                    const float dy = static_cast<float>(y - lastMouseY);
+                    pendingCameraRigInput.lookDelta = { dx, dy };
+                    pendingCameraRigInput.inputActive = true;
+                    if (!cameraRigWorld.HasActiveCamera(playScene)) {
+                        camera.yaw += dx * sensitivity;
+                        camera.pitch =
+                            std::clamp(camera.pitch + dy * sensitivity * ySign, -89.f, 89.f);
+                    }
+                } else {
+                    pendingCameraRigInput = {};
                 }
                 lastMouseX = x;
                 lastMouseY = y;
                 rawMouseReady = true;
+            }
+            const InputSample& stickSample = scriptInput.Current();
+            if (stickSample.hasGamepad && glm::length(glm::vec2(stickSample.rightStick.x, stickSample.rightStick.y)) > 0.05f) {
+                pendingCameraRigInput.lookDelta += glm::vec2(stickSample.rightStick.x, -stickSample.rightStick.y) * (dt * 600.0f);
+                pendingCameraRigInput.inputActive = true;
             }
             auto ensureAction = [this](const char* name, std::initializer_list<InputButton> defaults) {
                 if (!scriptInput.HasAction(name)) {
@@ -178,9 +191,22 @@ void Editor::DrawViewportPanel(float dt) {
         const bool mouseInScene = windowHovered && ImGui::IsMouseHoveringRect(sceneOrigin, sceneEnd);
         const Vector2 viewportOrigin(sceneOrigin.x, sceneOrigin.y);
         scriptInput.Advance(inputReader.Sample(cursorCaptured || mouseInScene, viewportOrigin));
+        if (!playerController) {
+            const InputSample& cur = scriptInput.Current();
+            pendingCameraRigInput = {};
+            if (scriptCursorLocked || (mouseInScene && ImGui::IsMouseDown(1))) {
+                pendingCameraRigInput.lookDelta = { cur.mouseDelta.x, cur.mouseDelta.y };
+                pendingCameraRigInput.inputActive = true;
+            }
+            if (cur.hasGamepad && glm::length(glm::vec2(cur.rightStick.x, cur.rightStick.y)) > 0.05f) {
+                pendingCameraRigInput.lookDelta += glm::vec2(cur.rightStick.x, -cur.rightStick.y) * (dt * 600.0f);
+                pendingCameraRigInput.inputActive = true;
+            }
+        }
     } else {
         scriptInput.Reset();
         inputReader.ResetMouse();
+        pendingCameraRigInput = {};
     }
 
     const std::chrono::steady_clock::time_point simStart = std::chrono::steady_clock::now();
@@ -206,7 +232,24 @@ void Editor::DrawViewportPanel(float dt) {
     }
     const uint32_t activeSelectedId = selection.Active();
     renderer.Resize(static_cast<int>(sceneSize.x), static_cast<int>(sceneSize.y));
-    renderer.Draw(visibleScene, assets, camera, playing ? 0 : activeSelectedId, playing ? false : scene.view.showGrid,
+    EditorCamera drawCam = camera;
+    if (!playing && soloVirtualCameraId != 0) {
+        if (const GameObject* soloObj = scene.Find(soloVirtualCameraId);
+            soloObj && soloObj->virtualCamera && soloObj->virtualCamera->enabled) {
+            const float soloAspect = sceneSize.x / std::max(1.0f, sceneSize.y);
+            const CameraPose soloPose = CameraRigWorld::PreviewPose(scene, soloObj->id, soloAspect);
+            drawCam.SetFromPose(soloPose.position, soloPose.orientation);
+            drawCam.fov = soloPose.fov;
+            drawCam.nearPlane = soloPose.nearPlane;
+            drawCam.farPlane = soloPose.farPlane;
+            drawCam.focusDistance = soloPose.focusDistance;
+            drawCam.aperture = soloPose.aperture;
+        } else {
+            soloVirtualCameraId = 0;
+        }
+    }
+    renderer.Draw(visibleScene, assets, drawCam, (playing || soloVirtualCameraId != 0) ? 0 : activeSelectedId,
+                  (playing || soloVirtualCameraId != 0) ? false : scene.view.showGrid,
                   &skinPalettes, &particleBatches);
 
     // Update and draw standalone Game UI overlay (interactive during Play, live preview in Edit mode)
@@ -486,6 +529,7 @@ void Editor::DrawViewportPanel(float dt) {
         DrawCollisionHelpers();
     if (!playing)
         DrawCollabOverlays(glfwGetTime());
+    DrawCameraRigOverlays();
 
     // Top-right Orientation Gizmo (ImGuizmo::ViewManipulate) for quick Top/Front/Side camera snapping
     bool viewCubeHovered = false;
@@ -852,7 +896,7 @@ void Editor::DrawCollisionHelpers() {
     const auto* object = scene.Find(activeId);
     if (!object || !scene.IsVisible(activeId))
         return;
-    if (!object->collider && !object->player)
+    if (!object->collider && !object->player && !object->characterController)
         return;
     const auto vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
     auto* draw = ImGui::GetWindowDrawList();
@@ -964,6 +1008,38 @@ void Editor::DrawCollisionHelpers() {
                 : (collider.type == ColliderType::ConvexHull ? "Convex Hull Collider: bounds" : "Mesh Collider: bounds");
             draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color, label);
         }
+    }
+    if (object->characterController && object->characterController->enabled) {
+        const auto& cc = *object->characterController;
+        const glm::vec3 feet = glm::vec3(world * glm::vec4(cc.center, 1.0f));
+        const float r = std::max(0.05f, cc.radius);
+        const float h = std::max(r * 2.0f + 0.02f, cc.height);
+        const ImU32 color = IM_COL32(72, 235, 190, 235);
+        for (const float ringY : {r, h - r})
+            for (int i = 0; i < 32; ++i) {
+                const float a = i * 6.2831853f / 32.0f, b = (i + 1) * 6.2831853f / 32.0f;
+                line(feet + glm::vec3(r * std::cos(a), ringY, r * std::sin(a)),
+                     feet + glm::vec3(r * std::cos(b), ringY, r * std::sin(b)), color);
+            }
+        for (int axis = 0; axis < 2; ++axis)
+            for (int side : {-1, 1}) {
+                glm::vec3 offset(0.0f);
+                offset[axis == 0 ? 0 : 2] = side * r;
+                line(feet + offset + glm::vec3(0.0f, r, 0.0f), feet + offset + glm::vec3(0.0f, h - r, 0.0f), color);
+            }
+        for (int axis = 0; axis < 2; ++axis)
+            for (int upper = 0; upper < 2; ++upper)
+                for (int i = 0; i < 16; ++i) {
+                    const float a = i * 3.14159265f / 16.0f, b = (i + 1) * 3.14159265f / 16.0f;
+                    auto point = [&](float angle) {
+                        glm::vec3 v(0.0f);
+                        v[axis == 0 ? 0 : 2] = r * std::cos(angle);
+                        v.y = (upper ? h - r : r) + (upper ? 1.0f : -1.0f) * r * std::sin(angle);
+                        return feet + v;
+                    };
+                    line(point(a), point(b), color);
+                }
+        draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 56}, color, "Character Controller (JPH::CharacterVirtual)");
     }
     if (object->player && object->player->enabled) {
         const auto& p = *object->player;

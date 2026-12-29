@@ -82,8 +82,38 @@ struct SkinnedVertex
     glm::vec3 position{ 0.0f };
     glm::vec3 normal{ 0.0f, 1.0f, 0.0f };
     glm::vec2 uv{ 0.0f };
+    glm::vec4 tangent{ 1.0f, 0.0f, 0.0f, 1.0f }; // xyz = tangent, w = bitangent sign (+1/-1)
     glm::uvec4 joints{ 0u, 0u, 0u, 0u };
     glm::vec4 weights{ 1.0f, 0.0f, 0.0f, 0.0f };
+};
+
+// Single material slice inside a skinned model's shared VBO/EBO
+struct SkinnedSubMesh
+{
+    std::uint32_t indexOffset = 0;
+    std::uint32_t indexCount = 0;
+    std::uint32_t materialSlot = 0;
+    std::string name;
+};
+
+// Default PBR properties parsed from glTF/GLB material definitions (used as fallback & .zealmat extraction source)
+struct SkinnedEmbeddedMaterial
+{
+    std::string name;
+    glm::vec4 albedoColor{ 1.0f };
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    glm::vec3 emissiveColor{ 0.0f };
+    float emissiveIntensity = 0.0f;
+    float alphaCutoff = 0.5f;
+    bool doubleSided = false;
+    bool alphaCutout = false;
+    bool transparent = false;
+    std::string albedoTextureUri;
+    std::string normalTextureUri;
+    std::string metallicRoughnessTextureUri;
+    std::string occlusionTextureUri;
+    std::string emissiveTextureUri;
 };
 
 // Complete skinned asset imported from a .gltf / .glb file
@@ -91,6 +121,9 @@ struct SkinnedModelAsset
 {
     std::vector<SkinnedVertex> vertices;
     std::vector<std::uint32_t> indices;
+    std::vector<SkinnedSubMesh> submeshes;
+    std::vector<std::string> materialNames;
+    std::vector<SkinnedEmbeddedMaterial> embeddedMaterials;
     SkeletonAsset skeleton;
     std::vector<AnimationClipAsset> clips;
     glm::vec3 boundsMin{ -0.5f };
@@ -107,8 +140,14 @@ struct BonePose
     glm::vec3 scale{ 1.0f };
 };
 
-// Loads mesh, skeleton, and all animation clips from a .gltf or .glb file via cgltf
+// Loads mesh, submeshes, material metadata, skeleton, and all animation clips from a .gltf or .glb file via cgltf
 ENGINE_API SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path);
+
+// Extracts glTF/GLB materials and embedded/referenced textures into .zealmat files and returns asset-relative material keys ordered by slot
+ENGINE_API std::vector<std::string> ExtractGltfMaterials(const std::filesystem::path& gltfPath,
+                                                         const std::filesystem::path& outputMaterialDir,
+                                                         const std::filesystem::path& assetRoot,
+                                                         bool overwrite = false);
 
 // Samples a clip at an exact timestamp (random-access: works for Timeline scrubbing too)
 ENGINE_API void SampleClipPose(const SkeletonAsset& skeleton,

@@ -20,6 +20,7 @@
 #include "Panels/BuildGameDialog.h"
 #include "Panels/EditorPanel.h"
 #include "../EngineRuntimeZeal/Cloth.h"
+#include "../EngineRuntimeZeal/VirtualCamera.h"
 #include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/Animation.h"
@@ -212,6 +213,7 @@ private:
     PhysicsWorld physicsWorld;
     DestructionWorld destructionWorld;
     ClothWorld clothWorld;
+    CameraRigWorld cameraRigWorld;
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;
@@ -226,6 +228,8 @@ private:
     EditorProfiler profiler;
     float lastSimCpuMs = 0.0f;
     bool editorVsync = true;
+    uint32_t soloVirtualCameraId = 0;
+    CameraRigInput pendingCameraRigInput{};
     float vramPollTimer = 1.0f;
     VramStats cachedVramStats{};
     std::chrono::steady_clock::time_point lastFrameStartTime{};
@@ -350,6 +354,11 @@ private:
     void JointInspector(GameObject& object);
     void DestructibleInspector(GameObject& object);
     void ClothInspector(GameObject& object);
+    void CameraBrainInspector(GameObject& object);
+    void VirtualCameraInspector(GameObject& object);
+    void CameraTargetGroupInspector(GameObject& object);
+    void CameraDollyTrackInspector(GameObject& object);
+    void DrawCameraRigOverlays();
     void SkinnedMeshInspector(GameObject& object);
     void MaterialsInspector(GameObject& object);
     void AnimatorInspector(GameObject& object);
@@ -361,6 +370,7 @@ private:
     void UIInspectors(GameObject& object);
     void NavMeshInspectors(GameObject& object);
     void PrefabInspector(GameObject& object);
+    void CharacterControllerInspector(GameObject& object);
     void PlayerInspector(GameObject& object);
     void UpdateEditSkinPalettes();
     void UpdateParticles(const Scene& targetScene, float dt);

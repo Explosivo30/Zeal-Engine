@@ -509,7 +509,7 @@ const Model* AssetManager::GetSkinnedModel(const std::string& key) {
     const SkinnedModelAsset* asset = GetSkinnedAsset(resolved);
     if (!asset || asset->vertices.empty()) return nullptr;
     try {
-        std::unique_ptr<Model> model = std::make_unique<Model>(asset->vertices, asset->indices);
+        std::unique_ptr<Model> model = std::make_unique<Model>(asset->vertices, asset->indices, asset->submeshes);
         const Model* ptr = model.get();
         skinnedModels.emplace(resolved, std::move(model));
         return ptr;

@@ -17,7 +17,8 @@ class Model {
 public:
     ENGINE_API explicit Model(const std::vector<Vertex>& vertices);
     ENGINE_API explicit Model(const std::vector<SkinnedVertex>& vertices,
-                              const std::vector<std::uint32_t>& indices = {});
+                              const std::vector<std::uint32_t>& indices = {},
+                              const std::vector<SkinnedSubMesh>& submeshes = {});
     ENGINE_API Model(const std::vector<float>& positions, const std::vector<float>& uvs, const std::vector<float>& normals);
     ENGINE_API ~Model();
     Model(const Model&) = delete;
@@ -25,6 +26,8 @@ public:
     ENGINE_API Model(Model&& other) noexcept;
     ENGINE_API Model& operator=(Model&& other) noexcept;
     ENGINE_API void Render() const;
+    ENGINE_API void RenderSubMesh(std::size_t subMeshIndex) const;
+    const std::vector<SkinnedSubMesh>& SubMeshes() const { return submeshes; }
     glm::vec3 Min() const { return boundsMin; }
     glm::vec3 Max() const { return boundsMax; }
     unsigned int VertexCount() const { return count; }
@@ -34,4 +37,5 @@ private:
     unsigned int count = 0;
     bool indexed = false;
     glm::vec3 boundsMin{0.f}, boundsMax{0.f};
+    std::vector<SkinnedSubMesh> submeshes;
 };

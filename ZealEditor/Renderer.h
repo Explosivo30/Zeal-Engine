@@ -56,14 +56,19 @@ struct EditorCamera {
     glm::vec3 position{10.f,8.f,14.f};
     float yaw = ZealConstants::Editor::Camera::DefaultYaw;
     float pitch = ZealConstants::Editor::Camera::DefaultPitch;
+    float roll = 0.0f;
     float speed = ZealConstants::Editor::Camera::DefaultSpeed;
     float fov = ZealConstants::Editor::Camera::DefaultFov;
     float nearPlane = ZealConstants::Editor::Camera::DefaultNearPlane;
     float farPlane = ZealConstants::Editor::Camera::DefaultFarPlane;
+    float focusDistance = ZealConstants::CameraView::DefaultFocusDistance;
+    float aperture = ZealConstants::CameraView::DefaultAperture;
     glm::vec3 Forward() const;
+    glm::vec3 Up() const;
     glm::mat4 View() const;
     glm::mat4 Projection(float aspect) const;
     void LookAt(const glm::vec3& target);
+    void SetFromPose(const glm::vec3& pos, const glm::quat& orientation);
     CameraView ToCameraView(float aspect, const glm::vec2& viewport, const glm::mat4& prevVP = glm::mat4(1.0f)) const;
 };
 

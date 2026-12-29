@@ -36,6 +36,8 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 
 #include <gtc/matrix_transform.hpp>
 #include <gtc/quaternion.hpp>
@@ -232,6 +234,112 @@ struct JointEntry
     bool collideConnected = false;
     bool broken = false;
     JPH::Ref<JPH::TwoBodyConstraint> constraint;
+};
+
+struct CharacterEntry
+{
+    uint32_t objectId = 0;
+    JPH::Ref<JPH::CharacterVirtual> character;
+    JPH::BodyID innerBodyId;
+    glm::vec3 worldScale{ 1.0f };
+    glm::quat worldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+    glm::vec3 feetOffset{ 0.0f };
+    float radius = 0.35f;
+    float currentHeight = 1.80f;
+    float minHeight = 0.90f;
+    float slopeLimitDeg = 50.0f;
+    float stepOffset = 0.40f;
+    float stickToFloorDistance = 0.35f;
+    float gravityScale = 1.0f;
+    bool useGravity = true;
+    bool enableInnerBody = true;
+    std::uint32_t layer = 0u;
+    std::uint32_t layerMask = 0xFFFFFFFFu;
+    bool steppedManuallyThisTick = false;
+    CharacterState cachedState;
+};
+
+JPH::RefConst<JPH::Shape> MakeCharacterCapsuleShape(float radius, float height)
+{
+    const float safeR = std::clamp(radius, 0.05f, 5.0f);
+    const float minH = safeR * 2.0f + 0.02f;
+    const float safeH = std::max(height, minH);
+    const float halfCylinder = std::max(0.01f, (safeH - 2.0f * safeR) * 0.5f);
+
+    // CharacterVirtual expects the bottom of the capsule at local (0, 0, 0).
+    JPH::RotatedTranslatedShapeSettings shapeSettings(
+        JPH::Vec3(0.0f, safeH * 0.5f, 0.0f),
+        JPH::Quat::sIdentity(),
+        new JPH::CapsuleShape(halfCylinder, safeR));
+    const JPH::Shape::ShapeResult result = shapeSettings.Create();
+    return result.IsValid() ? result.Get() : nullptr;
+}
+
+class CharacterBodyFilterImpl final : public JPH::BodyFilter
+{
+public:
+    CharacterBodyFilterImpl(const std::unordered_map<uint32_t, uint32_t>& bodyToObj,
+                            const std::unordered_map<uint32_t, BodyEntry>& bodiesMap,
+                            const std::unordered_set<uint32_t>& charInnerBodies,
+                            JPH::BodyID selfInnerId,
+                            std::uint32_t charLayer,
+                            std::uint32_t charLayerMask)
+        : bodyIdToObjectId(bodyToObj),
+          bodies(bodiesMap),
+          characterInnerBodyIds(charInnerBodies),
+          selfInnerBodyId(selfInnerId),
+          layer(charLayer),
+          layerMask(charLayerMask)
+    {
+    }
+
+    bool ShouldCollide(const JPH::BodyID& inBodyID) const override
+    {
+        if (!selfInnerBodyId.IsInvalid() && inBodyID == selfInnerBodyId)
+        {
+            return false;
+        }
+        const uint32_t rawId = inBodyID.GetIndexAndSequenceNumber();
+        // Other characters are handled via CharacterVsCharacterCollisionSimple to avoid double hits with inner proxy bodies.
+        if (characterInnerBodyIds.find(rawId) != characterInnerBodyIds.end())
+        {
+            return false;
+        }
+        const auto objIt = bodyIdToObjectId.find(rawId);
+        if (objIt == bodyIdToObjectId.end())
+        {
+            return true;
+        }
+        const auto bodyIt = bodies.find(objIt->second);
+        if (bodyIt == bodies.end())
+        {
+            return true;
+        }
+        if (bodyIt->second.isTrigger)
+        {
+            return false;
+        }
+        const bool charHitsBody = (layerMask & (1u << bodyIt->second.layer)) != 0u;
+        const bool bodyHitsChar = (bodyIt->second.layerMask & (1u << layer)) != 0u;
+        return charHitsBody && bodyHitsChar;
+    }
+
+    bool ShouldCollideLocked(const JPH::Body& inBody) const override
+    {
+        if (inBody.IsSensor())
+        {
+            return false;
+        }
+        return ShouldCollide(inBody.GetID());
+    }
+
+private:
+    const std::unordered_map<uint32_t, uint32_t>& bodyIdToObjectId;
+    const std::unordered_map<uint32_t, BodyEntry>& bodies;
+    const std::unordered_set<uint32_t>& characterInnerBodyIds;
+    JPH::BodyID selfInnerBodyId;
+    std::uint32_t layer;
+    std::uint32_t layerMask;
 };
 
 JPH::EAllowedDOFs BuildAllowedDOFs(const RigidBodyComponent& rb)
@@ -593,10 +701,14 @@ struct PhysicsWorld::Impl
 
     std::unordered_map<uint32_t, BodyEntry> bodies;
     std::unordered_map<uint32_t, JointEntry> joints;
+    std::unordered_map<uint32_t, CharacterEntry> characters;
+    std::unordered_set<uint32_t> characterInnerBodyIds;
+    JPH::CharacterVsCharacterCollisionSimple charVsCharCollision;
     std::unordered_set<uint64_t> disabledCollisionPairs;
     std::vector<PhysicsCommand> commandQueue;
     std::filesystem::path assetRoot;
     AssetManager* assetManager = nullptr;
+    Scene* boundScene = nullptr;
     PhysicsWorld::ContactHookFn contactHook = nullptr;
     void* contactHookUserData = nullptr;
     std::unordered_map<uint32_t, uint32_t> bodyIdToObjectId;
@@ -966,9 +1078,282 @@ struct PhysicsWorld::Impl
         }
     }
 
+    void ClearCharacters()
+    {
+        for (auto& pair : characters)
+        {
+            CharacterEntry& ce = pair.second;
+            if (ce.character != nullptr)
+            {
+                charVsCharCollision.Remove(ce.character.GetPtr());
+                if (!ce.innerBodyId.IsInvalid())
+                {
+                    const uint32_t rawId = ce.innerBodyId.GetIndexAndSequenceNumber();
+                    characterInnerBodyIds.erase(rawId);
+                    bodyIdToObjectId.erase(rawId);
+                }
+                ce.character = nullptr;
+            }
+        }
+        characters.clear();
+        characterInnerBodyIds.clear();
+    }
+
+    void RemoveCharacterForObject(uint32_t objectId)
+    {
+        const auto it = characters.find(objectId);
+        if (it == characters.end())
+        {
+            return;
+        }
+        if (it->second.character != nullptr)
+        {
+            charVsCharCollision.Remove(it->second.character.GetPtr());
+            if (!it->second.innerBodyId.IsInvalid())
+            {
+                const uint32_t rawId = it->second.innerBodyId.GetIndexAndSequenceNumber();
+                characterInnerBodyIds.erase(rawId);
+                bodyIdToObjectId.erase(rawId);
+            }
+            it->second.character = nullptr;
+        }
+        characters.erase(it);
+    }
+
+    void RefreshCharacterCachedState(CharacterEntry& entry)
+    {
+        if (entry.character == nullptr)
+        {
+            entry.cachedState = CharacterState{};
+            return;
+        }
+
+        const JPH::CharacterVirtual& cv = *entry.character;
+        CharacterState st;
+        st.valid = true;
+
+        const JPH::RVec3 pos = cv.GetPosition();
+        const JPH::Vec3 vel = cv.GetLinearVelocity();
+        st.position = Vector3(static_cast<float>(pos.GetX()),
+                              static_cast<float>(pos.GetY()),
+                              static_cast<float>(pos.GetZ()));
+        st.velocity = Vector3(vel.GetX(), vel.GetY(), vel.GetZ());
+        st.currentHeight = entry.currentHeight;
+        st.currentRadius = entry.radius;
+
+        switch (cv.GetGroundState())
+        {
+        case JPH::CharacterBase::EGroundState::OnGround:
+            st.groundState = CharacterGroundState::OnGround;
+            st.isGrounded = true;
+            break;
+        case JPH::CharacterBase::EGroundState::OnSteepGround:
+            st.groundState = CharacterGroundState::OnSteepGround;
+            st.isOnSteepSlope = true;
+            break;
+        case JPH::CharacterBase::EGroundState::NotSupported:
+            st.groundState = CharacterGroundState::NotSupported;
+            break;
+        case JPH::CharacterBase::EGroundState::InAir:
+        default:
+            st.groundState = CharacterGroundState::InAir;
+            break;
+        }
+
+        if (cv.IsSupported())
+        {
+            const JPH::Vec3 gn = cv.GetGroundNormal();
+            const JPH::Vec3 gv = cv.GetGroundVelocity();
+            const JPH::RVec3 gp = cv.GetGroundPosition();
+            st.groundNormal = Vector3(gn.GetX(), gn.GetY(), gn.GetZ());
+            st.groundVelocity = Vector3(gv.GetX(), gv.GetY(), gv.GetZ());
+            st.groundPoint = Vector3(static_cast<float>(gp.GetX()),
+                                     static_cast<float>(gp.GetY()),
+                                     static_cast<float>(gp.GetZ()));
+            st.groundObjectId = static_cast<uint32_t>(cv.GetGroundUserData());
+        }
+        else
+        {
+            st.groundNormal = Vector3(0.0f, 1.0f, 0.0f);
+            st.groundVelocity = Vector3(0.0f, 0.0f, 0.0f);
+            st.groundPoint = st.position;
+            st.groundObjectId = 0u;
+        }
+
+        const float cosMaxSlope = cv.GetCosMaxSlopeAngle();
+        float bestWallAbsUp = 2.0f;
+        float bestCeilingUp = 0.0f;
+        for (const JPH::CharacterVirtual::Contact& c : cv.GetActiveContacts())
+        {
+            if (!c.mHadCollision || c.mWasDiscarded || c.mIsSensorB)
+            {
+                continue;
+            }
+            const JPH::Vec3 n = c.mContactNormal;
+            const float upDot = n.GetY();
+            if (upDot < -0.5f)
+            {
+                if (!st.isOnCeiling || upDot < bestCeilingUp)
+                {
+                    st.isOnCeiling = true;
+                    bestCeilingUp = upDot;
+                    st.ceilingNormal = Vector3(n.GetX(), n.GetY(), n.GetZ());
+                    st.ceilingObjectId = static_cast<uint32_t>(c.mUserData);
+                }
+            }
+            else if (upDot < cosMaxSlope - 0.01f)
+            {
+                const float absUp = std::fabs(upDot);
+                if (!st.isOnWall || absUp < bestWallAbsUp)
+                {
+                    st.isOnWall = true;
+                    bestWallAbsUp = absUp;
+                    st.wallNormal = Vector3(n.GetX(), n.GetY(), n.GetZ());
+                    st.wallObjectId = static_cast<uint32_t>(c.mUserData);
+                }
+            }
+        }
+
+        entry.cachedState = st;
+    }
+
+    void SyncCharacterTransformToScene(const CharacterEntry& entry, Scene* scene)
+    {
+        if (scene == nullptr || entry.character == nullptr || scene->Find(entry.objectId) == nullptr)
+        {
+            return;
+        }
+        const JPH::RVec3 jPos = entry.character->GetPosition();
+        const glm::vec3 feetWorld(static_cast<float>(jPos.GetX()),
+                                  static_cast<float>(jPos.GetY()),
+                                  static_cast<float>(jPos.GetZ()));
+        const glm::vec3 objWorldPos = feetWorld - entry.worldRotation * (entry.feetOffset * entry.worldScale);
+
+        const glm::mat4 currentWorld = scene->WorldMatrix(entry.objectId);
+        const glm::vec3 curScale(
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(currentWorld[0]))),
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(currentWorld[1]))),
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(currentWorld[2]))));
+        glm::mat3 curRotMat(1.0f);
+        curRotMat[0] = glm::vec3(currentWorld[0]) / curScale.x;
+        curRotMat[1] = glm::vec3(currentWorld[1]) / curScale.y;
+        curRotMat[2] = glm::vec3(currentWorld[2]) / curScale.z;
+        if (glm::determinant(curRotMat) < 0.0f) curRotMat[0] = -curRotMat[0];
+        const glm::quat curRot = glm::normalize(glm::quat_cast(curRotMat));
+
+        const glm::mat4 worldMat =
+            glm::translate(glm::mat4(1.0f), objWorldPos) *
+            glm::mat4_cast(curRot) *
+            glm::scale(glm::mat4(1.0f), curScale);
+        scene->SetWorldMatrix(entry.objectId, worldMat);
+    }
+
+    bool AddCharacterForObject(const Scene& scene, const GameObject& object)
+    {
+        if (!scene.IsVisible(object.id) || !object.characterController.has_value() || !object.characterController->enabled)
+        {
+            return false;
+        }
+        if (characters.find(object.id) != characters.end())
+        {
+            return true;
+        }
+
+        const CharacterControllerComponent& cc = *object.characterController;
+        const glm::mat4 world = scene.WorldMatrix(object.id);
+        const glm::vec3 worldPos(world[3]);
+        const glm::vec3 worldScale(
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[0]))),
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[1]))),
+            std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[2]))));
+        glm::mat3 rotMat(1.0f);
+        rotMat[0] = glm::vec3(world[0]) / worldScale.x;
+        rotMat[1] = glm::vec3(world[1]) / worldScale.y;
+        rotMat[2] = glm::vec3(world[2]) / worldScale.z;
+        if (glm::determinant(rotMat) < 0.0f) rotMat[0] = -rotMat[0];
+        const glm::quat worldRot = glm::normalize(glm::quat_cast(rotMat));
+
+        const float safeRadius = std::clamp(cc.radius, 0.05f, 5.0f);
+        const float minAllowedHeight = safeRadius * 2.0f + 0.02f;
+        const float safeHeight = std::max(cc.height, minAllowedHeight);
+        const float safeMinHeight = std::clamp(cc.minHeight, minAllowedHeight, safeHeight);
+        const float safeSlopeDeg = std::clamp(cc.slopeLimit, 1.0f, 89.0f);
+
+        const JPH::RefConst<JPH::Shape> shape = MakeCharacterCapsuleShape(safeRadius, safeHeight);
+        if (shape == nullptr)
+        {
+            return false;
+        }
+
+        JPH::CharacterVirtualSettings settings;
+        settings.mUp = JPH::Vec3::sAxisY();
+        settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -safeRadius);
+        settings.mMaxSlopeAngle = JPH::DegreesToRadians(safeSlopeDeg);
+        settings.mEnhancedInternalEdgeRemoval = cc.enhancedInternalEdgeRemoval;
+        settings.mShape = shape;
+        settings.mMass = std::max(1.0f, cc.mass);
+        settings.mMaxStrength = std::max(0.0f, cc.maxPushStrength);
+        settings.mCharacterPadding = std::clamp(cc.skinWidth, 0.002f, 0.25f);
+        settings.mPredictiveContactDistance = std::max(0.05f, settings.mCharacterPadding * 4.0f);
+        settings.mPenetrationRecoverySpeed = 1.0f;
+        if (cc.enableInnerBody)
+        {
+            settings.mInnerBodyShape = shape;
+            settings.mInnerBodyLayer = kLayerMoving;
+        }
+
+        const glm::vec3 feetWorld = worldPos + worldRot * (cc.center * worldScale);
+        JPH::Ref<JPH::CharacterVirtual> cv = new JPH::CharacterVirtual(
+            &settings,
+            JPH::RVec3(feetWorld.x, feetWorld.y, feetWorld.z),
+            JPH::Quat::sIdentity(),
+            static_cast<JPH::uint64>(object.id),
+            &system);
+        cv->SetCharacterVsCharacterCollision(&charVsCharCollision);
+        charVsCharCollision.Add(cv.GetPtr());
+
+        CharacterEntry entry;
+        entry.objectId = object.id;
+        entry.character = cv;
+        entry.innerBodyId = cv->GetInnerBodyID();
+        entry.worldScale = worldScale;
+        entry.worldRotation = worldRot;
+        entry.feetOffset = cc.center;
+        entry.radius = safeRadius;
+        entry.currentHeight = safeHeight;
+        entry.minHeight = safeMinHeight;
+        entry.slopeLimitDeg = safeSlopeDeg;
+        entry.stepOffset = std::max(0.0f, cc.stepOffset);
+        entry.stickToFloorDistance = std::max(0.0f, cc.stickToFloorDistance);
+        entry.gravityScale = cc.gravityScale;
+        entry.useGravity = cc.useGravity;
+        entry.enableInnerBody = cc.enableInnerBody;
+        entry.layer = cc.layer;
+        entry.layerMask = cc.layerMask;
+
+        if (!entry.innerBodyId.IsInvalid())
+        {
+            const uint32_t rawId = entry.innerBodyId.GetIndexAndSequenceNumber();
+            characterInnerBodyIds.insert(rawId);
+            bodyIdToObjectId[rawId] = object.id;
+        }
+
+        const JPH::DefaultBroadPhaseLayerFilter bpFilter(objectVsBroadPhase, kLayerMoving);
+        const JPH::DefaultObjectLayerFilter objFilter(objectPairFilter, kLayerMoving);
+        const CharacterBodyFilterImpl bodyFilter(bodyIdToObjectId, bodies, characterInnerBodyIds,
+                                                 entry.innerBodyId, entry.layer, entry.layerMask);
+        const JPH::ShapeFilter shapeFilter;
+        cv->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, tempAllocator);
+        RefreshCharacterCachedState(entry);
+
+        characters.emplace(object.id, std::move(entry));
+        return true;
+    }
+
     void ClearBodies()
     {
         ++buildGeneration;
+        ClearCharacters();
         ClearJoints();
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
         for (const auto& pair : bodies)
@@ -993,6 +1378,12 @@ struct PhysicsWorld::Impl
                               JPH::EActivation& outActivation)
     {
         if (!scene.IsVisible(object.id))
+        {
+            return false;
+        }
+
+        // CharacterController owns its own JPH::CharacterVirtual (and optional inner proxy body).
+        if (object.characterController.has_value() && object.characterController->enabled)
         {
             return false;
         }
@@ -1190,7 +1581,8 @@ struct PhysicsWorld::Impl
         for (const auto& pair : bodies)
         {
             const GameObject* obj = scene.Find(pair.first);
-            const bool alive = obj != nullptr && scene.IsVisible(obj->id) &&
+            const bool hasCharCtrl = obj != nullptr && obj->characterController.has_value() && obj->characterController->enabled;
+            const bool alive = obj != nullptr && scene.IsVisible(obj->id) && !hasCharCtrl &&
                 ((obj->rigidBody.has_value() && obj->rigidBody->enabled) ||
                     (obj->collider.has_value() && obj->collider->enabled));
             if (!alive)
@@ -1300,6 +1692,30 @@ struct PhysicsWorld::Impl
                 AddJointForObject(scene, obj);
             }
         }
+
+        // Sync CharacterControllers added or removed dynamically during Play
+        std::vector<uint32_t> staleCharacters;
+        for (const auto& cp : characters)
+        {
+            const GameObject* obj = scene.Find(cp.first);
+            if (!obj || !obj->characterController.has_value() || !obj->characterController->enabled || !scene.IsVisible(obj->id))
+            {
+                staleCharacters.push_back(cp.first);
+            }
+        }
+        for (uint32_t id : staleCharacters)
+        {
+            RemoveCharacterForObject(id);
+        }
+        for (std::size_t i = 0; i < scene.objects.size(); i++)
+        {
+            const GameObject& obj = scene.objects[i];
+            if (obj.characterController.has_value() && obj.characterController->enabled &&
+                characters.find(obj.id) == characters.end())
+            {
+                AddCharacterForObject(scene, obj);
+            }
+        }
     }
 
 };
@@ -1327,6 +1743,11 @@ void PhysicsWorld::Clear()
 void PhysicsWorld::SetAssetManager(AssetManager* assets)
 {
     impl->assetManager = assets;
+}
+
+void PhysicsWorld::BindScene(Scene* scene)
+{
+    impl->boundScene = scene;
 }
 
 void PhysicsWorld::SetContactHook(ContactHookFn hook, void* userData)
@@ -1357,6 +1778,14 @@ void PhysicsWorld::BuildFromScene(const Scene& scene, const std::filesystem::pat
     }
 
     impl->system.OptimizeBroadPhase();
+
+    for (std::size_t i = 0; i < scene.objects.size(); i++)
+    {
+        if (scene.objects[i].characterController.has_value() && scene.objects[i].characterController->enabled)
+        {
+            impl->AddCharacterForObject(scene, scene.objects[i]);
+        }
+    }
 }
 
 void PhysicsWorld::SetSingleThreaded(bool singleThreaded)
@@ -1381,6 +1810,7 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
         return;
     }
 
+    impl->boundScene = &scene;
     impl->SyncSceneTopology(scene);
     JPH::BodyInterface& bodyInterface = impl->system.GetBodyInterface();
 
@@ -1630,6 +2060,69 @@ void PhysicsWorld::Step(Scene& scene, float fixedDeltaTime, ScriptRunner* runner
         entry.lastWorldRot = gRot;
     }
 
+    // Step CharacterVirtual controllers that were not explicitly moved by a script this tick,
+    // keeping passive characters grounded on moving platforms and affected by gravity.
+    for (auto& pair : impl->characters)
+    {
+        CharacterEntry& entry = pair.second;
+        if (entry.character == nullptr) continue;
+
+        if (entry.steppedManuallyThisTick)
+        {
+            entry.steppedManuallyThisTick = false;
+            entry.character->UpdateGroundVelocity();
+            impl->RefreshCharacterCachedState(entry);
+            impl->SyncCharacterTransformToScene(entry, &scene);
+            continue;
+        }
+
+        const GameObject* obj = scene.Find(entry.objectId);
+        const float timeScale = obj ? std::max(0.0f, Time::EffectiveScale(obj->timeChannel, obj->timeScale)) : 1.0f;
+        const float charDt = fixedDeltaTime * timeScale;
+        if (charDt <= 1e-6f) continue;
+
+        entry.character->UpdateGroundVelocity();
+        JPH::Vec3 currentVel = entry.character->GetLinearVelocity();
+        const JPH::Vec3 gravity = impl->system.GetGravity() * entry.gravityScale;
+        const bool onGround = (entry.character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround);
+        if (onGround)
+        {
+            const JPH::Vec3 groundVel = entry.character->GetGroundVelocity();
+            if (currentVel.GetY() <= groundVel.GetY() + 0.05f)
+            {
+                currentVel = groundVel;
+            }
+            else if (entry.useGravity)
+            {
+                currentVel += gravity * charDt;
+            }
+        }
+        else if (entry.useGravity)
+        {
+            currentVel += gravity * charDt;
+        }
+
+        entry.character->SetLinearVelocity(currentVel);
+
+        JPH::CharacterVirtual::ExtendedUpdateSettings extSettings;
+        const bool rising = (currentVel.GetY() > 0.1f && !onGround) ||
+                            (onGround && currentVel.GetY() > entry.character->GetGroundVelocity().GetY() + 0.1f);
+        extSettings.mStickToFloorStepDown = rising
+            ? JPH::Vec3::sZero()
+            : JPH::Vec3(0.0f, -entry.stickToFloorDistance, 0.0f);
+        extSettings.mWalkStairsStepUp = JPH::Vec3(0.0f, entry.stepOffset, 0.0f);
+
+        const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl->objectVsBroadPhase, kLayerMoving);
+        const JPH::DefaultObjectLayerFilter objFilter(impl->objectPairFilter, kLayerMoving);
+        const CharacterBodyFilterImpl bodyFilter(impl->bodyIdToObjectId, impl->bodies, impl->characterInnerBodyIds,
+                                                 entry.innerBodyId, entry.layer, entry.layerMask);
+        const JPH::ShapeFilter shapeFilter;
+
+        entry.character->ExtendedUpdate(charDt, gravity, extSettings, bpFilter, objFilter, bodyFilter, shapeFilter, impl->tempAllocator);
+        impl->RefreshCharacterCachedState(entry);
+        impl->SyncCharacterTransformToScene(entry, &scene);
+    }
+
     //Dispatch queued contact or trigger callbacks on main thread.
     std::vector<ContactEvent> events;
     {
@@ -1789,6 +2282,383 @@ std::size_t PhysicsWorld::JointCount() const
     return active;
 }
 
+std::size_t PhysicsWorld::CharacterCount() const
+{
+    return impl->characters.size();
+}
+
+bool PhysicsWorld::HasCharacter(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return it != impl->characters.end() && it->second.character != nullptr;
+}
+
+bool PhysicsWorld::MoveCharacter(uint32_t objectId, const Vector3& displacement, float deltaTime, Scene* scene)
+{
+    if (!std::isfinite(deltaTime) || deltaTime <= 1e-6f)
+    {
+        return false;
+    }
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr)
+    {
+        return false;
+    }
+
+    CharacterEntry& entry = it->second;
+    const JPH::Vec3 moveVel(displacement.x / deltaTime, displacement.y / deltaTime, displacement.z / deltaTime);
+    const JPH::Vec3 gravity = impl->system.GetGravity() * entry.gravityScale;
+    entry.character->SetLinearVelocity(moveVel);
+
+    const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl->objectVsBroadPhase, kLayerMoving);
+    const JPH::DefaultObjectLayerFilter objFilter(impl->objectPairFilter, kLayerMoving);
+    const CharacterBodyFilterImpl bodyFilter(impl->bodyIdToObjectId, impl->bodies, impl->characterInnerBodyIds,
+                                             entry.innerBodyId, entry.layer, entry.layerMask);
+    const JPH::ShapeFilter shapeFilter;
+
+    entry.character->Update(deltaTime, gravity, bpFilter, objFilter, bodyFilter, shapeFilter, impl->tempAllocator);
+    entry.steppedManuallyThisTick = true;
+    impl->RefreshCharacterCachedState(entry);
+    impl->SyncCharacterTransformToScene(entry, scene != nullptr ? scene : impl->boundScene);
+    return true;
+}
+
+bool PhysicsWorld::MoveAndSlideCharacter(uint32_t objectId, const Vector3& velocity, float deltaTime, Scene* scene)
+{
+    if (!std::isfinite(deltaTime) || deltaTime <= 1e-6f)
+    {
+        return false;
+    }
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr)
+    {
+        return false;
+    }
+
+    CharacterEntry& entry = it->second;
+    entry.character->UpdateGroundVelocity();
+
+    const JPH::Vec3 gravity = impl->system.GetGravity() * entry.gravityScale;
+    const bool onGround = (entry.character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround);
+    const JPH::Vec3 groundVel = onGround ? entry.character->GetGroundVelocity() : JPH::Vec3::sZero();
+
+    JPH::Vec3 desiredVel(velocity.x, velocity.y, velocity.z);
+    if (onGround)
+    {
+        // Inherit moving platform velocity while preserving explicit jump velocity.
+        desiredVel += JPH::Vec3(groundVel.GetX(), 0.0f, groundVel.GetZ());
+        if (desiredVel.GetY() <= 0.05f)
+        {
+            desiredVel.SetY(std::min(desiredVel.GetY(), 0.0f) + groundVel.GetY());
+        }
+        else if (groundVel.GetY() > 0.0f)
+        {
+            desiredVel.SetY(desiredVel.GetY() + groundVel.GetY());
+        }
+    }
+
+    entry.character->SetLinearVelocity(desiredVel);
+
+    JPH::CharacterVirtual::ExtendedUpdateSettings extSettings;
+    const bool rising = (velocity.y > 0.1f);
+    extSettings.mStickToFloorStepDown = rising
+        ? JPH::Vec3::sZero()
+        : JPH::Vec3(0.0f, -entry.stickToFloorDistance, 0.0f);
+    extSettings.mWalkStairsStepUp = JPH::Vec3(0.0f, entry.stepOffset, 0.0f);
+
+    const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl->objectVsBroadPhase, kLayerMoving);
+    const JPH::DefaultObjectLayerFilter objFilter(impl->objectPairFilter, kLayerMoving);
+    const CharacterBodyFilterImpl bodyFilter(impl->bodyIdToObjectId, impl->bodies, impl->characterInnerBodyIds,
+                                             entry.innerBodyId, entry.layer, entry.layerMask);
+    const JPH::ShapeFilter shapeFilter;
+
+    entry.character->ExtendedUpdate(deltaTime, gravity, extSettings, bpFilter, objFilter, bodyFilter, shapeFilter, impl->tempAllocator);
+    entry.steppedManuallyThisTick = true;
+    impl->RefreshCharacterCachedState(entry);
+    impl->SyncCharacterTransformToScene(entry, scene != nullptr ? scene : impl->boundScene);
+    return true;
+}
+
+void PhysicsWorld::SetCharacterVelocity(uint32_t objectId, const Vector3& velocity)
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return;
+    it->second.character->SetLinearVelocity(JPH::Vec3(velocity.x, velocity.y, velocity.z));
+    it->second.cachedState.velocity = velocity;
+}
+
+Vector3 PhysicsWorld::GetCharacterVelocity(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return Vector3{};
+    const JPH::Vec3 v = it->second.character->GetLinearVelocity();
+    return Vector3(v.GetX(), v.GetY(), v.GetZ());
+}
+
+void PhysicsWorld::AddCharacterImpulse(uint32_t objectId, const Vector3& impulse)
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return;
+    const JPH::Vec3 cur = it->second.character->GetLinearVelocity();
+    const JPH::Vec3 next = cur + JPH::Vec3(impulse.x, impulse.y, impulse.z);
+    it->second.character->SetLinearVelocity(next);
+    it->second.cachedState.velocity = Vector3(next.GetX(), next.GetY(), next.GetZ());
+}
+
+void PhysicsWorld::TeleportCharacter(uint32_t objectId, const Vector3& worldFeetPosition, Scene* scene)
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return;
+
+    CharacterEntry& entry = it->second;
+    entry.character->SetPosition(JPH::RVec3(worldFeetPosition.x, worldFeetPosition.y, worldFeetPosition.z));
+
+    const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl->objectVsBroadPhase, kLayerMoving);
+    const JPH::DefaultObjectLayerFilter objFilter(impl->objectPairFilter, kLayerMoving);
+    const CharacterBodyFilterImpl bodyFilter(impl->bodyIdToObjectId, impl->bodies, impl->characterInnerBodyIds,
+                                             entry.innerBodyId, entry.layer, entry.layerMask);
+    const JPH::ShapeFilter shapeFilter;
+    entry.character->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, impl->tempAllocator);
+    impl->RefreshCharacterCachedState(entry);
+    impl->SyncCharacterTransformToScene(entry, scene != nullptr ? scene : impl->boundScene);
+}
+
+bool PhysicsWorld::SetCharacterHeight(uint32_t objectId, float newHeight, bool checkClearance)
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return false;
+
+    CharacterEntry& entry = it->second;
+    const float minAllowed = std::max(entry.minHeight, entry.radius * 2.0f + 0.02f);
+    const float targetH = std::max(newHeight, minAllowed);
+    if (std::fabs(targetH - entry.currentHeight) <= 1e-4f)
+    {
+        return true;
+    }
+
+    const JPH::RefConst<JPH::Shape> newShape = MakeCharacterCapsuleShape(entry.radius, targetH);
+    if (newShape == nullptr) return false;
+
+    const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl->objectVsBroadPhase, kLayerMoving);
+    const JPH::DefaultObjectLayerFilter objFilter(impl->objectPairFilter, kLayerMoving);
+    const CharacterBodyFilterImpl bodyFilter(impl->bodyIdToObjectId, impl->bodies, impl->characterInnerBodyIds,
+                                             entry.innerBodyId, entry.layer, entry.layerMask);
+    const JPH::ShapeFilter shapeFilter;
+
+    const float maxPenetration = (checkClearance && targetH > entry.currentHeight)
+        ? 0.02f
+        : FLT_MAX;
+    if (!entry.character->SetShape(newShape, maxPenetration, bpFilter, objFilter, bodyFilter, shapeFilter, impl->tempAllocator))
+    {
+        return false;
+    }
+
+    if (entry.enableInnerBody && !entry.innerBodyId.IsInvalid())
+    {
+        entry.character->SetInnerBodyShape(newShape);
+    }
+    entry.currentHeight = targetH;
+    entry.character->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, impl->tempAllocator);
+    impl->RefreshCharacterCachedState(entry);
+    return true;
+}
+
+float PhysicsWorld::GetCharacterHeight(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return 0.0f;
+    return it->second.currentHeight;
+}
+
+bool PhysicsWorld::CanStandUpCharacter(uint32_t objectId, float targetHeight) const
+{
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return false;
+
+    const CharacterEntry& entry = it->second;
+    const float minAllowed = std::max(entry.minHeight, entry.radius * 2.0f + 0.02f);
+    const float clampedH = std::max(targetHeight, minAllowed);
+    if (clampedH <= entry.currentHeight + 1e-4f)
+    {
+        return true;
+    }
+
+    const JPH::RefConst<JPH::Shape> candidateShape = MakeCharacterCapsuleShape(entry.radius, clampedH);
+    if (candidateShape == nullptr) return false;
+
+    const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl->objectVsBroadPhase, kLayerMoving);
+    const JPH::DefaultObjectLayerFilter objFilter(impl->objectPairFilter, kLayerMoving);
+    const CharacterBodyFilterImpl bodyFilter(impl->bodyIdToObjectId, impl->bodies, impl->characterInnerBodyIds,
+                                             entry.innerBodyId, entry.layer, entry.layerMask);
+    const JPH::ShapeFilter shapeFilter;
+
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    const JPH::RVec3 pos = entry.character->GetPosition();
+    entry.character->CheckCollision(
+        pos, entry.character->GetRotation(), JPH::Vec3::sAxisY(), 0.0f,
+        candidateShape, pos, collector, bpFilter, objFilter, bodyFilter, shapeFilter);
+    for (const JPH::CollideShapeResult& hit : collector.mHits)
+    {
+        if (hit.mPenetrationDepth > 0.02f)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool PhysicsWorld::IsCharacterGrounded(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return it != impl->characters.end() && it->second.cachedState.isGrounded;
+}
+
+bool PhysicsWorld::IsCharacterOnWall(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return it != impl->characters.end() && it->second.cachedState.isOnWall;
+}
+
+bool PhysicsWorld::IsCharacterOnCeiling(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return it != impl->characters.end() && it->second.cachedState.isOnCeiling;
+}
+
+Vector3 PhysicsWorld::GetCharacterGroundNormal(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return (it != impl->characters.end()) ? it->second.cachedState.groundNormal : Vector3(0.0f, 1.0f, 0.0f);
+}
+
+Vector3 PhysicsWorld::GetCharacterWallNormal(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return (it != impl->characters.end()) ? it->second.cachedState.wallNormal : Vector3{};
+}
+
+Vector3 PhysicsWorld::GetCharacterCeilingNormal(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return (it != impl->characters.end()) ? it->second.cachedState.ceilingNormal : Vector3{};
+}
+
+Vector3 PhysicsWorld::GetCharacterGroundVelocity(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return (it != impl->characters.end()) ? it->second.cachedState.groundVelocity : Vector3{};
+}
+
+CharacterState PhysicsWorld::GetCharacterState(uint32_t objectId) const
+{
+    const auto it = impl->characters.find(objectId);
+    return (it != impl->characters.end()) ? it->second.cachedState : CharacterState{};
+}
+
+std::size_t PhysicsWorld::GetCharacterContactsNonAlloc(uint32_t objectId,
+    CharacterContactInfo* outContacts, std::size_t maxContacts) const
+{
+    if (outContacts == nullptr || maxContacts == 0) return 0u;
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return 0u;
+
+    std::size_t written = 0;
+    for (const JPH::CharacterVirtual::Contact& c : it->second.character->GetActiveContacts())
+    {
+        if (!c.mHadCollision || c.mWasDiscarded) continue;
+        if (written >= maxContacts) break;
+        CharacterContactInfo& dst = outContacts[written++];
+        dst.otherObjectId = static_cast<uint32_t>(c.mUserData);
+        dst.point = Vector3(static_cast<float>(c.mPosition.GetX()),
+                            static_cast<float>(c.mPosition.GetY()),
+                            static_cast<float>(c.mPosition.GetZ()));
+        dst.normal = Vector3(c.mContactNormal.GetX(), c.mContactNormal.GetY(), c.mContactNormal.GetZ());
+        dst.surfaceNormal = Vector3(c.mSurfaceNormal.GetX(), c.mSurfaceNormal.GetY(), c.mSurfaceNormal.GetZ());
+        dst.velocity = Vector3(c.mLinearVelocity.GetX(), c.mLinearVelocity.GetY(), c.mLinearVelocity.GetZ());
+        dst.distance = c.mDistance;
+        dst.isSensor = c.mIsSensorB;
+    }
+    return written;
+}
+
+bool PhysicsWorld::DetectCharacterLedge(uint32_t objectId, const Vector3& forwardDir,
+    float reachDistance, float minLedgeHeight, float maxLedgeHeight,
+    CharacterLedgeInfo& outLedge) const
+{
+    outLedge = CharacterLedgeInfo{};
+    const auto it = impl->characters.find(objectId);
+    if (it == impl->characters.end() || it->second.character == nullptr) return false;
+
+    const CharacterEntry& entry = it->second;
+    const glm::vec3 flatFwd = SafeNormalize(glm::vec3(forwardDir.x, 0.0f, forwardDir.z), glm::vec3(0.0f));
+    if (glm::dot(flatFwd, flatFwd) < 0.5f) return false;
+
+    const float reach = std::max(0.15f, reachDistance);
+    const float minH = std::max(0.2f, minLedgeHeight);
+    const float maxH = std::max(minH + 0.1f, maxLedgeHeight);
+    const Vector3 feet = entry.cachedState.position;
+
+    // 1. Cast forward at mid-ledge height to detect the wall face in front of the character.
+    const float wallProbeY = feet.y + std::clamp((minH + maxH) * 0.5f, minH, maxH - 0.05f);
+    const Vector3 wallOrigin(feet.x, wallProbeY, feet.z);
+    const Vector3 fwdVec(flatFwd.x, 0.0f, flatFwd.z);
+    RaycastHit wallHit;
+    if (!Raycast(wallOrigin, fwdVec, entry.radius + reach, wallHit, entry.layerMask, true, objectId))
+    {
+        // Retry slightly lower in case the ledge is near minLedgeHeight.
+        const Vector3 lowOrigin(feet.x, feet.y + minH, feet.z);
+        if (!Raycast(lowOrigin, fwdVec, entry.radius + reach, wallHit, entry.layerMask, true, objectId))
+        {
+            return false;
+        }
+    }
+
+    // Must be a vertical/climbable wall surface (not a floor or ceiling).
+    if (std::fabs(wallHit.normal.y) > 0.35f)
+    {
+        return false;
+    }
+
+    const glm::vec3 wallNormFlat = SafeNormalize(glm::vec3(wallHit.normal.x, 0.0f, wallHit.normal.z), -flatFwd);
+
+    // 2. Probe downward just inside the ledge top from maxLedgeHeight to minLedgeHeight.
+    const float inset = std::max(0.12f, entry.radius * 0.5f);
+    const Vector3 topProbeOrigin(
+        wallHit.point.x - wallNormFlat.x * inset,
+        feet.y + maxH + 0.10f,
+        wallHit.point.z - wallNormFlat.z * inset);
+    const float downDist = (maxH - minH) + 0.25f;
+    RaycastHit topHit;
+    if (!Raycast(topProbeOrigin, Vector3(0.0f, -1.0f, 0.0f), downDist, topHit, entry.layerMask, true, objectId))
+    {
+        return false;
+    }
+
+    const float ledgeH = topHit.point.y - feet.y;
+    const float cosMaxSlope = entry.character->GetCosMaxSlopeAngle();
+    if (ledgeH < minH - 0.05f || ledgeH > maxH + 0.05f || topHit.normal.y < cosMaxSlope)
+    {
+        return false;
+    }
+
+    // 3. Verify open clearance above the ledge edge so the character isn't grabbing into a low ceiling.
+    const Vector3 clearanceOrigin(topHit.point.x, topHit.point.y + 0.15f, topHit.point.z);
+    RaycastHit ceilingHit;
+    const float neededClearance = std::max(0.5f, entry.minHeight - 0.15f);
+    if (Raycast(clearanceOrigin, Vector3(0.0f, 1.0f, 0.0f), neededClearance, ceilingHit, entry.layerMask, true, objectId))
+    {
+        return false;
+    }
+
+    outLedge.detected = true;
+    outLedge.ledgePoint = Vector3(wallHit.point.x, topHit.point.y, wallHit.point.z);
+    outLedge.wallNormal = wallHit.normal;
+    outLedge.topNormal = topHit.normal;
+    outLedge.ledgeHeight = ledgeH;
+    outLedge.wallObjectId = wallHit.objectId;
+    return true;
+}
+
 void PhysicsWorld::BreakJoint(uint32_t objectId)
 {
     const auto it = impl->joints.find(objectId);
@@ -1933,7 +2803,7 @@ void PhysicsWorld::SetBodyCollisionFilter(uint32_t objectId, std::uint32_t layer
 }
 
 bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, float maxDistance,
-    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers) const
+    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers, std::uint32_t ignoreObjectId) const
 {
     const float dirLen = direction.Magnitude();
     if (!std::isfinite(dirLen) || dirLen <= 0.00001f || !std::isfinite(maxDistance) || maxDistance <= 0.0f)
@@ -1945,14 +2815,15 @@ bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, floa
     class RaycastBodyFilter final : public JPH::BodyFilter
     {
     public:
-        RaycastBodyFilter(const PhysicsWorld::Impl& worldImpl, std::uint32_t mask, bool skipTriggers)
-            : world(worldImpl), mask(mask), ignoreTriggers(skipTriggers) {
+        RaycastBodyFilter(const PhysicsWorld::Impl& worldImpl, std::uint32_t mask, bool skipTriggers, std::uint32_t ignoreId)
+            : world(worldImpl), mask(mask), ignoreTriggers(skipTriggers), ignoreObjectId(ignoreId) {
         }
 
         bool ShouldCollide(const JPH::BodyID& inBodyID) const override
         {
             const auto idIt = world.bodyIdToObjectId.find(inBodyID.GetIndexAndSequenceNumber());
             if (idIt == world.bodyIdToObjectId.end()) return false;
+            if (ignoreObjectId != 0u && idIt->second == ignoreObjectId) return false;
             const auto bodyIt = world.bodies.find(idIt->second);
             if (bodyIt == world.bodies.end()) return false;
             if (ignoreTriggers && bodyIt->second.isTrigger) return false;
@@ -1963,6 +2834,7 @@ bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, floa
         const PhysicsWorld::Impl& world;
         std::uint32_t mask;
         bool ignoreTriggers;
+        std::uint32_t ignoreObjectId;
     };
 
     const Vector3 dirNorm = direction * (1.0f / dirLen);
@@ -1972,7 +2844,7 @@ bool PhysicsWorld::Raycast(const Vector3& origin, const Vector3& direction, floa
 
     JPH::RayCastSettings raySettings;
     JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
-    const RaycastBodyFilter bodyFilter(*impl, layerMask, ignoreTriggers);
+    const RaycastBodyFilter bodyFilter(*impl, layerMask, ignoreTriggers, ignoreObjectId);
 
     impl->system.GetNarrowPhaseQuery().CastRay(ray, raySettings, collector, {}, {}, bodyFilter);
     if (!collector.HadHit())
@@ -2011,13 +2883,15 @@ public:
     LayerAndTriggerBodyFilter(const std::unordered_map<uint32_t, uint32_t>& idMap,
                               const std::unordered_map<uint32_t, BodyEntry>& bodiesMap,
                               std::uint32_t mask,
-                              bool skipTriggers)
-        : bodyIdToObjectId(idMap), bodies(bodiesMap), layerMask(mask), ignoreTriggers(skipTriggers) {}
+                              bool skipTriggers,
+                              std::uint32_t ignoreId = 0u)
+        : bodyIdToObjectId(idMap), bodies(bodiesMap), layerMask(mask), ignoreTriggers(skipTriggers), ignoreObjectId(ignoreId) {}
 
     bool ShouldCollide(const JPH::BodyID& inBodyID) const override
     {
         const auto idIt = bodyIdToObjectId.find(inBodyID.GetIndexAndSequenceNumber());
         if (idIt == bodyIdToObjectId.end()) return false;
+        if (ignoreObjectId != 0u && idIt->second == ignoreObjectId) return false;
         const auto bodyIt = bodies.find(idIt->second);
         if (bodyIt == bodies.end()) return false;
         if (ignoreTriggers && bodyIt->second.isTrigger) return false;
@@ -2029,6 +2903,7 @@ private:
     const std::unordered_map<uint32_t, BodyEntry>& bodies;
     std::uint32_t layerMask;
     bool ignoreTriggers;
+    std::uint32_t ignoreObjectId;
 };
 
 bool CastShapeClosest(const JPH::PhysicsSystem& system,
@@ -2040,7 +2915,8 @@ bool CastShapeClosest(const JPH::PhysicsSystem& system,
                       float maxDistance,
                       RaycastHit& outHit,
                       std::uint32_t layerMask,
-                      bool ignoreTriggers)
+                      bool ignoreTriggers,
+                      std::uint32_t ignoreObjectId = 0u)
 {
     const float dirLen = direction.Magnitude();
     if (!shape || !std::isfinite(dirLen) || dirLen <= 1e-5f || !std::isfinite(maxDistance) || maxDistance <= 0.0f)
@@ -2055,7 +2931,7 @@ bool CastShapeClosest(const JPH::PhysicsSystem& system,
     JPH::ShapeCastSettings settings;
     settings.mReturnDeepestPoint = true;
     JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
-    const LayerAndTriggerBodyFilter filter(idMap, bodiesMap, layerMask, ignoreTriggers);
+    const LayerAndTriggerBodyFilter filter(idMap, bodiesMap, layerMask, ignoreTriggers, ignoreObjectId);
     const JPH::RVec3 baseOffset = startTransform.GetTranslation();
 
     system.GetNarrowPhaseQuery().CastShape(shapeCast, settings, baseOffset, collector, {}, {}, filter);
@@ -2170,13 +3046,13 @@ std::size_t PhysicsWorld::RaycastAllNonAlloc(const Vector3& origin, const Vector
 }
 
 bool PhysicsWorld::SphereCast(const Vector3& origin, float radius, const Vector3& direction, float maxDistance,
-    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers) const
+    RaycastHit& outHit, std::uint32_t layerMask, bool ignoreTriggers, std::uint32_t ignoreObjectId) const
 {
     if (!std::isfinite(radius) || radius <= ZealConstants::Physics::MinQueryRadius) return false;
     const JPH::SphereShape shape(radius);
     const JPH::RMat44 start = JPH::RMat44::sTranslation(JPH::RVec3(origin.x, origin.y, origin.z));
     return CastShapeClosest(impl->system, impl->bodyIdToObjectId, impl->bodies, &shape,
-                            start, direction, maxDistance, outHit, layerMask, ignoreTriggers);
+                            start, direction, maxDistance, outHit, layerMask, ignoreTriggers, ignoreObjectId);
 }
 
 bool PhysicsWorld::CapsuleCast(const Vector3& point1, const Vector3& point2, float radius,
@@ -2399,4 +3275,112 @@ std::size_t Physics::OverlapBoxNonAlloc(const Vector3& center, const Vector3& ha
     return (g_activeWorld != nullptr)
         ? g_activeWorld->OverlapBoxNonAlloc(center, halfExtents, orientation, outObjectIds, maxResults, layerMask, ignoreTriggers)
         : 0u;
+}
+
+// Static CharacterController gameplay API
+
+bool CharacterController::Has(uint32_t objectId)
+{
+    return g_activeWorld != nullptr && g_activeWorld->HasCharacter(objectId);
+}
+
+bool CharacterController::Move(uint32_t objectId, const Vector3& displacement, float deltaTime)
+{
+    return g_activeWorld != nullptr && g_activeWorld->MoveCharacter(objectId, displacement, deltaTime);
+}
+
+bool CharacterController::MoveAndSlide(uint32_t objectId, const Vector3& velocity, float deltaTime)
+{
+    return g_activeWorld != nullptr && g_activeWorld->MoveAndSlideCharacter(objectId, velocity, deltaTime);
+}
+
+void CharacterController::SetVelocity(uint32_t objectId, const Vector3& velocity)
+{
+    if (g_activeWorld != nullptr) g_activeWorld->SetCharacterVelocity(objectId, velocity);
+}
+
+Vector3 CharacterController::GetVelocity(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterVelocity(objectId) : Vector3{};
+}
+
+void CharacterController::AddImpulse(uint32_t objectId, const Vector3& impulse)
+{
+    if (g_activeWorld != nullptr) g_activeWorld->AddCharacterImpulse(objectId, impulse);
+}
+
+void CharacterController::Teleport(uint32_t objectId, const Vector3& worldFeetPosition)
+{
+    if (g_activeWorld != nullptr) g_activeWorld->TeleportCharacter(objectId, worldFeetPosition);
+}
+
+bool CharacterController::SetHeight(uint32_t objectId, float newHeight, bool checkClearance)
+{
+    return g_activeWorld != nullptr && g_activeWorld->SetCharacterHeight(objectId, newHeight, checkClearance);
+}
+
+float CharacterController::GetHeight(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterHeight(objectId) : 0.0f;
+}
+
+bool CharacterController::CanStandUp(uint32_t objectId, float targetHeight)
+{
+    return g_activeWorld != nullptr && g_activeWorld->CanStandUpCharacter(objectId, targetHeight);
+}
+
+bool CharacterController::IsGrounded(uint32_t objectId)
+{
+    return g_activeWorld != nullptr && g_activeWorld->IsCharacterGrounded(objectId);
+}
+
+bool CharacterController::IsOnWall(uint32_t objectId)
+{
+    return g_activeWorld != nullptr && g_activeWorld->IsCharacterOnWall(objectId);
+}
+
+bool CharacterController::IsOnCeiling(uint32_t objectId)
+{
+    return g_activeWorld != nullptr && g_activeWorld->IsCharacterOnCeiling(objectId);
+}
+
+Vector3 CharacterController::GetGroundNormal(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterGroundNormal(objectId) : Vector3(0.0f, 1.0f, 0.0f);
+}
+
+Vector3 CharacterController::GetWallNormal(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterWallNormal(objectId) : Vector3{};
+}
+
+Vector3 CharacterController::GetCeilingNormal(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterCeilingNormal(objectId) : Vector3{};
+}
+
+Vector3 CharacterController::GetGroundVelocity(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterGroundVelocity(objectId) : Vector3{};
+}
+
+CharacterState CharacterController::GetState(uint32_t objectId)
+{
+    return (g_activeWorld != nullptr) ? g_activeWorld->GetCharacterState(objectId) : CharacterState{};
+}
+
+std::size_t CharacterController::GetContactsNonAlloc(uint32_t objectId,
+    CharacterContactInfo* outContacts, std::size_t maxContacts)
+{
+    return (g_activeWorld != nullptr)
+        ? g_activeWorld->GetCharacterContactsNonAlloc(objectId, outContacts, maxContacts)
+        : 0u;
+}
+
+bool CharacterController::DetectLedge(uint32_t objectId, const Vector3& forwardDir,
+    float reachDistance, float minLedgeHeight, float maxLedgeHeight,
+    CharacterLedgeInfo& outLedge)
+{
+    return g_activeWorld != nullptr &&
+        g_activeWorld->DetectCharacterLedge(objectId, forwardDir, reachDistance, minLedgeHeight, maxLedgeHeight, outLedge);
 }

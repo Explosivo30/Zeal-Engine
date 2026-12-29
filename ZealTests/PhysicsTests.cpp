@@ -1,4 +1,5 @@
 #include "Physics.h"
+#include "../EngineRuntimeZeal/ComponentReflection.h"
 #include "../EngineRuntimeZeal/JobSystem.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/ScriptRunner.h"
@@ -785,6 +786,193 @@ void RunPhysicsTests(const std::filesystem::path& tempRoot) {
               cpProbe->contact.impulse > 0.5f &&
               std::abs(cpProbe->contact.point.y) < 0.25f,
               "Physics::GetCurrentCollision provides exact contact point, upward normal and positive impulse");
+
+        Physics::SetActiveWorld(nullptr);
+    }
+
+    // -------------------------------------------------------------------------
+    // CharacterController (JPH::CharacterVirtual) Parkour & Movement Suite
+    // -------------------------------------------------------------------------
+    {
+        Scene ccScene;
+
+        GameObject floor;
+        floor.name = "CC_Floor";
+        floor.transform.position = { 0.0f, -0.5f, 0.0f };
+        floor.transform.scale = { 80.0f, 1.0f, 80.0f };
+        floor.collider = ColliderComponent{};
+        ccScene.Add(floor);
+
+        // Vertical wall at z = -4.0 (thickness 1.0, front face at z = -3.5)
+        GameObject ccWall;
+        ccWall.name = "CC_Wall";
+        ccWall.transform.position = { 0.0f, 2.0f, -4.0f };
+        ccWall.transform.scale = { 12.0f, 4.0f, 1.0f };
+        ccWall.collider = ColliderComponent{};
+        const uint32_t wallId = ccScene.Add(ccWall);
+
+        // Low ceiling at x = 8..12, bottom face at y = 1.35 (blocks standing 1.80m, allows crouched 0.95m)
+        GameObject lowCeiling;
+        lowCeiling.name = "CC_LowCeiling";
+        lowCeiling.transform.position = { 10.0f, 1.85f, 0.0f };
+        lowCeiling.transform.scale = { 4.0f, 1.0f, 4.0f };
+        lowCeiling.collider = ColliderComponent{};
+        ccScene.Add(lowCeiling);
+
+        // Climbable step box at x = -4.0, top at y = 0.28 (< stepOffset 0.40)
+        GameObject stepBox;
+        stepBox.name = "CC_Step";
+        stepBox.transform.position = { -5.0f, 0.14f, 0.0f };
+        stepBox.transform.scale = { 4.0f, 0.28f, 4.0f };
+        stepBox.collider = ColliderComponent{};
+        ccScene.Add(stepBox);
+
+        // Parkour ledge box at x = 0, z = 6.0 (front face at z = 5.0, top at y = 1.40)
+        GameObject ledgeBox;
+        ledgeBox.name = "CC_Ledge";
+        ledgeBox.transform.position = { 0.0f, 0.70f, 6.0f };
+        ledgeBox.transform.scale = { 4.0f, 1.40f, 2.0f };
+        ledgeBox.collider = ColliderComponent{};
+        const uint32_t ledgeId = ccScene.Add(ledgeBox);
+
+        // Moving kinematic platform at x = 20, y = 0.25 (top at y = 0.50)
+        GameObject platform;
+        platform.name = "CC_MovingPlatform";
+        platform.transform.position = { 20.0f, 0.25f, 0.0f };
+        platform.transform.scale = { 4.0f, 0.50f, 4.0f };
+        platform.collider = ColliderComponent{};
+        platform.rigidBody = RigidBodyComponent{};
+        platform.rigidBody->bodyType = BodyType::Kinematic;
+        const uint32_t platformId = ccScene.Add(platform);
+
+        // CharacterController actor starting slightly above the floor
+        GameObject hero;
+        hero.name = "Hero";
+        hero.mesh.clear();
+        hero.transform.position = { 0.0f, 0.5f, 0.0f };
+        hero.characterController = CharacterControllerComponent{};
+        hero.characterController->radius = 0.35f;
+        hero.characterController->height = 1.80f;
+        hero.characterController->minHeight = 0.90f;
+        hero.characterController->stepOffset = 0.40f;
+        hero.characterController->slopeLimit = 50.0f;
+        const uint32_t heroId = ccScene.Add(hero);
+
+        // Serialization + Reflection round-trip check
+        {
+            const std::filesystem::path ccScenePath = tempRoot / "cc_roundtrip.scene.json";
+            ccScene.Save(ccScenePath);
+            const Scene reloaded = Scene::Load(ccScenePath);
+            const GameObject* reloadedHero = reloaded.Find(heroId);
+            Check(reloadedHero != nullptr && reloadedHero->characterController.has_value() &&
+                  std::abs(reloadedHero->characterController->height - 1.80f) < 1e-4f &&
+                  std::abs(reloadedHero->characterController->stepOffset - 0.40f) < 1e-4f,
+                  "CharacterControllerComponent serializes and deserializes cleanly");
+
+            CharacterControllerComponent copyCc = *reloadedHero->characterController;
+            FieldCaptureVisitor cap;
+            ReflectComponent(cap, copyCc);
+            Check(cap.captured.find("height") != cap.captured.end() &&
+                  cap.captured.find("stepOffset") != cap.captured.end(),
+                  "CharacterControllerComponent reflection captures fields");
+        }
+
+        PhysicsWorld ccWorld;
+        ccWorld.BindScene(&ccScene);
+        ccWorld.BuildFromScene(ccScene, tempRoot);
+        Physics::SetActiveWorld(&ccWorld);
+        Check(ccWorld.CharacterCount() == 1u && CharacterController::Has(heroId),
+              "CharacterController registered in PhysicsWorld");
+
+        // 1. Gravity & Grounding
+        for (int i = 0; i < 60; ++i) {
+            ccWorld.Step(ccScene, 1.0f / 60.0f);
+        }
+        Check(CharacterController::IsGrounded(heroId), "CharacterController lands and is grounded");
+        Check(CharacterController::GetGroundNormal(heroId).y > 0.99f, "CharacterController ground normal points up");
+        Check(std::abs(ccScene.Find(heroId)->transform.position.y) < 0.05f, "CharacterController rests at y=0");
+
+        // 2. MoveAndSlide diagonally into vertical wall -> slides along X, detects wall normal (+Z)
+        for (int i = 0; i < 90; ++i) {
+            CharacterController::MoveAndSlide(heroId, { 3.0f, 0.0f, -6.0f }, 1.0f / 60.0f);
+            ccWorld.Step(ccScene, 1.0f / 60.0f);
+        }
+        const CharacterState wallState = CharacterController::GetState(heroId);
+        Check(wallState.isOnWall && wallState.wallObjectId == wallId && wallState.wallNormal.z > 0.9f,
+              "CharacterController detects wall contact and outward wall normal");
+        Check(wallState.position.z > -3.5f && wallState.position.x > 1.5f,
+              "CharacterController slides along wall without tunneling");
+
+        // 3. Stair stepping (walk onto 0.28m step box)
+        CharacterController::Teleport(heroId, { -2.2f, 0.02f, 0.0f });
+        for (int i = 0; i < 60; ++i) {
+            CharacterController::MoveAndSlide(heroId, { -3.5f, 0.0f, 0.0f }, 1.0f / 60.0f);
+            ccWorld.Step(ccScene, 1.0f / 60.0f);
+        }
+        const CharacterState stepState = CharacterController::GetState(heroId);
+        Check(stepState.isGrounded && stepState.position.y >= 0.24f && stepState.position.x < -3.2f,
+              "CharacterController automatically climbs stairs within stepOffset");
+
+        // 4. Dynamic crouch / headroom clearance & ceiling contact under low ceiling (y = 1.35m)
+        CharacterController::Teleport(heroId, { 7.0f, 0.02f, 0.0f });
+        Check(CharacterController::SetHeight(heroId, 0.95f, true), "CharacterController shrinks to crouch height");
+        Check(std::abs(CharacterController::GetHeight(heroId) - 0.95f) < 1e-3f, "GetHeight reflects crouched height");
+        for (int i = 0; i < 60; ++i) {
+            CharacterController::MoveAndSlide(heroId, { 3.2f, 0.0f, 0.0f }, 1.0f / 60.0f);
+            ccWorld.Step(ccScene, 1.0f / 60.0f);
+        }
+        Check(!CharacterController::CanStandUp(heroId, 1.80f), "CanStandUp returns false under low ceiling");
+        Check(!CharacterController::SetHeight(heroId, 1.80f, true), "SetHeight blocks standing up under low ceiling");
+        Check(std::abs(CharacterController::GetHeight(heroId) - 0.95f) < 1e-3f, "Height stays crouched when blocked");
+
+        // Jump upward under low ceiling -> detects ceiling contact
+        bool hitCeiling = false;
+        Vector3 ceilingNorm{};
+        for (int i = 0; i < 20; ++i) {
+            CharacterController::MoveAndSlide(heroId, { 0.0f, 5.0f, 0.0f }, 1.0f / 60.0f);
+            ccWorld.Step(ccScene, 1.0f / 60.0f);
+            if (CharacterController::IsOnCeiling(heroId)) {
+                hitCeiling = true;
+                ceilingNorm = CharacterController::GetCeilingNormal(heroId);
+                break;
+            }
+        }
+        Check(hitCeiling && ceilingNorm.y < -0.8f, "CharacterController detects ceiling contact and downward normal");
+
+        // Move back out into open space -> standing up succeeds
+        CharacterController::Teleport(heroId, { 0.0f, 0.02f, 0.0f });
+        Check(CharacterController::CanStandUp(heroId, 1.80f), "CanStandUp returns true in open space");
+        Check(CharacterController::SetHeight(heroId, 1.80f, true), "SetHeight restores full standing height");
+        Check(std::abs(CharacterController::GetHeight(heroId) - 1.80f) < 1e-3f, "GetHeight reflects restored height");
+
+        // 5. Parkour ledge detection against 1.40m box at z = 5.0
+        CharacterController::Teleport(heroId, { 0.0f, 0.02f, 4.3f });
+        CharacterLedgeInfo ledge{};
+        Check(CharacterController::DetectLedge(heroId, { 0.0f, 0.0f, 1.0f }, 1.2f, 0.6f, 2.0f, ledge),
+              "DetectLedge finds climbable parkour ledge");
+        Check(ledge.detected && ledge.wallObjectId == ledgeId &&
+              std::abs(ledge.ledgeHeight - 1.40f) < 0.10f &&
+              ledge.topNormal.y > 0.95f && ledge.wallNormal.z < -0.9f,
+              "DetectLedge returns accurate ledge height, wall normal, and top normal");
+
+        // 6. Moving kinematic platform support
+        CharacterController::Teleport(heroId, { 20.0f, 0.55f, 0.0f });
+        CharacterController::SetVelocity(heroId, { 0.0f, 0.0f, 0.0f });
+        for (int i = 0; i < 20; ++i) {
+            ccWorld.Step(ccScene, 1.0f / 60.0f);
+        }
+        Check(CharacterController::IsGrounded(heroId), "CharacterController grounded on moving platform");
+        const float startX = CharacterController::GetState(heroId).position.x;
+        float platX = 20.0f;
+        const float dt = 1.0f / 60.0f;
+        for (int i = 0; i < 45; ++i) {
+            platX += 4.0f * dt;
+            Physics::MovePosition(platformId, { platX, 0.25f, 0.0f });
+            ccWorld.Step(ccScene, dt);
+        }
+        const CharacterState rideState = CharacterController::GetState(heroId);
+        Check(rideState.isGrounded && rideState.position.x > startX + 2.0f && rideState.groundVelocity.x > 2.5f,
+              "CharacterController rides moving kinematic platform automatically");
 
         Physics::SetActiveWorld(nullptr);
     }

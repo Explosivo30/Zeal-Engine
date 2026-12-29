@@ -244,6 +244,187 @@ void ReflectComponent(FieldVisual& fields, ClothComponent& cl) {
     fields.IntRange("maxTears", "Max Tears (-1=Inf)", cl.maxTears, -1, 10000);
 }
 
+void ReflectComponent(FieldVisual& fields, CameraBrainComponent& br) {
+    static const char* kBlendStyles[] = { "Cut", "Ease In Out", "Ease In", "Ease Out", "Linear", "Hard In", "Hard Out" };
+    int styleIdx = static_cast<int>(br.defaultBlend.style);
+    fields.EnumField("defaultBlendStyle", "Default Blend", styleIdx, kBlendStyles, 7);
+    br.defaultBlend.style = static_cast<CameraBlendStyle>(std::clamp(styleIdx, 0, 6));
+    fields.FloatRange("defaultBlendDuration", "Blend Duration (s)", br.defaultBlend.duration, 0.0f, 10.0f);
+    fields.Bool("ignoreTimeScale", "Ignore Time Scale", br.ignoreTimeScale);
+}
+
+void ReflectComponent(FieldVisual& fields, VirtualCameraComponent& vc) {
+    fields.IntRange("priority", "Priority", vc.priority, -1000, 1000);
+    GameObjectReference followRef{ vc.followTargetId };
+    fields.Object("followTargetId", "Follow Target", followRef);
+    vc.followTargetId = followRef.id;
+    GameObjectReference lookRef{ vc.lookAtTargetId };
+    fields.Object("lookAtTargetId", "Look At Target", lookRef);
+    vc.lookAtTargetId = lookRef.id;
+
+    static const char* kTimeChannels[] = { "World", "Player", "Enemies", "Effects", "UI / Unscaled" };
+    int chIdx = static_cast<int>(vc.timeChannel);
+    fields.EnumField("timeChannel", "Time Channel", chIdx, kTimeChannels, 5);
+    vc.timeChannel = static_cast<std::uint32_t>(std::clamp(chIdx, 0, 4));
+
+    fields.Header("Lens");
+    fields.Bool("usePhysicalLens", "Physical Lens (mm)", vc.usePhysicalLens);
+    if (vc.usePhysicalLens) {
+        fields.FloatRange("focalLengthMm", "Focal Length (mm)", vc.focalLengthMm, 8.0f, 300.0f);
+        fields.FloatRange("sensorHeightMm", "Sensor Height (mm)", vc.sensorHeightMm, 6.0f, 70.0f);
+    } else {
+        fields.FloatRange("fov", "Field of View", vc.fov, ZealConstants::Camera::MinFov, ZealConstants::Camera::MaxFov);
+    }
+    fields.FloatRange("dutchRoll", "Dutch Roll (deg)", vc.dutchRoll, -180.0f, 180.0f);
+    fields.FloatRange("nearPlane", "Near Plane", vc.nearPlane, 0.01f, 50.0f);
+    fields.FloatRange("farPlane", "Far Plane", vc.farPlane, std::max(vc.nearPlane + 1.0f, 5.0f), 10000.0f);
+    fields.FloatRange("focusDistance", "Focus Distance", vc.focusDistance, 0.1f, 500.0f);
+    fields.FloatRange("aperture", "Aperture (f-stop)", vc.aperture, 1.0f, 32.0f);
+
+    fields.Header("Body");
+    static const char* kBodyModes[] = { "None (Transform)", "Hard Lock", "Transposer", "Framing Transposer", "Orbital", "Tracked Dolly" };
+    int bodyIdx = static_cast<int>(vc.bodyMode);
+    fields.EnumField("bodyMode", "Body Mode", bodyIdx, kBodyModes, 6);
+    vc.bodyMode = static_cast<CameraBodyMode>(std::clamp(bodyIdx, 0, 5));
+
+    if (vc.bodyMode == CameraBodyMode::Transposer || vc.bodyMode == CameraBodyMode::HardLock) {
+        static const char* kBindModes[] = { "World Space", "Lock To Target", "Lock No Roll", "Lock With World Up" };
+        int bindIdx = static_cast<int>(vc.bindingMode);
+        fields.EnumField("bindingMode", "Binding Mode", bindIdx, kBindModes, 4);
+        vc.bindingMode = static_cast<CameraBindingMode>(std::clamp(bindIdx, 0, 3));
+        Vector3 fo = ToVector3(vc.followOffset);
+        fields.Vector3Field("followOffset", "Follow Offset", fo);
+        vc.followOffset = FromVector3(fo);
+    }
+    if (vc.bodyMode == CameraBodyMode::Transposer || vc.bodyMode == CameraBodyMode::FramingTransposer) {
+        Vector3 fd = ToVector3(vc.followDamping);
+        fields.Vector3Field("followDamping", "Follow Damping (XYZ)", fd);
+        vc.followDamping = glm::clamp(FromVector3(fd), glm::vec3(0.0f), glm::vec3(10.0f));
+    }
+    if (vc.bodyMode == CameraBodyMode::FramingTransposer) {
+        fields.FloatRange("cameraDistance", "Camera Distance", vc.cameraDistance, 0.5f, 100.0f);
+    }
+    if (vc.bodyMode == CameraBodyMode::Orbital) {
+        fields.Bool("useInputAxis", "Read Mouse/Stick Input", vc.useInputAxis);
+        fields.FloatRange("orbitalRadius", "Orbit Radius", vc.orbitalRadius, 0.5f, 100.0f);
+        fields.FloatRange("orbitalYaw", "Initial Yaw", vc.orbitalYaw, -360.0f, 360.0f);
+        fields.FloatRange("orbitalPitch", "Initial Pitch", vc.orbitalPitch, -85.0f, 85.0f);
+        fields.FloatRange("minPitch", "Min Pitch", vc.minPitch, -85.0f, 85.0f);
+        fields.FloatRange("maxPitch", "Max Pitch", vc.maxPitch, vc.minPitch, 85.0f);
+        fields.FloatRange("yawSpeed", "Yaw Sensitivity", vc.yawSpeed, 0.01f, 5.0f);
+        fields.FloatRange("pitchSpeed", "Pitch Sensitivity", vc.pitchSpeed, 0.01f, 5.0f);
+        fields.Bool("invertY", "Invert Y", vc.invertY);
+        fields.Bool("recenterToTargetHeading", "Auto Recenter", vc.recenterToTargetHeading);
+        if (vc.recenterToTargetHeading) {
+            fields.FloatRange("recenterWaitTime", "Recenter Wait (s)", vc.recenterWaitTime, 0.0f, 10.0f);
+            fields.FloatRange("recenterTime", "Recenter Time (s)", vc.recenterTime, 0.05f, 10.0f);
+        }
+        Vector3 fd = ToVector3(vc.followDamping);
+        fields.Vector3Field("followDamping", "Follow Damping (XYZ)", fd);
+        vc.followDamping = glm::clamp(FromVector3(fd), glm::vec3(0.0f), glm::vec3(10.0f));
+    }
+    if (vc.bodyMode == CameraBodyMode::TrackedDolly) {
+        GameObjectReference trackRef{ vc.dollyTrackId };
+        fields.Object("dollyTrackId", "Dolly Track", trackRef);
+        vc.dollyTrackId = trackRef.id;
+        fields.FloatRange("pathPosition", "Path Position (0-1)", vc.pathPosition, 0.0f, 1.0f);
+        fields.Bool("autoDolly", "Auto Dolly (Follow)", vc.autoDolly);
+        if (vc.autoDolly) {
+            fields.FloatRange("autoDollyOffset", "Auto Dolly Offset", vc.autoDollyOffset, -0.5f, 0.5f);
+        }
+        Vector3 fd = ToVector3(vc.followDamping);
+        fields.Vector3Field("followDamping", "Dolly Damping (XYZ)", fd);
+        vc.followDamping = glm::clamp(FromVector3(fd), glm::vec3(0.0f), glm::vec3(10.0f));
+    }
+
+    fields.Header("Aim");
+    static const char* kAimModes[] = { "None (Transform)", "Hard Look At", "Composer", "POV (First Person)", "Lock-On" };
+    int aimIdx = static_cast<int>(vc.aimMode);
+    fields.EnumField("aimMode", "Aim Mode", aimIdx, kAimModes, 5);
+    vc.aimMode = static_cast<CameraAimMode>(std::clamp(aimIdx, 0, 4));
+
+    if (vc.aimMode != CameraAimMode::None && vc.aimMode != CameraAimMode::POV) {
+        Vector3 to = ToVector3(vc.trackedObjectOffset);
+        fields.Vector3Field("trackedObjectOffset", "Tracked Offset", to);
+        vc.trackedObjectOffset = FromVector3(to);
+    }
+    if (vc.aimMode == CameraAimMode::Composer) {
+        fields.FloatRange("horizontalDamping", "Horizontal Damping", vc.horizontalDamping, 0.0f, 5.0f);
+        fields.FloatRange("verticalDamping", "Vertical Damping", vc.verticalDamping, 0.0f, 5.0f);
+        fields.FloatRange("screenX", "Screen X", vc.screenX, 0.1f, 0.9f);
+        fields.FloatRange("screenY", "Screen Y", vc.screenY, 0.1f, 0.9f);
+        fields.FloatRange("deadZoneWidth", "Dead Zone Width", vc.deadZoneWidth, 0.0f, 0.9f);
+        fields.FloatRange("deadZoneHeight", "Dead Zone Height", vc.deadZoneHeight, 0.0f, 0.9f);
+        fields.FloatRange("softZoneWidth", "Soft Zone Width", vc.softZoneWidth, std::max(vc.deadZoneWidth, 0.05f), 1.0f);
+        fields.FloatRange("softZoneHeight", "Soft Zone Height", vc.softZoneHeight, std::max(vc.deadZoneHeight, 0.05f), 1.0f);
+        fields.FloatRange("lookaheadTime", "Lookahead Time (s)", vc.lookaheadTime, 0.0f, 1.5f);
+        fields.FloatRange("lookaheadSmoothing", "Lookahead Smooth", vc.lookaheadSmoothing, 0.5f, 20.0f);
+        fields.Bool("lookaheadIgnoreY", "Lookahead Ignore Y", vc.lookaheadIgnoreY);
+    } else if (vc.aimMode == CameraAimMode::POV) {
+        fields.Bool("useInputAxis", "Read Mouse/Stick Input", vc.useInputAxis);
+        fields.FloatRange("minPitch", "Min Pitch", vc.minPitch, -85.0f, 85.0f);
+        fields.FloatRange("maxPitch", "Max Pitch", vc.maxPitch, vc.minPitch, 85.0f);
+        fields.FloatRange("yawSpeed", "Yaw Sensitivity", vc.yawSpeed, 0.01f, 5.0f);
+        fields.FloatRange("pitchSpeed", "Pitch Sensitivity", vc.pitchSpeed, 0.01f, 5.0f);
+        fields.Bool("invertY", "Invert Y", vc.invertY);
+    } else if (vc.aimMode == CameraAimMode::LockOn) {
+        GameObjectReference lockRef{ vc.lockOnTargetId };
+        fields.Object("lockOnTargetId", "Lock-On Enemy", lockRef);
+        vc.lockOnTargetId = lockRef.id;
+        fields.FloatRange("lockOnBlendWeight", "Enemy Focus Weight", vc.lockOnBlendWeight, 0.0f, 1.0f);
+        Vector3 sh = ToVector3(vc.lockOnShoulderOffset);
+        fields.Vector3Field("lockOnShoulderOffset", "Shoulder Offset", sh);
+        vc.lockOnShoulderOffset = FromVector3(sh);
+        fields.FloatRange("lockOnMaxDistance", "Max Lock Distance", vc.lockOnMaxDistance, 2.0f, 200.0f);
+        fields.FloatRange("lockOnDamping", "Lock-On Damping", vc.lockOnDamping, 0.0f, 5.0f);
+    }
+
+    fields.Header("Target Group Framing");
+    fields.Bool("autoFrameTargetGroup", "Auto-Frame Group", vc.autoFrameTargetGroup);
+    if (vc.autoFrameTargetGroup) {
+        fields.FloatRange("groupFramingSize", "Framing Fill", vc.groupFramingSize, 0.2f, 0.95f);
+        fields.FloatRange("groupMinFov", "Group Min FOV", vc.groupMinFov, 15.0f, 120.0f);
+        fields.FloatRange("groupMaxFov", "Group Max FOV", vc.groupMaxFov, vc.groupMinFov, 140.0f);
+    }
+
+    fields.Header("Obstacle Avoidance");
+    fields.Bool("avoidObstacles", "Avoid Obstacles (SphereCast)", vc.avoidObstacles);
+    if (vc.avoidObstacles) {
+        fields.FloatRange("collisionRadius", "Sphere Radius", vc.collisionRadius, 0.05f, 1.5f);
+        fields.FloatRange("collisionBuffer", "Wall Buffer", vc.collisionBuffer, 0.0f, 1.0f);
+        fields.FloatRange("minCollisionDistance", "Min Distance", vc.minCollisionDistance, 0.1f, 10.0f);
+        fields.FloatRange("collisionDampingIn", "Pull-In Damping", vc.collisionDampingIn, 0.0f, 2.0f);
+        fields.FloatRange("collisionDampingOut", "Pull-Out Damping", vc.collisionDampingOut, 0.0f, 3.0f);
+    }
+
+    fields.Header("Dynamic FOV & Shake");
+    fields.Bool("dynamicFovEnabled", "Dynamic Speed FOV", vc.dynamicFovEnabled);
+    if (vc.dynamicFovEnabled) {
+        fields.FloatRange("dynamicFovMaxAdd", "Max FOV Delta", vc.dynamicFovMaxAdd, -30.0f, 50.0f);
+        fields.FloatRange("dynamicFovReferenceSpeed", "Max Speed Ref (m/s)", vc.dynamicFovReferenceSpeed, 1.0f, 100.0f);
+        fields.FloatRange("dynamicFovDamping", "FOV Damping", vc.dynamicFovDamping, 0.02f, 5.0f);
+    }
+    static const char* kNoisePresets[] = { "None", "Handheld Mild", "Handheld", "Sprint Bob", "Earthquake" };
+    int noiseIdx = static_cast<int>(vc.noisePreset);
+    fields.EnumField("noisePreset", "Procedural Noise", noiseIdx, kNoisePresets, 5);
+    vc.noisePreset = static_cast<CameraNoisePreset>(std::clamp(noiseIdx, 0, 4));
+    if (vc.noisePreset != CameraNoisePreset::None) {
+        fields.FloatRange("noiseAmplitude", "Noise Amplitude", vc.noiseAmplitude, 0.0f, 5.0f);
+        fields.FloatRange("noiseFrequency", "Noise Frequency", vc.noiseFrequency, 0.1f, 5.0f);
+    }
+    fields.Bool("receiveImpulses", "Receive Shake Impulses", vc.receiveImpulses);
+}
+
+void ReflectComponent(FieldVisual& fields, CameraTargetGroupComponent& tg) {
+    int count = static_cast<int>(tg.members.size());
+    fields.Header("Weighted Targets");
+    (void)count;
+}
+
+void ReflectComponent(FieldVisual& fields, CameraDollyTrackComponent& dt) {
+    fields.Bool("looped", "Looped Spline", dt.looped);
+}
+
 void ReflectComponent(FieldVisual& fields, ColliderComponent& collider) {
     static const char* kShapes[] = {"Box", "Sphere", "Capsule", "Convex Hull", "Static Mesh"};
     int shapeIdx = static_cast<int>(collider.type);
@@ -327,6 +508,33 @@ void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps) {
     fields.Int("flipbookRows", "Flipbook Rows", ps.flipbookRows);
     ps.flipbookCols = std::clamp(ps.flipbookCols, 1, 16);
     ps.flipbookRows = std::clamp(ps.flipbookRows, 1, 16);
+}
+
+void ReflectComponent(FieldVisual& fields, CharacterControllerComponent& cc) {
+    fields.FloatRange("radius", "Radius", cc.radius, 0.05f, 3.0f);
+    const float minCapH = 2.0f * cc.radius + 0.02f;
+    cc.height = std::max(cc.height, minCapH);
+    fields.FloatRange("height", "Height", cc.height, minCapH, 10.0f);
+    cc.minHeight = std::clamp(cc.minHeight, minCapH, cc.height);
+    fields.FloatRange("minHeight", "Min Height", cc.minHeight, minCapH, cc.height);
+    fields.FloatRange("slopeLimit", "Slope Limit", cc.slopeLimit, 1.0f, 89.0f);
+    fields.FloatRange("stepOffset", "Step Offset", cc.stepOffset, 0.0f, 2.0f);
+    fields.FloatRange("stickToFloorDistance", "Stick To Floor", cc.stickToFloorDistance, 0.0f, 2.0f);
+    fields.FloatRange("skinWidth", "Skin Width", cc.skinWidth, 0.002f, 0.2f);
+    fields.FloatRange("mass", "Mass (kg)", cc.mass, 1.0f, 5000.0f);
+    fields.FloatRange("maxPushStrength", "Push Force (N)", cc.maxPushStrength, 0.0f, 10000.0f);
+    fields.Bool("useGravity", "Use Gravity", cc.useGravity);
+    fields.FloatRange("gravityScale", "Gravity Scale", cc.gravityScale, -5.0f, 5.0f);
+    fields.Bool("enableInnerBody", "Inner Body", cc.enableInnerBody);
+    fields.Bool("enhancedInternalEdgeRemoval", "Smooth Edges", cc.enhancedInternalEdgeRemoval);
+
+    Vector3 center = ToVector3(cc.center);
+    fields.Vector3Field("center", "Feet Offset", center);
+    cc.center = FromVector3(center);
+
+    int layer = static_cast<int>(cc.layer);
+    fields.Int("layer", "Layer", layer);
+    cc.layer = static_cast<std::uint32_t>(std::clamp(layer, 0, 31));
 }
 
 void ReflectComponent(FieldVisual& fields, PlayerComponent& p) {

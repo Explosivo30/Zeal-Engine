@@ -52,6 +52,7 @@
 void RunPhysicsTests(const std::filesystem::path& tempRoot);
 void RunDestructionTests(const std::filesystem::path& tempRoot);
 void RunClothTests(const std::filesystem::path& tempRoot);
+void RunCameraRigTests(const std::filesystem::path& tempRoot);
 void RunUITests(const std::filesystem::path& tempRoot);
 void RunCollabTests();
 void RunPrefabTests(const std::filesystem::path& tempRoot);
@@ -2157,7 +2158,8 @@ int main() {
         {"ZealPlayer & Build Game (ZealBoot/ZealApp/BuildSpec, Packager & Notices)", [&] { RunPlayerBuildTests(tempRoot / "player_build"); }},
         {"Steam Survival (CrashHandler/zeal.log, Video/Remap, Localization & PlatformServices)", [&] { RunSurvivalTests(tempRoot / "survival"); }},
         {"v1.2 Voronoi Destruction (Support Graph, Atomic Swap, DEC03) & Selective Time Physics (DEC02/PR07)", [&] { RunDestructionTests(tempRoot / "destruction"); }},
-        {"v1.3 Multithreaded Cloth (Graph Coloring PBD, Collisions, Tearing, Selective Time & PR06)", [&] { RunClothTests(tempRoot / "cloth"); }}
+        {"v1.3 Multithreaded Cloth (Graph Coloring PBD, Collisions, Tearing, Selective Time & PR06)", [&] { RunClothTests(tempRoot / "cloth"); }},
+        {"Zeal Virtual Camera System (Cinemachine: Blends, Orbital, SphereCast, Lock-On, TargetGroup, Impulses & Dolly)", [&] { RunCameraRigTests(tempRoot / "camerarig"); }}
     };
 
     int passed = 0;

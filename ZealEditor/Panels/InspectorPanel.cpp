@@ -503,7 +503,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
     }
 
-    if (!object->mesh.empty()) MaterialsInspector(*object);
+    if (!object->mesh.empty() || (object->skinnedMesh && !object->skinnedMesh->modelAsset.empty())) MaterialsInspector(*object);
     if (object->skinnedMesh) SkinnedMeshInspector(*object);
     if (object->animator) AnimatorInspector(*object);
     if (object->decal) DecalInspector(*object);
@@ -518,6 +518,11 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     if (object->joint) JointInspector(*object);
     if (object->destructible) DestructibleInspector(*object);
     if (object->cloth) ClothInspector(*object);
+    if (object->cameraBrain) CameraBrainInspector(*object);
+    if (object->virtualCamera) VirtualCameraInspector(*object);
+    if (object->cameraTargetGroup) CameraTargetGroupInspector(*object);
+    if (object->cameraDollyTrack) CameraDollyTrackInspector(*object);
+    if (object->characterController) CharacterControllerInspector(*object);
     if (object->player) PlayerInspector(*object);
 
     // Scripts
@@ -605,175 +610,277 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
 
     bool createScript = false;
     if (ImGui::BeginPopup("AddComponent")) {
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(230.0f);
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
         ImGui::InputTextWithHint("##AddCompSearch", TR("Search components...", "Buscar componentes..."),
                                  addComponentFilter, sizeof(addComponentFilter));
         ImGui::Separator();
 
-        auto matches = [&](const char* label) {
-            return addComponentFilter[0] == 0 || Contains(label, addComponentFilter);
+        const bool searching = (addComponentFilter[0] != '\0');
+        auto matches = [&](const char* text) {
+            return !searching || Contains(text, addComponentFilter);
         };
 
-        ImGui::TextDisabled("%s", TR("Components", "Componentes"));
-        if (!object->light && matches("Light Luz") && ImGui::MenuItem(TR("Light", "Luz"))) {
-            object->light = LightComponent{};
-            commitObjectEdit("Add Light");
-        }
-        if (!object->collider && matches("Collider Colision") && ImGui::MenuItem(TR("Collider", "Collider"))) {
-            object->collider = ColliderComponent{};
-            object->collider->type =
-                (object->mesh == "builtin:cube" || object->mesh.empty()) ? ColliderType::Box : ColliderType::Mesh;
-            commitObjectEdit("Add Collider");
-        }
-        if (!object->rigidBody && matches("RigidBody Cuerpo Rigido Fisica") &&
-            ImGui::MenuItem(TR("RigidBody", "RigidBody"))) {
-            object->rigidBody = RigidBodyComponent{};
-            commitObjectEdit("Add RigidBody");
-        }
-        if (!object->joint && matches("Joint Articulacion Restriccion Hinge Fixed Slider Cone Distance Fisica") &&
-            ImGui::MenuItem(TR("Physics Joint", "Articulación Física"))) {
-            object->joint = JointComponent{};
-            commitObjectEdit("Add Physics Joint");
-        }
-        if (!object->destructible && matches("Destructible Voronoi Fracture Romper Destruccion Fisica") &&
-            ImGui::MenuItem(TR("Destructible (Voronoi)", "Destructible (Voronoi)"))) {
-            object->destructible = DestructibleComponent{};
-            commitObjectEdit("Add Destructible (Voronoi)");
-        }
-        if (!object->cloth && matches("Cloth Tela Ropa Bandera Tear Rasgar PBD Fisica") &&
-            ImGui::MenuItem(TR("Cloth (Multithreaded)", "Tela (Multihilo)"))) {
-            object->cloth = ClothComponent{};
-            if (object->mesh.empty() || object->mesh == "builtin:cube") {
-                object->mesh = "builtin:cloth_plane";
-            }
-            object->doubleSided = true;
-            commitObjectEdit("Add Cloth (Multithreaded)");
-        }
-        if (!object->camera && matches("Camera Camara") && ImGui::MenuItem(TR("Camera", "Cámara"))) {
-            object->camera = CameraComponent{};
-            object->camera->main = false;
-            commitObjectEdit("Add Camera");
-        }
-        if (object->camera && !object->player && matches("Player FPS Jugador") &&
-            ImGui::MenuItem(TR("Player FPS", "Jugador FPS"))) {
-            object->player = PlayerComponent{};
-            object->camera->fov = 74;
-            commitObjectEdit("Add Player FPS");
-        }
-        if (object->mesh.empty() && matches("Mesh Renderer Cube Malla") &&
-            ImGui::MenuItem(TR("Mesh Renderer (Cube)", "Malla (Cubo)"))) {
-            object->mesh = "builtin:cube";
-            commitObjectEdit("Add Mesh Renderer");
-        }
-        if (!object->skinnedMesh && matches("Skinned Mesh glTF GLB Esqueleto") &&
-            ImGui::MenuItem(TR("Skinned Mesh (glTF)", "Malla Esquelética (glTF)"))) {
-            object->skinnedMesh = SkinnedMeshRendererComponent{};
-            commitObjectEdit("Add Skinned Mesh");
-        }
-        if (!object->animator && matches("Animator Animacion Clips") && ImGui::MenuItem(TR("Animator", "Animador"))) {
-            object->animator = AnimatorComponent{};
-            commitObjectEdit("Add Animator");
-        }
-        if (!object->decal && matches("Decal Calcomania Proyectado") &&
-            ImGui::MenuItem(TR("Decal (Projected)", "Decal (Proyectado)"))) {
-            object->decal = DecalComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add Decal");
-        }
-        if (!object->lightProbeGroup && matches("Light Probe Group SH Sonda Luz") &&
-            ImGui::MenuItem(TR("Light Probe Group", "Grupo Light Probes"))) {
-            object->lightProbeGroup = LightProbeGroupComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add Light Probe Group");
-        }
-        if (!object->particleSystem && matches("Particle System Particulas Emisor Chispas Humo") &&
-            ImGui::MenuItem(TR("Particle System", "Sistema de Partículas"))) {
-            object->particleSystem = ParticleSystemComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add Particle System");
-        }
-        if (!object->audioListener && matches("Audio Listener Oyente Sonido Oido") &&
-            ImGui::MenuItem(TR("Audio Listener", "Oyente de Audio"))) {
-            object->audioListener = AudioListenerComponent{};
-            commitObjectEdit("Add Audio Listener");
-        }
-        if (!object->audioSource && matches("Audio Source Sonido Musica SFX Voz Clip") &&
-            ImGui::MenuItem(TR("Audio Source", "Fuente de Audio"))) {
-            object->audioSource = AudioSourceComponent{};
-            commitObjectEdit("Add Audio Source");
-        }
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", TR("Game UI", "UI de Juego"));
-        if (!object->uiCanvas && matches("UI Canvas HUD Menu") && ImGui::MenuItem(TR("UI Canvas", "Canvas UI"))) {
-            object->uiCanvas = UICanvasComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add UI Canvas");
-        }
-        if (!object->rectTransform && matches("Rect Transform UI Layout Anchor") &&
-            ImGui::MenuItem(TR("Rect Transform", "Rect Transform"))) {
-            object->rectTransform = RectTransformComponent{};
-            commitObjectEdit("Add Rect Transform");
-        }
-        if (!object->uiImage && matches("UI Image Panel Bar Barra Imagen") && ImGui::MenuItem(TR("UI Image", "Imagen UI"))) {
-            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
-            object->uiImage = UIImageComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add UI Image");
-        }
-        if (!object->uiText && matches("UI Text Label Texto Fuente") && ImGui::MenuItem(TR("UI Text", "Texto UI"))) {
-            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
-            object->uiText = UITextComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add UI Text");
-        }
-        if (!object->uiButton && matches("UI Button Boton Click") && ImGui::MenuItem(TR("UI Button", "Botón UI"))) {
-            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
-            object->uiButton = UIButtonComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add UI Button");
-        }
-        if (!object->uiSlider && matches("UI Slider Deslizador Volumen") && ImGui::MenuItem(TR("UI Slider", "Slider UI"))) {
-            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
-            object->uiSlider = UISliderComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add UI Slider");
-        }
-        if (!object->uiToggle && matches("UI Toggle Checkbox Interruptor") && ImGui::MenuItem(TR("UI Toggle", "Toggle UI"))) {
-            if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
-            object->uiToggle = UIToggleComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add UI Toggle");
-        }
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", TR("AI Navigation", "Navegación IA"));
-        if (!object->navMeshSurface && matches("NavMesh Surface Pathfinding Recast Navegacion") &&
-            ImGui::MenuItem(TR("NavMesh Surface", "Superficie NavMesh"))) {
-            object->navMeshSurface = NavMeshSurfaceComponent{};
-            object->mesh.clear();
-            commitObjectEdit("Add NavMesh Surface");
-        }
-        if (!object->navMeshAgent && matches("NavMesh Agent AI NPC Enemy Pathfinding") &&
-            ImGui::MenuItem(TR("NavMesh Agent", "Agente NavMesh"))) {
-            object->navMeshAgent = NavMeshAgentComponent{};
-            commitObjectEdit("Add NavMesh Agent");
-        }
+        struct ComponentMenuItem {
+            const char* category;
+            const char* label;
+            const char* keywords;
+            bool available;
+            std::function<void()> onAdd;
+        };
 
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", TR("Scripts", "Scripts"));
+        const char* catCamera = TR("Camera", "Cámara");
+        const char* catPhysics = TR("Physics", "Física");
+        const char* catRendering = TR("Rendering & VFX", "Renderizado y VFX");
+        const char* catLighting = TR("Lighting", "Iluminación");
+        const char* catAnimation = TR("Animation", "Animación");
+        const char* catAudio = TR("Audio", "Audio");
+        const char* catUI = TR("Game UI", "UI de Juego");
+        const char* catNav = TR("AI & Navigation", "IA y Navegación");
+        const char* catGameplay = TR("Gameplay", "Gameplay");
+
+        const std::vector<ComponentMenuItem> items = {
+            // Camera
+            { catCamera, TR("Camera", "Cámara"), "Camera Camara Main Lens", !object->camera, [&]() {
+                object->camera = CameraComponent{};
+                object->camera->main = false;
+                commitObjectEdit("Add Camera");
+            }},
+            { catCamera, TR("Camera Brain", "Cerebro de Cámara"), "Camera Brain Cinemachine Director Blend Camara Cerebro", !object->cameraBrain, [&]() {
+                object->cameraBrain = CameraBrainComponent{};
+                commitObjectEdit("Add Camera Brain");
+            }},
+            { catCamera, TR("Virtual Camera", "Cámara Virtual"), "Virtual Camera VCam Cinemachine Orbital Follow LockOn Parkour Director Camara", !object->virtualCamera, [&]() {
+                object->virtualCamera = VirtualCameraComponent{};
+                commitObjectEdit("Add Virtual Camera");
+            }},
+            { catCamera, TR("Camera Target Group", "Grupo de Objetivos (Cámara)"), "Target Group Camera Cinemachine Multi Grupo Objetivos Camara", !object->cameraTargetGroup, [&]() {
+                object->cameraTargetGroup = CameraTargetGroupComponent{};
+                commitObjectEdit("Add Camera Target Group");
+            }},
+            { catCamera, TR("Camera Dolly Track", "Raíl de Cámara (Dolly)"), "Dolly Track Spline Rail Cinemachine Director Cutscene Camara", !object->cameraDollyTrack, [&]() {
+                object->cameraDollyTrack = CameraDollyTrackComponent{};
+                commitObjectEdit("Add Camera Dolly Track");
+            }},
+
+            // Physics
+            { catPhysics, TR("Collider", "Collider"), "Collider Colision Box Sphere Capsule Mesh Fisica Physics", !object->collider, [&]() {
+                object->collider = ColliderComponent{};
+                object->collider->type =
+                    (object->mesh == "builtin:cube" || object->mesh.empty()) ? ColliderType::Box : ColliderType::Mesh;
+                commitObjectEdit("Add Collider");
+            }},
+            { catPhysics, TR("RigidBody", "RigidBody"), "RigidBody Cuerpo Rigido Fisica Physics", !object->rigidBody, [&]() {
+                object->rigidBody = RigidBodyComponent{};
+                commitObjectEdit("Add RigidBody");
+            }},
+            { catPhysics, TR("Physics Joint", "Articulación Física"), "Joint Articulacion Restriccion Hinge Fixed Slider Cone Distance Fisica Physics", !object->joint, [&]() {
+                object->joint = JointComponent{};
+                commitObjectEdit("Add Physics Joint");
+            }},
+            { catPhysics, TR("Destructible (Voronoi)", "Destructible (Voronoi)"), "Destructible Voronoi Fracture Romper Destruccion Fisica Physics", !object->destructible, [&]() {
+                object->destructible = DestructibleComponent{};
+                commitObjectEdit("Add Destructible (Voronoi)");
+            }},
+            { catPhysics, TR("Cloth (Multithreaded)", "Tela (Multihilo)"), "Cloth Tela Ropa Bandera Tear Rasgar PBD Fisica Physics", !object->cloth, [&]() {
+                object->cloth = ClothComponent{};
+                if (object->mesh.empty() || object->mesh == "builtin:cube") {
+                    object->mesh = "builtin:cloth_plane";
+                }
+                object->doubleSided = true;
+                commitObjectEdit("Add Cloth (Multithreaded)");
+            }},
+
+            // Rendering & VFX
+            { catRendering, TR("Mesh Renderer (Cube)", "Malla (Cubo)"), "Mesh Renderer Cube Malla Renderizado", object->mesh.empty(), [&]() {
+                object->mesh = "builtin:cube";
+                commitObjectEdit("Add Mesh Renderer");
+            }},
+            { catRendering, TR("Skinned Mesh (glTF)", "Malla Esquelética (glTF)"), "Skinned Mesh glTF GLB Esqueleto Renderizado", !object->skinnedMesh, [&]() {
+                object->skinnedMesh = SkinnedMeshRendererComponent{};
+                commitObjectEdit("Add Skinned Mesh");
+            }},
+            { catRendering, TR("Decal (Projected)", "Decal (Proyectado)"), "Decal Calcomania Proyectado Renderizado", !object->decal, [&]() {
+                object->decal = DecalComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add Decal");
+            }},
+            { catRendering, TR("Particle System", "Sistema de Partículas"), "Particle System Particulas Emisor Chispas Humo VFX", !object->particleSystem, [&]() {
+                object->particleSystem = ParticleSystemComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add Particle System");
+            }},
+
+            // Lighting
+            { catLighting, TR("Light", "Luz"), "Light Luz Directional Point Spot Iluminacion", !object->light, [&]() {
+                object->light = LightComponent{};
+                commitObjectEdit("Add Light");
+            }},
+            { catLighting, TR("Light Probe Group", "Grupo Light Probes"), "Light Probe Group SH Sonda Luz Iluminacion", !object->lightProbeGroup, [&]() {
+                object->lightProbeGroup = LightProbeGroupComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add Light Probe Group");
+            }},
+
+            // Animation
+            { catAnimation, TR("Animator", "Animador"), "Animator Animacion Clips Esqueleto", !object->animator, [&]() {
+                object->animator = AnimatorComponent{};
+                commitObjectEdit("Add Animator");
+            }},
+
+            // Audio
+            { catAudio, TR("Audio Listener", "Oyente de Audio"), "Audio Listener Oyente Sonido Oido", !object->audioListener, [&]() {
+                object->audioListener = AudioListenerComponent{};
+                commitObjectEdit("Add Audio Listener");
+            }},
+            { catAudio, TR("Audio Source", "Fuente de Audio"), "Audio Source Sonido Musica SFX Voz Clip", !object->audioSource, [&]() {
+                object->audioSource = AudioSourceComponent{};
+                commitObjectEdit("Add Audio Source");
+            }},
+
+            // Game UI
+            { catUI, TR("UI Canvas", "Canvas UI"), "UI Canvas HUD Menu Interfaz", !object->uiCanvas, [&]() {
+                object->uiCanvas = UICanvasComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add UI Canvas");
+            }},
+            { catUI, TR("Rect Transform", "Rect Transform"), "Rect Transform UI Layout Anchor Interfaz", !object->rectTransform, [&]() {
+                object->rectTransform = RectTransformComponent{};
+                commitObjectEdit("Add Rect Transform");
+            }},
+            { catUI, TR("UI Image", "Imagen UI"), "UI Image Panel Bar Barra Imagen Interfaz", !object->uiImage, [&]() {
+                if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+                object->uiImage = UIImageComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add UI Image");
+            }},
+            { catUI, TR("UI Text", "Texto UI"), "UI Text Label Texto Fuente Interfaz", !object->uiText, [&]() {
+                if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+                object->uiText = UITextComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add UI Text");
+            }},
+            { catUI, TR("UI Button", "Botón UI"), "UI Button Boton Click Interfaz", !object->uiButton, [&]() {
+                if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+                object->uiButton = UIButtonComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add UI Button");
+            }},
+            { catUI, TR("UI Slider", "Slider UI"), "UI Slider Deslizador Volumen Interfaz", !object->uiSlider, [&]() {
+                if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+                object->uiSlider = UISliderComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add UI Slider");
+            }},
+            { catUI, TR("UI Toggle", "Toggle UI"), "UI Toggle Checkbox Interruptor Interfaz", !object->uiToggle, [&]() {
+                if (!object->rectTransform) object->rectTransform = RectTransformComponent{};
+                object->uiToggle = UIToggleComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add UI Toggle");
+            }},
+
+            // AI & Navigation
+            { catNav, TR("NavMesh Surface", "Superficie NavMesh"), "NavMesh Surface Pathfinding Recast Navegacion IA", !object->navMeshSurface, [&]() {
+                object->navMeshSurface = NavMeshSurfaceComponent{};
+                object->mesh.clear();
+                commitObjectEdit("Add NavMesh Surface");
+            }},
+            { catNav, TR("NavMesh Agent", "Agente NavMesh"), "NavMesh Agent AI NPC Enemy Pathfinding Navegacion IA", !object->navMeshAgent, [&]() {
+                object->navMeshAgent = NavMeshAgentComponent{};
+                commitObjectEdit("Add NavMesh Agent");
+            }},
+
+            // Gameplay
+            { catGameplay, TR("Character Controller", "Controlador de Personaje"), "Character Controller Jolt Virtual Parkour Movement Movimiento Personaje", !object->characterController, [&]() {
+                object->characterController = CharacterControllerComponent{};
+                commitObjectEdit("Add Character Controller");
+            }},
+            { catGameplay, TR("Player FPS", "Jugador FPS"), "Player FPS Jugador Character Controller Gameplay", !object->player, [&]() {
+                if (!object->camera) {
+                    object->camera = CameraComponent{};
+                }
+                object->player = PlayerComponent{};
+                object->camera->fov = 74.0f;
+                commitObjectEdit("Add Player FPS");
+            }}
+        };
+
+        std::vector<std::string> availableScripts;
         for (const AssetEntry& entry : assets.Entries()) {
             if (entry.kind != AssetKind::Script) continue;
             const std::string& scriptName = entry.label;
-            if (!matches(scriptName.c_str())) continue;
             if (std::find(object->scripts.begin(), object->scripts.end(), scriptName) != object->scripts.end()) {
                 continue;
             }
-            if (ImGui::MenuItem(scriptName.c_str())) {
-                object->scripts.push_back(scriptName);
-                commitObjectEdit("Add Script " + scriptName);
-            }
+            availableScripts.push_back(scriptName);
         }
-        if (ImGui::MenuItem(TR("+ New C++ Script...", "+ Nuevo script C++..."))) {
-            createScript = true;
+
+        if (!searching) {
+            const char* categories[] = {
+                catCamera, catPhysics, catRendering, catLighting, catAnimation,
+                catAudio, catUI, catNav, catGameplay
+            };
+            for (const char* cat : categories) {
+                bool anyInCategory = false;
+                for (const ComponentMenuItem& item : items) {
+                    if (item.available && item.category == cat) {
+                        anyInCategory = true;
+                        break;
+                    }
+                }
+                if (!anyInCategory) continue;
+                if (ImGui::BeginMenu(cat)) {
+                    for (const ComponentMenuItem& item : items) {
+                        if (item.available && item.category == cat) {
+                            if (ImGui::MenuItem(item.label)) {
+                                item.onAdd();
+                            }
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
+            }
+
+            ImGui::Separator();
+            if (ImGui::BeginMenu(TR("Scripts", "Scripts"), !availableScripts.empty())) {
+                for (const std::string& scriptName : availableScripts) {
+                    if (ImGui::MenuItem(scriptName.c_str())) {
+                        object->scripts.push_back(scriptName);
+                        commitObjectEdit("Add Script " + scriptName);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem(TR("+ New C++ Script...", "+ Nuevo script C++..."))) {
+                createScript = true;
+            }
+        } else {
+            int matchCount = 0;
+            for (const ComponentMenuItem& item : items) {
+                if (!item.available) continue;
+                if (!matches(item.label) && !matches(item.keywords) && !matches(item.category)) continue;
+                if (ImGui::MenuItem(item.label, item.category)) {
+                    item.onAdd();
+                }
+                ++matchCount;
+            }
+            for (const std::string& scriptName : availableScripts) {
+                if (!matches(scriptName.c_str())) continue;
+                if (ImGui::MenuItem(scriptName.c_str(), "Script")) {
+                    object->scripts.push_back(scriptName);
+                    commitObjectEdit("Add Script " + scriptName);
+                }
+                ++matchCount;
+            }
+            if (matchCount == 0) {
+                ImGui::TextDisabled("%s", TR("No matching components", "Sin coincidencias"));
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem(TR("+ New C++ Script...", "+ Nuevo script C++..."))) {
+                createScript = true;
+            }
         }
         ImGui::EndPopup();
     }

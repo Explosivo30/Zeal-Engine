@@ -229,6 +229,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/CrashHandler.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/Cloth.cpp
+    EngineRuntimeZeal/VirtualCamera.cpp
     EngineRuntimeZeal/Destruction.cpp
     EngineRuntimeZeal/BlastFracture.cpp
     EngineRuntimeZeal/EngineAPI.cpp
@@ -754,6 +755,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/UITests.cpp
     ZealTests/CollabTests.cpp
     ZealTests/ClothTests.cpp
+    ZealTests/CameraRigTests.cpp
     ZealTests/DestructionTests.cpp
     ZealTests/PrefabTests.cpp
     ZealTests/NavMeshTests.cpp

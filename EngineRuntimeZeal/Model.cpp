@@ -46,8 +46,10 @@ Model::Model(const std::vector<Vertex>& vertices) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-// Single-upload GPU skinned mesh constructor using true integer uvec4 joints (glVertexAttribIPointer) + optional EBO.
-Model::Model(const std::vector<SkinnedVertex>& vertices, const std::vector<std::uint32_t>& indices) {
+// Single-upload GPU skinned mesh constructor using true integer uvec4 joints (glVertexAttribIPointer) + tangents + optional EBO/submeshes.
+Model::Model(const std::vector<SkinnedVertex>& vertices,
+             const std::vector<std::uint32_t>& indices,
+             const std::vector<SkinnedSubMesh>& inSubmeshes) {
     if (vertices.empty() || vertices.size() > std::numeric_limits<GLsizei>::max())
         throw std::runtime_error("Empty or invalid skinned geometry.");
 
@@ -66,7 +68,7 @@ Model::Model(const std::vector<SkinnedVertex>& vertices, const std::vector<std::
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), reinterpret_cast<void*>(offsetof(SkinnedVertex, position)));
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), reinterpret_cast<void*>(offsetof(SkinnedVertex, uv)));
     glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), reinterpret_cast<void*>(offsetof(SkinnedVertex, normal)));
-    // Location 3 is reserved for vec4 aTangent across static/PBR shaders; bind skinning at locations 4 and 5.
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), reinterpret_cast<void*>(offsetof(SkinnedVertex, tangent)));
     // Integer joint indices (uvec4) — must use glVertexAttribIPointer, never glVertexAttribPointer!
     glVertexAttribIPointer(4, 4, GL_UNSIGNED_INT, sizeof(SkinnedVertex), reinterpret_cast<void*>(offsetof(SkinnedVertex, joints)));
     glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), reinterpret_cast<void*>(offsetof(SkinnedVertex, weights)));
@@ -74,6 +76,7 @@ Model::Model(const std::vector<SkinnedVertex>& vertices, const std::vector<std::
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
+    glEnableVertexAttribArray(3);
     glEnableVertexAttribArray(4);
     glEnableVertexAttribArray(5);
 
@@ -88,6 +91,8 @@ Model::Model(const std::vector<SkinnedVertex>& vertices, const std::vector<std::
         count = static_cast<unsigned int>(vertices.size());
     }
 
+    submeshes = inSubmeshes;
+
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
@@ -101,6 +106,7 @@ void Model::Release() {
     ebo = vbo = vao = 0;
     count = 0;
     indexed = false;
+    submeshes.clear();
 }
 
 Model::Model(Model&& o) noexcept { *this = std::move(o); }
@@ -115,6 +121,7 @@ Model& Model::operator=(Model&& o) noexcept {
         indexed = std::exchange(o.indexed, false);
         boundsMin = o.boundsMin;
         boundsMax = o.boundsMax;
+        submeshes = std::move(o.submeshes);
     }
     return *this;
 }
@@ -126,5 +133,21 @@ void Model::Render() const {
     } else {
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
     }
+    glBindVertexArray(0);
+}
+
+void Model::RenderSubMesh(std::size_t subMeshIndex) const {
+    if (!indexed || subMeshIndex >= submeshes.size()) {
+        Render();
+        return;
+    }
+    const SkinnedSubMesh& sub = submeshes[subMeshIndex];
+    if (sub.indexCount == 0) {
+        return;
+    }
+    glBindVertexArray(vao);
+    const std::uintptr_t byteOffset = static_cast<std::uintptr_t>(sub.indexOffset) * sizeof(std::uint32_t);
+    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(sub.indexCount), GL_UNSIGNED_INT,
+                   reinterpret_cast<const void*>(byteOffset));
     glBindVertexArray(0);
 }

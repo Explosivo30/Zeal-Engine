@@ -948,6 +948,238 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
     draw->PopClipRect();
 }
 
+void Editor::DrawCameraRigOverlays() {
+    using namespace ZealUI;
+    if (sceneSize.x < 2.0f || sceneSize.y < 2.0f) return;
+
+    const float aspect = sceneSize.x / std::max(1.0f, sceneSize.y);
+
+    // Determine the exact camera used to render this frame (accounting for Edit-mode Solo Preview)
+    EditorCamera viewCam = camera;
+    const GameObject* soloObj = (!playing && soloVirtualCameraId != 0) ? scene.Find(soloVirtualCameraId) : nullptr;
+    if (soloObj && soloObj->virtualCamera && soloObj->virtualCamera->enabled) {
+        const CameraPose soloPose = CameraRigWorld::PreviewPose(scene, soloObj->id, aspect);
+        viewCam.SetFromPose(soloPose.position, soloPose.orientation);
+        viewCam.fov = soloPose.fov;
+        viewCam.nearPlane = soloPose.nearPlane;
+        viewCam.farPlane = soloPose.farPlane;
+    } else {
+        soloObj = nullptr;
+    }
+
+    const glm::mat4 vp = viewCam.Projection(aspect) * viewCam.View();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 clipMax(sceneOrigin.x + sceneSize.x, sceneOrigin.y + sceneSize.y);
+    draw->PushClipRect(sceneOrigin, clipMax, true);
+
+    auto project = [&](const glm::vec3& world, ImVec2& outScreen) -> bool {
+        const glm::vec4 clip = vp * glm::vec4(world, 1.0f);
+        if (clip.w <= 0.0001f) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        if (ndc.z < -1.0f || ndc.z > 1.0f) return false;
+        outScreen = { sceneOrigin.x + (ndc.x + 1.0f) * 0.5f * sceneSize.x,
+                      sceneOrigin.y + (1.0f - ndc.y) * 0.5f * sceneSize.y };
+        return true;
+    };
+
+    auto drawLine3D = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness = 1.6f) {
+        glm::vec4 ca = vp * glm::vec4(a, 1.0f);
+        glm::vec4 cb = vp * glm::vec4(b, 1.0f);
+        const float da = ca.z + ca.w;
+        const float db = cb.z + cb.w;
+        if (da <= 0.0f && db <= 0.0f) return;
+        if (da <= 0.0f) ca = glm::mix(ca, cb, da / (da - db));
+        else if (db <= 0.0f) cb = glm::mix(cb, ca, db / (db - da));
+        if (ca.w <= 0.0001f || cb.w <= 0.0001f) return;
+        const glm::vec3 na = glm::vec3(ca) / ca.w;
+        const glm::vec3 nb = glm::vec3(cb) / cb.w;
+        draw->AddLine(
+            { sceneOrigin.x + (na.x + 1.0f) * 0.5f * sceneSize.x, sceneOrigin.y + (1.0f - na.y) * 0.5f * sceneSize.y },
+            { sceneOrigin.x + (nb.x + 1.0f) * 0.5f * sceneSize.x, sceneOrigin.y + (1.0f - nb.y) * 0.5f * sceneSize.y },
+            color, thickness);
+    };
+
+    // 1. 3D Gizmos in Edit Mode (Virtual Camera frustums, Dolly Tracks, Target Group bounds)
+    if (!playing && scene.view.showHelpers) {
+        uint32_t highestVcamId = 0;
+        int highestPrio = std::numeric_limits<int>::min();
+        for (const GameObject& obj : scene.objects) {
+            if (obj.virtualCamera && obj.virtualCamera->enabled && scene.IsVisible(obj.id)) {
+                if (obj.virtualCamera->priority > highestPrio) {
+                    highestPrio = obj.virtualCamera->priority;
+                    highestVcamId = obj.id;
+                }
+            }
+        }
+
+        for (const GameObject& obj : scene.objects) {
+            if (!scene.IsVisible(obj.id)) continue;
+
+            // Dolly Track spline curve + waypoint markers
+            if (obj.cameraDollyTrack && obj.cameraDollyTrack->enabled && obj.cameraDollyTrack->waypoints.size() >= 2u) {
+                const bool isSel = (selection.Active() == obj.id);
+                const ImU32 trackCol = isSel ? IM_COL32(255, 210, 72, 245) : IM_COL32(72, 215, 255, 200);
+                const int steps = std::min(128, static_cast<int>(obj.cameraDollyTrack->waypoints.size()) * 16);
+                glm::vec3 prevPt = CameraRigWorld::EvaluateDollyTrack(scene, obj.id, 0.0f);
+                for (int s = 1; s <= steps; ++s) {
+                    const float t = static_cast<float>(s) / static_cast<float>(steps);
+                    const glm::vec3 curPt = CameraRigWorld::EvaluateDollyTrack(scene, obj.id, t);
+                    drawLine3D(prevPt, curPt, trackCol, isSel ? 2.4f : 1.7f);
+                    prevPt = curPt;
+                }
+                const glm::mat4 trackWorld = scene.WorldMatrix(obj.id);
+                for (std::size_t wi = 0; wi < obj.cameraDollyTrack->waypoints.size(); ++wi) {
+                    const glm::vec3 wp = glm::vec3(trackWorld * glm::vec4(obj.cameraDollyTrack->waypoints[wi], 1.0f));
+                    ImVec2 sc{};
+                    if (project(wp, sc)) {
+                        draw->AddCircleFilled(sc, isSel ? 5.0f : 3.8f, trackCol, 12);
+                        draw->AddCircle(sc, isSel ? 7.5f : 5.5f, IM_COL32(15, 20, 28, 220), 12, 1.3f);
+                    }
+                }
+            }
+
+            // Target Group weighted bounding sphere
+            if (obj.cameraTargetGroup && obj.cameraTargetGroup->enabled) {
+                const CameraTargetGroupBounds gb = CameraRigWorld::EvaluateTargetGroup(scene, obj.id);
+                if (gb.valid) {
+                    const ImU32 grpCol = (selection.Active() == obj.id) ? IM_COL32(110, 245, 165, 235) : IM_COL32(80, 200, 140, 165);
+                    constexpr int kSegs = 28;
+                    for (int plane = 0; plane < 3; ++plane) {
+                        for (int s = 0; s < kSegs; ++s) {
+                            const float a0 = static_cast<float>(s) / kSegs * 6.2831853f;
+                            const float a1 = static_cast<float>(s + 1) / kSegs * 6.2831853f;
+                            auto ringPt = [&](float a) {
+                                const float c = std::cos(a) * gb.radius;
+                                const float sn = std::sin(a) * gb.radius;
+                                if (plane == 0) return gb.center + glm::vec3(c, 0.0f, sn);
+                                if (plane == 1) return gb.center + glm::vec3(c, sn, 0.0f);
+                                return gb.center + glm::vec3(0.0f, c, sn);
+                            };
+                            drawLine3D(ringPt(a0), ringPt(a1), grpCol, 1.4f);
+                        }
+                    }
+                }
+            }
+
+            // Virtual Camera frustum & target link lines
+            if (obj.virtualCamera && obj.virtualCamera->enabled && obj.id != soloVirtualCameraId) {
+                const CameraPose pose = CameraRigWorld::PreviewPose(scene, obj.id, aspect);
+                const bool isActiveTop = (obj.id == highestVcamId);
+                const bool isSel = (selection.Active() == obj.id);
+                const ImU32 col = isSel
+                    ? IM_COL32(255, 210, 75, 250)
+                    : (isActiveTop ? IM_COL32(255, 168, 52, 225) : IM_COL32(72, 196, 255, 195));
+
+                const glm::vec3 fwd = pose.Forward();
+                const glm::vec3 right = pose.Right();
+                const glm::vec3 up = pose.Up();
+                const float frustumLen = 1.4f;
+                const float halfH = std::tan(glm::radians(pose.fov) * 0.5f) * frustumLen;
+                const float halfW = halfH * aspect;
+                const glm::vec3 apex = pose.position;
+                const glm::vec3 fc = apex + fwd * frustumLen;
+                const glm::vec3 fTL = fc - right * halfW + up * halfH;
+                const glm::vec3 fTR = fc + right * halfW + up * halfH;
+                const glm::vec3 fBR = fc + right * halfW - up * halfH;
+                const glm::vec3 fBL = fc - right * halfW - up * halfH;
+
+                const float th = isSel ? 2.2f : 1.6f;
+                drawLine3D(apex, fTL, col, th);
+                drawLine3D(apex, fTR, col, th);
+                drawLine3D(apex, fBR, col, th);
+                drawLine3D(apex, fBL, col, th);
+                drawLine3D(fTL, fTR, col, th);
+                drawLine3D(fTR, fBR, col, th);
+                drawLine3D(fBR, fBL, col, th);
+                drawLine3D(fBL, fTL, col, th);
+
+                // Up indicator chevron
+                const glm::vec3 upTip = fc + up * (halfH + 0.25f);
+                drawLine3D(fTL + right * (halfW * 0.55f), upTip, col, th);
+                drawLine3D(fTR - right * (halfW * 0.55f), upTip, col, th);
+
+                // Follow & LookAt link lines when selected
+                if (isSel) {
+                    if (obj.virtualCamera->followTargetId != 0) {
+                        if (const GameObject* fObj = scene.Find(obj.virtualCamera->followTargetId)) {
+                            const glm::vec3 fp(scene.WorldMatrix(fObj->id)[3]);
+                            drawLine3D(apex, fp, IM_COL32(80, 235, 140, 210), 1.6f);
+                        }
+                    }
+                    if (obj.virtualCamera->lookAtTargetId != 0) {
+                        if (const GameObject* lObj = scene.Find(obj.virtualCamera->lookAtTargetId)) {
+                            const glm::vec3 lp(scene.WorldMatrix(lObj->id)[3]);
+                            drawLine3D(apex, lp + obj.virtualCamera->trackedObjectOffset, IM_COL32(255, 110, 110, 210), 1.6f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Live Composer Dead Zone / Soft Zone Overlay (when Solo Previewing a Composer VCam or selected in Play)
+    const GameObject* composerVcam = soloObj;
+    if (!composerVcam && playing) {
+        const uint32_t liveId = cameraRigWorld.ActiveVirtualCameraId();
+        if (liveId != 0 && selection.Active() == liveId) {
+            composerVcam = playScene.Find(liveId);
+        }
+    }
+    if (composerVcam && composerVcam->virtualCamera && composerVcam->virtualCamera->aimMode == CameraAimMode::Composer) {
+        const VirtualCameraComponent& vc = *composerVcam->virtualCamera;
+        const float cx = sceneOrigin.x + vc.screenX * sceneSize.x;
+        const float cy = sceneOrigin.y + vc.screenY * sceneSize.y;
+        const float dzW = vc.deadZoneWidth * sceneSize.x * 0.5f;
+        const float dzH = vc.deadZoneHeight * sceneSize.y * 0.5f;
+        const float szW = std::max(dzW, vc.softZoneWidth * sceneSize.x * 0.5f);
+        const float szH = std::max(dzH, vc.softZoneHeight * sceneSize.y * 0.5f);
+
+        // Outer soft zone tint (reddish border)
+        const ImVec2 szMin(cx - szW, cy - szH);
+        const ImVec2 szMax(cx + szW, cy + szH);
+        draw->AddRect(szMin, szMax, IM_COL32(240, 82, 82, 200), 0.0f, 0, 1.8f);
+
+        // Inner dead zone (cyan box)
+        const ImVec2 dzMin(cx - dzW, cy - dzH);
+        const ImVec2 dzMax(cx + dzW, cy + dzH);
+        draw->AddRectFilled(dzMin, dzMax, IM_COL32(72, 196, 255, 28));
+        draw->AddRect(dzMin, dzMax, IM_COL32(72, 196, 255, 210), 0.0f, 0, 1.6f);
+
+        // Composition crosshair at (screenX, screenY)
+        draw->AddLine({ cx - 9.0f, cy }, { cx + 9.0f, cy }, IM_COL32(255, 215, 72, 235), 1.6f);
+        draw->AddLine({ cx, cy - 9.0f }, { cx, cy + 9.0f }, IM_COL32(255, 215, 72, 235), 1.6f);
+        draw->AddCircle({ cx, cy }, 4.5f, IM_COL32(255, 215, 72, 235), 14, 1.4f);
+    }
+
+    draw->PopClipRect();
+
+    // 3. Solo Preview banner pill (top-center) with Exit button
+    if (soloObj != nullptr) {
+        const std::string bannerText = std::string(TR("SOLO PREVIEW: ", "VISTA PREVIA SOLO: ")) + soloObj->name;
+        const ImVec2 tSz = ImGui::CalcTextSize(bannerText.c_str());
+        const float pillW = tSz.x + 116.0f;
+        const float pillH = 30.0f;
+        const ImVec2 pillPos(sceneOrigin.x + (sceneSize.x - pillW) * 0.5f, sceneOrigin.y + 12.0f);
+        ImGui::SetCursorScreenPos(pillPos);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.14f, 0.20f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.96f, 0.68f, 0.22f, 0.95f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8.0f, 4.0f });
+        if (ImGui::BeginChild("##SoloVCamBanner", { pillW, pillH }, ImGuiChildFlags_Borders,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f), "%s", bannerText.c_str());
+            ImGui::SameLine(0.0f, 10.0f);
+            if (RebelUI::Button(TR("Exit Solo", "Salir Solo"), { 0.0f, 20.0f }, RebelUI::Kind::Secondary)) {
+                soloVirtualCameraId = 0;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
+}
+
 void Editor::PollCollab() {
     const double nowSeconds = glfwGetTime();
 
@@ -1438,6 +1670,8 @@ Editor::~Editor() {
     destructionWorld.Clear(&assets);
     Cloth::Unbind();
     clothWorld.Clear(&assets);
+    CameraRig::Unbind();
+    cameraRigWorld.Clear();
     audioEngine.Shutdown();
     Debug::SetLogHandler(nullptr, nullptr);
     StopCollabSession();
@@ -1913,6 +2147,24 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point, uint32_
         o.skinnedMesh->modelAsset = key;
         o.skinnedMesh->texture = assets.MatchingTexture(key);
         if (asset) {
+            // Auto-extract embedded glTF/GLB PBR materials into reusable .zealmat files (preserves existing files).
+            try {
+                const std::filesystem::path gltfFullPath = assets.Path(key);
+                const std::filesystem::path outMatDir =
+                    assets.Root() / "Assets" / "Materials" / gltfFullPath.stem();
+                const std::vector<std::string> extracted =
+                    ExtractGltfMaterials(gltfFullPath, outMatDir, assets.Root(), false);
+                if (!extracted.empty()) {
+                    assets.Scan();
+                    o.materials.resize(extracted.size());
+                    for (std::size_t slot = 0; slot < extracted.size(); ++slot) {
+                        const std::string guid = assets.GuidFor(extracted[slot]);
+                        o.materials[slot] = guid.empty() ? extracted[slot] : guid;
+                    }
+                }
+            } catch (const std::exception& e) {
+                Log(std::string("glTF material extraction skipped: ") + e.what());
+            }
             if (!asset->clips.empty()) {
                 o.animator = AnimatorComponent{};
                 o.animator->clipName = asset->clips.front().name;
@@ -2664,6 +2916,7 @@ void Editor::SetupPlaySceneObjects() {
 
     physicsAccumulator = 0.0f;
     physicsWorld.SetAssetManager(&assets);
+    physicsWorld.BindScene(&playScene);
     physicsWorld.BuildFromScene(playScene, assets.Root());
     Physics::SetActiveWorld(&physicsWorld);
     destructionWorld.Clear(&assets);
@@ -2674,6 +2927,10 @@ void Editor::SetupPlaySceneObjects() {
     clothWorld.Clear(&assets);
     clothWorld.PrepareScene(playScene, assets);
     Cloth::Bind(&clothWorld);
+
+    soloVirtualCameraId = 0;
+    cameraRigWorld.PrepareScene(playScene);
+    CameraRig::Bind(&cameraRigWorld);
 
     for (const GameObject& object : playScene.objects) {
         if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
@@ -2825,6 +3082,9 @@ void Editor::StopPlay() {
     destructionWorld.Clear(&assets);
     Cloth::Unbind();
     clothWorld.Clear(&assets);
+    CameraRig::Unbind();
+    cameraRigWorld.Clear();
+    pendingCameraRigInput = {};
     audioEngine.StopAll();
     uiSystem.Clear();
     GameUI::Unbind();
@@ -2900,10 +3160,14 @@ void Editor::TickPlay(float dt) {
 
     // Advance skeletal animations during Play Mode (shared Editor/Player step with AnimationEvent dispatch)
     Animator::StepScene(playScene, assets, animators, skinPalettes, &scriptRunner);
+    const bool vcamActive = cameraRigWorld.HasActiveCamera(playScene);
     if (playerController) {
         playerController->Update(stepDt, playerInput);
         playerInput.jumpPressed = false;
-        camera.position = playerController->Eye();
+        if (!vcamActive) {
+            camera.position = playerController->Eye();
+            camera.roll = 0.0f;
+        }
         if (const auto* object = playScene.Find(playCameraId)) {
             const auto current = playScene.WorldMatrix(object->id);
             Transform world;
@@ -2913,20 +3177,47 @@ void Editor::TickPlay(float dt) {
                            glm::length(glm::vec3(current[2]))};
             playScene.SetWorldMatrix(object->id, world.Matrix());
         }
-    } else if (const auto* camObj = playScene.Find(playCameraId)) {
-        // Sync render camera from the active scene Camera GameObject (matching ZealPlayer).
-        const glm::mat4 world = playScene.WorldMatrix(camObj->id);
-        camera.position = glm::vec3(world[3]);
-        const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
-        if (glm::length(forward) > 1e-4f) {
-            camera.LookAt(camera.position + glm::normalize(forward));
+    }
+
+    const float viewAspect = (sceneSize.y > 1.0f) ? (sceneSize.x / sceneSize.y) : (16.0f / 9.0f);
+    if (cameraRigWorld.Step(playScene, &physicsWorld, rawStepDt, pendingCameraRigInput, viewAspect)) {
+        const CameraPose& pose = cameraRigWorld.OutputPose();
+        camera.SetFromPose(pose.position, pose.orientation);
+        camera.fov = pose.fov;
+        camera.nearPlane = pose.nearPlane;
+        camera.farPlane = pose.farPlane;
+        camera.focusDistance = pose.focusDistance;
+        camera.aperture = pose.aperture;
+        if (!playerController && playCameraId != 0) {
+            if (GameObject* camObj = playScene.Find(playCameraId)) {
+                glm::mat4 worldMat = glm::mat4_cast(pose.orientation);
+                worldMat[3] = glm::vec4(pose.position, 1.0f);
+                playScene.SetWorldMatrix(camObj->id, worldMat);
+                if (camObj->camera) {
+                    camObj->camera->fov = pose.fov;
+                    camObj->camera->nearPlane = pose.nearPlane;
+                    camObj->camera->farPlane = pose.farPlane;
+                }
+            }
         }
-        if (camObj->camera) {
-            camera.fov = camObj->camera->fov;
-            camera.nearPlane = camObj->camera->nearPlane;
-            camera.farPlane = camObj->camera->farPlane;
+    } else if (!playerController) {
+        if (const auto* camObj = playScene.Find(playCameraId)) {
+            // Sync render camera from the active scene Camera GameObject (matching ZealPlayer).
+            const glm::mat4 world = playScene.WorldMatrix(camObj->id);
+            camera.position = glm::vec3(world[3]);
+            camera.roll = 0.0f;
+            const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+            if (glm::length(forward) > 1e-4f) {
+                camera.LookAt(camera.position + glm::normalize(forward));
+            }
+            if (camObj->camera) {
+                camera.fov = camObj->camera->fov;
+                camera.nearPlane = camObj->camera->nearPlane;
+                camera.farPlane = camObj->camera->farPlane;
+            }
         }
     }
+    pendingCameraRigInput = {};
 
     UpdateParticles(playScene, didStepOneFrame ? stepDt : dt);
 }

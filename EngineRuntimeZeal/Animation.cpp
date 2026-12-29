@@ -1,6 +1,7 @@
 #include "ZealConstants.h"
 #include "Animation.h"
 #include "Assets.h"
+#include "Material.h"
 #include "Scene.h"
 #include "ScriptRunner.h"
 
@@ -17,7 +18,9 @@
 #include <gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -113,6 +116,241 @@ void ResolveGlobalTransform(std::size_t index,
         globals[index] = local;
     }
     resolved[index] = true;
+}
+
+std::string SanitizeFileStem(const std::string& raw, const std::string& fallback)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw)
+    {
+        if (std::isalnum(c) || c == '_' || c == '-')
+        {
+            out.push_back(static_cast<char>(c));
+        }
+        else if (c == ' ' || c == '.')
+        {
+            out.push_back('_');
+        }
+    }
+    return out.empty() ? fallback : out;
+}
+
+std::string NormalizeAssetKey(const std::filesystem::path& filePath, const std::filesystem::path& assetRoot)
+{
+    std::error_code ec;
+    if (!assetRoot.empty())
+    {
+        const std::filesystem::path rel = std::filesystem::relative(filePath, assetRoot, ec);
+        if (!ec && !rel.empty())
+        {
+            const std::string relStr = rel.generic_u8string();
+            if (relStr.rfind("..", 0) != 0)
+            {
+                return relStr;
+            }
+        }
+    }
+    return filePath.generic_u8string();
+}
+
+std::string ResolveExternalTextureUri(const cgltf_texture_view& view, const std::filesystem::path& gltfDir)
+{
+    if (view.texture == nullptr || view.texture->image == nullptr)
+    {
+        return {};
+    }
+    const cgltf_image* img = view.texture->image;
+    if (img->uri == nullptr || img->uri[0] == '\0')
+    {
+        return {};
+    }
+    const std::string uri(img->uri);
+    if (uri.rfind("data:", 0) == 0)
+    {
+        return {};
+    }
+    const std::filesystem::path resolved = (gltfDir / std::filesystem::u8path(uri)).lexically_normal();
+    return resolved.generic_u8string();
+}
+
+std::string DetectImageExtension(const cgltf_image* image, const std::uint8_t* bytes, std::size_t size)
+{
+    if (image != nullptr && image->mime_type != nullptr)
+    {
+        const std::string mime(image->mime_type);
+        if (mime.find("png") != std::string::npos) return ".png";
+        if (mime.find("jpeg") != std::string::npos || mime.find("jpg") != std::string::npos) return ".jpg";
+        if (mime.find("webp") != std::string::npos) return ".webp";
+        if (mime.find("ktx2") != std::string::npos) return ".ktx2";
+    }
+    if (bytes != nullptr && size >= 4)
+    {
+        if (bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') return ".png";
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return ".jpg";
+        if (size >= 12 && bytes[0] == 0xAB && bytes[1] == 'K' && bytes[2] == 'T' && bytes[3] == 'X') return ".ktx2";
+    }
+    if (image != nullptr && image->uri != nullptr)
+    {
+        const std::string uri(image->uri);
+        if (uri.rfind("data:", 0) != 0)
+        {
+            const std::string ext = std::filesystem::u8path(uri).extension().u8string();
+            if (!ext.empty()) return ext;
+        }
+    }
+    return ".png";
+}
+
+bool DecodeBase64DataUri(const std::string& uri, std::vector<std::uint8_t>& outBytes, std::string& outExt)
+{
+    const std::size_t comma = uri.find(',');
+    if (comma == std::string::npos) return false;
+    const std::string header = uri.substr(0, comma);
+    if (header.find(";base64") == std::string::npos) return false;
+    if (header.find("image/jpeg") != std::string::npos || header.find("image/jpg") != std::string::npos) outExt = ".jpg";
+    else if (header.find("image/webp") != std::string::npos) outExt = ".webp";
+    else if (header.find("image/ktx2") != std::string::npos) outExt = ".ktx2";
+    else outExt = ".png";
+
+    static const std::string kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::uint8_t table[256];
+    std::fill(std::begin(table), std::end(table), static_cast<std::uint8_t>(255));
+    for (std::size_t i = 0; i < kAlphabet.size(); ++i)
+    {
+        table[static_cast<unsigned char>(kAlphabet[i])] = static_cast<std::uint8_t>(i);
+    }
+
+    outBytes.clear();
+    outBytes.reserve((uri.size() - comma) * 3 / 4);
+    int val = 0;
+    int valb = -8;
+    for (std::size_t i = comma + 1; i < uri.size(); ++i)
+    {
+        const unsigned char c = static_cast<unsigned char>(uri[i]);
+        if (c == '=') break;
+        const std::uint8_t d = table[c];
+        if (d == 255) continue;
+        val = (val << 6) + d;
+        valb += 6;
+        if (valb >= 0)
+        {
+            outBytes.push_back(static_cast<std::uint8_t>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return !outBytes.empty();
+}
+
+SkinnedEmbeddedMaterial ParseEmbeddedMaterial(const cgltf_material* mat,
+                                              std::uint32_t slot,
+                                              const std::filesystem::path& gltfDir)
+{
+    SkinnedEmbeddedMaterial out;
+    out.name = (mat != nullptr && mat->name != nullptr && mat->name[0] != '\0')
+        ? std::string(mat->name)
+        : ("Material_" + std::to_string(slot));
+    if (mat == nullptr)
+    {
+        return out;
+    }
+
+    out.doubleSided = (mat->double_sided != 0);
+    out.alphaCutoff = std::clamp(mat->alpha_cutoff, 0.0f, 1.0f);
+    out.alphaCutout = (mat->alpha_mode == cgltf_alpha_mode_mask);
+    out.transparent = (mat->alpha_mode == cgltf_alpha_mode_blend);
+
+    if (mat->has_pbr_metallic_roughness)
+    {
+        const cgltf_pbr_metallic_roughness& pbr = mat->pbr_metallic_roughness;
+        out.albedoColor = glm::vec4(
+            pbr.base_color_factor[0],
+            pbr.base_color_factor[1],
+            pbr.base_color_factor[2],
+            pbr.base_color_factor[3]);
+        out.metallic = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
+        out.roughness = std::clamp(pbr.roughness_factor, 0.04f, 1.0f);
+        out.albedoTextureUri = ResolveExternalTextureUri(pbr.base_color_texture, gltfDir);
+        out.metallicRoughnessTextureUri = ResolveExternalTextureUri(pbr.metallic_roughness_texture, gltfDir);
+    }
+
+    out.normalTextureUri = ResolveExternalTextureUri(mat->normal_texture, gltfDir);
+    out.occlusionTextureUri = ResolveExternalTextureUri(mat->occlusion_texture, gltfDir);
+    out.emissiveTextureUri = ResolveExternalTextureUri(mat->emissive_texture, gltfDir);
+
+    out.emissiveColor = glm::vec3(mat->emissive_factor[0], mat->emissive_factor[1], mat->emissive_factor[2]);
+    const float maxEmissive = std::max({ out.emissiveColor.r, out.emissiveColor.g, out.emissiveColor.b });
+    if (maxEmissive > 1e-4f || !out.emissiveTextureUri.empty())
+    {
+        out.emissiveIntensity = mat->has_emissive_strength
+            ? std::max(0.0f, mat->emissive_strength.emissive_strength)
+            : 1.0f;
+        if (maxEmissive <= 1e-4f)
+        {
+            out.emissiveColor = glm::vec3(1.0f);
+        }
+    }
+    return out;
+}
+
+void ComputeSkinnedTangents(std::vector<SkinnedVertex>& vertices,
+                            const std::vector<std::uint32_t>& indices,
+                            const std::vector<bool>& hasExplicitTangent)
+{
+    if (vertices.empty() || indices.size() < 3) return;
+    std::vector<glm::vec3> tan1(vertices.size(), glm::vec3(0.0f));
+    std::vector<glm::vec3> tan2(vertices.size(), glm::vec3(0.0f));
+
+    for (std::size_t i = 0; i + 2 < indices.size(); i += 3)
+    {
+        const std::uint32_t i0 = indices[i];
+        const std::uint32_t i1 = indices[i + 1];
+        const std::uint32_t i2 = indices[i + 2];
+        if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) continue;
+
+        const glm::vec3& p0 = vertices[i0].position;
+        const glm::vec3& p1 = vertices[i1].position;
+        const glm::vec3& p2 = vertices[i2].position;
+        const glm::vec2& w0 = vertices[i0].uv;
+        const glm::vec2& w1 = vertices[i1].uv;
+        const glm::vec2& w2 = vertices[i2].uv;
+
+        const glm::vec3 e1 = p1 - p0;
+        const glm::vec3 e2 = p2 - p0;
+        const float du1 = w1.x - w0.x;
+        const float dv1 = w1.y - w0.y;
+        const float du2 = w2.x - w0.x;
+        const float dv2 = w2.y - w0.y;
+
+        const float det = du1 * dv2 - du2 * dv1;
+        if (std::fabs(det) < 1e-8f) continue;
+        const float invDet = 1.0f / det;
+
+        const glm::vec3 sdir = (e1 * dv2 - e2 * dv1) * invDet;
+        const glm::vec3 tdir = (e2 * du1 - e1 * du2) * invDet;
+        tan1[i0] += sdir; tan1[i1] += sdir; tan1[i2] += sdir;
+        tan2[i0] += tdir; tan2[i1] += tdir; tan2[i2] += tdir;
+    }
+
+    for (std::size_t i = 0; i < vertices.size(); ++i)
+    {
+        if (i < hasExplicitTangent.size() && hasExplicitTangent[i]) continue;
+        const glm::vec3 n = (glm::dot(vertices[i].normal, vertices[i].normal) > 1e-8f)
+            ? glm::normalize(vertices[i].normal)
+            : glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec3 t = tan1[i] - n * glm::dot(n, tan1[i]);
+        if (glm::dot(t, t) > 1e-8f)
+        {
+            const glm::vec3 ortho = glm::normalize(t);
+            const float w = (glm::dot(glm::cross(n, ortho), tan2[i]) < 0.0f) ? -1.0f : 1.0f;
+            vertices[i].tangent = glm::vec4(ortho, w);
+        }
+        else
+        {
+            const glm::vec3 fallbackAxis = (std::fabs(n.y) < 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+            vertices[i].tangent = glm::vec4(glm::normalize(glm::cross(fallbackAxis, n)), 1.0f);
+        }
+    }
 }
 
 } // namespace
@@ -225,9 +463,27 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
         }
     }
 
-    // 2. Load mesh vertices & indices (supports integer JOINTS_0 + WEIGHTS_0).
+    // 2. Load mesh vertices, indices, submeshes & material slots (supports integer JOINTS_0 + WEIGHTS_0 + TANGENT).
     glm::vec3 minB(std::numeric_limits<float>::max());
     glm::vec3 maxB(std::numeric_limits<float>::lowest());
+
+    const std::filesystem::path gltfDir = path.parent_path();
+    std::unordered_map<const cgltf_material*, std::uint32_t> materialSlots;
+    auto resolveMaterialSlot = [&](const cgltf_material* mat) -> std::uint32_t {
+        const auto it = materialSlots.find(mat);
+        if (it != materialSlots.end())
+        {
+            return it->second;
+        }
+        const std::uint32_t slot = static_cast<std::uint32_t>(asset.materialNames.size());
+        SkinnedEmbeddedMaterial embedded = ParseEmbeddedMaterial(mat, slot, gltfDir);
+        asset.materialNames.push_back(embedded.name);
+        asset.embeddedMaterials.push_back(std::move(embedded));
+        materialSlots.emplace(mat, slot);
+        return slot;
+    };
+
+    std::vector<bool> hasExplicitTangent;
 
     for (std::size_t m = 0; m < data->meshes_count; m++)
     {
@@ -240,6 +496,7 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
             const cgltf_accessor* posAcc = nullptr;
             const cgltf_accessor* normAcc = nullptr;
             const cgltf_accessor* uvAcc = nullptr;
+            const cgltf_accessor* tanAcc = nullptr;
             const cgltf_accessor* jointsAcc = nullptr;
             const cgltf_accessor* weightsAcc = nullptr;
 
@@ -249,6 +506,7 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                 if (attr.type == cgltf_attribute_type_position) posAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_normal) normAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_texcoord && attr.index == 0) uvAcc = attr.data;
+                else if (attr.type == cgltf_attribute_type_tangent) tanAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_joints && attr.index == 0) jointsAcc = attr.data;
                 else if (attr.type == cgltf_attribute_type_weights && attr.index == 0) weightsAcc = attr.data;
             }
@@ -256,7 +514,9 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
             if (posAcc == nullptr || posAcc->count == 0) continue;
 
             const std::uint32_t baseVertex = static_cast<std::uint32_t>(asset.vertices.size());
+            const std::uint32_t indexOffset = static_cast<std::uint32_t>(asset.indices.size());
             asset.vertices.resize(baseVertex + posAcc->count);
+            hasExplicitTangent.resize(asset.vertices.size(), false);
 
             for (std::size_t v = 0; v < posAcc->count; v++)
             {
@@ -280,6 +540,14 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                     cgltf_float uv[2]{ 0.0f, 0.0f };
                     cgltf_accessor_read_float(uvAcc, v, uv, 2);
                     vert.uv = glm::vec2(uv[0], uv[1]);
+                }
+
+                if (tanAcc != nullptr && v < tanAcc->count)
+                {
+                    cgltf_float tan[4]{ 1.0f, 0.0f, 0.0f, 1.0f };
+                    cgltf_accessor_read_float(tanAcc, v, tan, 4);
+                    vert.tangent = glm::vec4(tan[0], tan[1], tan[2], tan[3] < 0.0f ? -1.0f : 1.0f);
+                    hasExplicitTangent[baseVertex + v] = true;
                 }
 
                 if (jointsAcc != nullptr && v < jointsAcc->count)
@@ -327,6 +595,20 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
                     asset.indices.push_back(baseVertex + static_cast<std::uint32_t>(idx));
                 }
             }
+
+            const std::uint32_t indexCount = static_cast<std::uint32_t>(asset.indices.size()) - indexOffset;
+            if (indexCount > 0)
+            {
+                const std::uint32_t matSlot = resolveMaterialSlot(prim.material);
+                SkinnedSubMesh sub;
+                sub.indexOffset = indexOffset;
+                sub.indexCount = indexCount;
+                sub.materialSlot = matSlot;
+                sub.name = (mesh.name != nullptr && mesh.name[0] != '\0')
+                    ? std::string(mesh.name)
+                    : asset.materialNames[matSlot];
+                asset.submeshes.push_back(std::move(sub));
+            }
         }
     }
 
@@ -334,6 +616,7 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
     {
         asset.boundsMin = minB;
         asset.boundsMax = maxB;
+        ComputeSkinnedTangents(asset.vertices, asset.indices, hasExplicitTangent);
     }
 
     // 3. Load all animation clips.
@@ -423,6 +706,208 @@ SkinnedModelAsset LoadGltfSkinnedAsset(const std::filesystem::path& path)
     }
 
     return asset;
+}
+
+std::vector<std::string> ExtractGltfMaterials(const std::filesystem::path& gltfPath,
+                                              const std::filesystem::path& outputMaterialDir,
+                                              const std::filesystem::path& assetRoot,
+                                              bool overwrite)
+{
+    const std::string pathStr = gltfPath.string();
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+
+    if (cgltf_parse_file(&options, pathStr.c_str(), &data) != cgltf_result_success || data == nullptr)
+    {
+        throw std::runtime_error("Failed to parse glTF file for material extraction: " + pathStr);
+    }
+
+    struct CgltfGuard
+    {
+        cgltf_data* ptr = nullptr;
+        ~CgltfGuard() { if (ptr != nullptr) cgltf_free(ptr); }
+    } guard{ data };
+
+    if (cgltf_load_buffers(&options, data, pathStr.c_str()) != cgltf_result_success)
+    {
+        throw std::runtime_error("Failed to load glTF buffers for material extraction: " + pathStr);
+    }
+
+    const std::filesystem::path gltfDir = gltfPath.parent_path();
+    const std::string modelStem = SanitizeFileStem(gltfPath.stem().u8string(), "Model");
+    const std::filesystem::path textureDir = outputMaterialDir / "Textures";
+
+    std::error_code ec;
+    std::filesystem::create_directories(outputMaterialDir, ec);
+
+    // Collect materials in exact submesh encounter order (matches LoadGltfSkinnedAsset slot order).
+    std::vector<const cgltf_material*> orderedMaterials;
+    std::unordered_map<const cgltf_material*, std::uint32_t> materialSlots;
+    for (std::size_t m = 0; m < data->meshes_count; ++m)
+    {
+        const cgltf_mesh& mesh = data->meshes[m];
+        for (std::size_t p = 0; p < mesh.primitives_count; ++p)
+        {
+            const cgltf_primitive& prim = mesh.primitives[p];
+            if (prim.type != cgltf_primitive_type_triangles) continue;
+            if (materialSlots.find(prim.material) == materialSlots.end())
+            {
+                const std::uint32_t slot = static_cast<std::uint32_t>(orderedMaterials.size());
+                materialSlots.emplace(prim.material, slot);
+                orderedMaterials.push_back(prim.material);
+            }
+        }
+    }
+
+    if (orderedMaterials.empty())
+    {
+        for (std::size_t i = 0; i < data->materials_count; ++i)
+        {
+            orderedMaterials.push_back(&data->materials[i]);
+        }
+    }
+
+    std::unordered_map<const cgltf_image*, std::string> extractedImages;
+    std::size_t imageCounter = 0;
+
+    auto extractTextureView = [&](const cgltf_texture_view& view, const std::string& roleSuffix) -> std::string {
+        if (view.texture == nullptr || view.texture->image == nullptr)
+        {
+            return {};
+        }
+        const cgltf_image* img = view.texture->image;
+        const auto cached = extractedImages.find(img);
+        if (cached != extractedImages.end())
+        {
+            return cached->second;
+        }
+
+        const std::string baseImgName = (img->name != nullptr && img->name[0] != '\0')
+            ? SanitizeFileStem(img->name, modelStem + "_" + roleSuffix)
+            : (modelStem + "_" + roleSuffix + "_" + std::to_string(imageCounter));
+        ++imageCounter;
+
+        // 1) Embedded GLB buffer_view image
+        if (img->buffer_view != nullptr && img->buffer_view->buffer != nullptr && img->buffer_view->buffer->data != nullptr)
+        {
+            const std::uint8_t* bytes = static_cast<const std::uint8_t*>(img->buffer_view->buffer->data) + img->buffer_view->offset;
+            const std::size_t byteSize = img->buffer_view->size;
+            const std::string ext = DetectImageExtension(img, bytes, byteSize);
+            std::filesystem::create_directories(textureDir, ec);
+            const std::filesystem::path outTexPath = textureDir / (baseImgName + ext);
+            if (overwrite || !std::filesystem::exists(outTexPath, ec))
+            {
+                std::ofstream out(outTexPath, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(byteSize));
+            }
+            const std::string key = NormalizeAssetKey(outTexPath, assetRoot);
+            extractedImages.emplace(img, key);
+            return key;
+        }
+
+        // 2) Data URI or external relative URI
+        if (img->uri != nullptr && img->uri[0] != '\0')
+        {
+            const std::string uri(img->uri);
+            if (uri.rfind("data:", 0) == 0)
+            {
+                std::vector<std::uint8_t> decoded;
+                std::string ext;
+                if (DecodeBase64DataUri(uri, decoded, ext))
+                {
+                    std::filesystem::create_directories(textureDir, ec);
+                    const std::filesystem::path outTexPath = textureDir / (baseImgName + ext);
+                    if (overwrite || !std::filesystem::exists(outTexPath, ec))
+                    {
+                        std::ofstream out(outTexPath, std::ios::binary | std::ios::trunc);
+                        out.write(reinterpret_cast<const char*>(decoded.data()), static_cast<std::streamsize>(decoded.size()));
+                    }
+                    const std::string key = NormalizeAssetKey(outTexPath, assetRoot);
+                    extractedImages.emplace(img, key);
+                    return key;
+                }
+                return {};
+            }
+
+            const std::filesystem::path externalPath = (gltfDir / std::filesystem::u8path(uri)).lexically_normal();
+            if (std::filesystem::is_regular_file(externalPath, ec))
+            {
+                std::string key = NormalizeAssetKey(externalPath, assetRoot);
+                // If external texture lies outside assetRoot, copy it into textureDir so the project stays self-contained.
+                if (!assetRoot.empty())
+                {
+                    const std::filesystem::path relCheck = std::filesystem::relative(externalPath, assetRoot, ec);
+                    if (ec || relCheck.empty() || relCheck.generic_u8string().rfind("..", 0) == 0)
+                    {
+                        std::filesystem::create_directories(textureDir, ec);
+                        const std::filesystem::path copied = textureDir / externalPath.filename();
+                        if (overwrite || !std::filesystem::exists(copied, ec))
+                        {
+                            std::filesystem::copy_file(externalPath, copied, std::filesystem::copy_options::overwrite_existing, ec);
+                        }
+                        key = NormalizeAssetKey(copied, assetRoot);
+                    }
+                }
+                extractedImages.emplace(img, key);
+                return key;
+            }
+        }
+        return {};
+    };
+
+    std::vector<std::string> resultKeys;
+    resultKeys.reserve(orderedMaterials.size());
+
+    for (std::uint32_t slot = 0; slot < static_cast<std::uint32_t>(orderedMaterials.size()); ++slot)
+    {
+        const cgltf_material* mat = orderedMaterials[slot];
+        const SkinnedEmbeddedMaterial parsed = ParseEmbeddedMaterial(mat, slot, gltfDir);
+
+        MaterialAsset zealMat;
+        zealMat.name = parsed.name;
+        zealMat.shader = MaterialShader::StandardPBR;
+        zealMat.albedoColor = parsed.albedoColor;
+        zealMat.metallic = parsed.metallic;
+        zealMat.roughness = parsed.roughness;
+        zealMat.emissiveColor = parsed.emissiveColor;
+        zealMat.emissiveIntensity = parsed.emissiveIntensity;
+        zealMat.alphaCutoff = parsed.alphaCutoff;
+        zealMat.doubleSided = parsed.doubleSided;
+        if (parsed.transparent)
+        {
+            zealMat.queue = RenderQueue::Transparent;
+        }
+        else if (parsed.alphaCutout)
+        {
+            zealMat.queue = RenderQueue::AlphaCutout;
+        }
+        else
+        {
+            zealMat.queue = RenderQueue::Opaque;
+        }
+
+        if (mat != nullptr)
+        {
+            if (mat->has_pbr_metallic_roughness)
+            {
+                zealMat.albedoMap = extractTextureView(mat->pbr_metallic_roughness.base_color_texture, "Albedo");
+                zealMat.metallicRoughnessMap = extractTextureView(mat->pbr_metallic_roughness.metallic_roughness_texture, "MR");
+            }
+            zealMat.normalMap = extractTextureView(mat->normal_texture, "Normal");
+            zealMat.aoMap = extractTextureView(mat->occlusion_texture, "AO");
+            zealMat.emissiveMap = extractTextureView(mat->emissive_texture, "Emissive");
+        }
+
+        const std::string safeMatName = SanitizeFileStem(parsed.name, "Slot" + std::to_string(slot));
+        const std::filesystem::path matFile = outputMaterialDir / (modelStem + "_" + std::to_string(slot) + "_" + safeMatName + ".zealmat");
+        if (overwrite || !std::filesystem::exists(matFile, ec))
+        {
+            zealMat.Save(matFile);
+        }
+        resultKeys.push_back(NormalizeAssetKey(matFile, assetRoot));
+    }
+
+    return resultKeys;
 }
 
 void SampleClipPose(const SkeletonAsset& skeleton,

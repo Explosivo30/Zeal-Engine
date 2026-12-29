@@ -145,17 +145,66 @@ void Editor::MaterialsInspector(GameObject& object) {
         return;
     }
 
-    const GpuMesh* gpuMesh = assets.GetGpuMesh(object.mesh);
-    const std::size_t slotCount = (gpuMesh && !gpuMesh->MaterialNames().empty()) ? gpuMesh->MaterialNames().size() : 1;
+    const GpuMesh* gpuMesh = !object.mesh.empty() ? assets.GetGpuMesh(object.mesh) : nullptr;
+    const SkinnedModelAsset* skinnedAsset =
+        (object.skinnedMesh && !object.skinnedMesh->modelAsset.empty())
+            ? assets.GetSkinnedAsset(object.skinnedMesh->modelAsset)
+            : nullptr;
+
+    const std::vector<std::string>* slotNames = nullptr;
+    if (skinnedAsset && !skinnedAsset->materialNames.empty()) {
+        slotNames = &skinnedAsset->materialNames;
+    } else if (gpuMesh && !gpuMesh->MaterialNames().empty()) {
+        slotNames = &gpuMesh->MaterialNames();
+    }
+
+    const std::size_t slotCount = (slotNames && !slotNames->empty()) ? slotNames->size() : 1;
     if (object.materials.size() < slotCount) {
         object.materials.resize(slotCount);
+    }
+
+    if (skinnedAsset) {
+        if (RebelUI::Button(TR("Extract .zealmat Materials from glTF", "Extraer materiales .zealmat de glTF"),
+                            {ImGui::GetContentRegionAvail().x, 24.0f}, RebelUI::Kind::Primary)) {
+            try {
+                const std::string beforeJson = Scene::EncodeObjectJson(object);
+                const std::filesystem::path gltfFullPath = assets.Path(object.skinnedMesh->modelAsset);
+                const std::filesystem::path outMatDir =
+                    assets.Root() / "Assets" / "Materials" / gltfFullPath.stem();
+                const std::vector<std::string> extracted =
+                    ExtractGltfMaterials(gltfFullPath, outMatDir, assets.Root(), true);
+                if (!extracted.empty()) {
+                    assets.Scan();
+                    object.materials.resize(std::max(object.materials.size(), extracted.size()));
+                    for (std::size_t s = 0; s < extracted.size(); ++s) {
+                        assets.ReloadMaterial(extracted[s]);
+                        const std::string guid = assets.GuidFor(extracted[s]);
+                        object.materials[s] = guid.empty() ? extracted[s] : guid;
+                    }
+                    const std::string afterJson = Scene::EncodeObjectJson(object);
+                    if (afterJson != beforeJson) {
+                        std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                        deltas.push_back({object.id, beforeJson, afterJson});
+                        PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(
+                            "Extract glTF Materials", std::move(deltas), 0ULL));
+                        history.BreakMergeChain();
+                        SendObjectToCollab(object.id);
+                    }
+                    Log("Extracted " + std::to_string(extracted.size()) + " .zealmat material(s) from glTF.");
+                    Notify("glTF materials extracted", ToastKind::Success, 2.0f);
+                }
+            } catch (const std::exception& e) {
+                Log(e.what());
+            }
+        }
+        ImGui::Spacing();
     }
 
     const AssetFieldContext matCtx = MakeAssetFieldContext();
     for (std::size_t slot = 0; slot < slotCount; ++slot) {
         ImGui::PushID(static_cast<int>(slot));
-        const std::string slotLabel = (gpuMesh && slot < gpuMesh->MaterialNames().size())
-            ? ("Slot " + std::to_string(slot) + ": " + gpuMesh->MaterialNames()[slot])
+        const std::string slotLabel = (slotNames && slot < slotNames->size())
+            ? ("Slot " + std::to_string(slot) + ": " + (*slotNames)[slot])
             : ("Slot " + std::to_string(slot));
         ImGui::TextDisabled("%s", slotLabel.c_str());
 
@@ -174,9 +223,28 @@ void Editor::MaterialsInspector(GameObject& object) {
             try {
                 MaterialAsset fresh;
                 fresh.name = baseName;
-                fresh.albedoColor = object.color;
-                fresh.albedoMap = object.texture;
-                fresh.doubleSided = object.doubleSided;
+                if (skinnedAsset && slot < skinnedAsset->embeddedMaterials.size()) {
+                    const SkinnedEmbeddedMaterial& emb = skinnedAsset->embeddedMaterials[slot];
+                    fresh.name = emb.name.empty() ? baseName : emb.name;
+                    fresh.albedoColor = emb.albedoColor;
+                    fresh.metallic = emb.metallic;
+                    fresh.roughness = emb.roughness;
+                    fresh.emissiveColor = emb.emissiveColor;
+                    fresh.emissiveIntensity = emb.emissiveIntensity;
+                    fresh.alphaCutoff = emb.alphaCutoff;
+                    fresh.doubleSided = emb.doubleSided;
+                    if (emb.transparent) fresh.queue = RenderQueue::Transparent;
+                    else if (emb.alphaCutout) fresh.queue = RenderQueue::AlphaCutout;
+                    fresh.albedoMap = emb.albedoTextureUri;
+                    fresh.normalMap = emb.normalTextureUri;
+                    fresh.metallicRoughnessMap = emb.metallicRoughnessTextureUri;
+                    fresh.aoMap = emb.occlusionTextureUri;
+                    fresh.emissiveMap = emb.emissiveTextureUri;
+                } else {
+                    fresh.albedoColor = object.skinnedMesh ? object.skinnedMesh->color : object.color;
+                    fresh.albedoMap = object.skinnedMesh ? object.skinnedMesh->texture : object.texture;
+                    fresh.doubleSided = object.doubleSided;
+                }
                 fresh.Save(assets.Root() / relPath);
                 assets.Scan();
                 const std::string guid = assets.GuidFor(relPath);

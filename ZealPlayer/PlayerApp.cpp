@@ -269,6 +269,7 @@ void PlayerApp::SetupActiveScene() {
 
     physicsAccumulator = 0.0f;
     physicsWorld.SetAssetManager(assets.get());
+    physicsWorld.BindScene(&scene);
     physicsWorld.BuildFromScene(scene, assets->Root());
     Physics::SetActiveWorld(&physicsWorld);
     destructionWorld.Clear(assets.get());
@@ -279,6 +280,9 @@ void PlayerApp::SetupActiveScene() {
     clothWorld.Clear(assets.get());
     clothWorld.PrepareScene(scene, *assets);
     Cloth::Bind(&clothWorld);
+
+    cameraRigWorld.PrepareScene(scene);
+    CameraRig::Bind(&cameraRigWorld);
 
     for (const GameObject& object : scene.objects) {
         if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
@@ -401,6 +405,8 @@ void PlayerApp::TearDownRuntimeBindings() {
     destructionWorld.Clear(assets.get());
     Cloth::Unbind();
     clothWorld.Clear(assets.get());
+    CameraRig::Unbind();
+    cameraRigWorld.Clear();
     audioEngine.StopAll();
     audioEngine.Shutdown();
     GameUI::Unbind();
@@ -641,15 +647,27 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
                 const GameSettings& gs = SaveSystem::ActiveSettings();
                 const float sensitivity = std::clamp(gs.mouseSensitivity, ZealConstants::Settings::MinMouseSensitivity, ZealConstants::Settings::MaxMouseSensitivity);
                 const float ySign = gs.invertY ? 1.0f : -1.0f;
-                camera.yaw += static_cast<float>(mx - lastMouseX) * sensitivity;
-                camera.pitch = std::clamp(
-                    camera.pitch + static_cast<float>(my - lastMouseY) * sensitivity * ySign, -ZealConstants::Camera::PitchLimitDegrees, ZealConstants::Camera::PitchLimitDegrees);
+                const float dx = static_cast<float>(mx - lastMouseX);
+                const float dy = static_cast<float>(my - lastMouseY);
+                pendingCameraRigInput.lookDelta = { dx, dy };
+                pendingCameraRigInput.inputActive = true;
+                if (!cameraRigWorld.HasActiveCamera(scene)) {
+                    camera.yaw += dx * sensitivity;
+                    camera.pitch = std::clamp(
+                        camera.pitch + dy * sensitivity * ySign, -ZealConstants::Camera::PitchLimitDegrees, ZealConstants::Camera::PitchLimitDegrees);
+                }
+            } else {
+                pendingCameraRigInput = {};
             }
             lastMouseX = mx;
             lastMouseY = my;
             rawMouseReady = true;
 
             const InputSample& cur = scriptInput.Current();
+            if (cur.hasGamepad && glm::length(glm::vec2(cur.rightStick.x, cur.rightStick.y)) > 0.05f) {
+                pendingCameraRigInput.lookDelta += glm::vec2(cur.rightStick.x, -cur.rightStick.y) * (dt * 600.0f);
+                pendingCameraRigInput.inputActive = true;
+            }
             glm::vec2 move(0.0f);
             if (scriptInput.IsActionHeld(cur, "MoveForward")) move.y += 1.0f;
             if (scriptInput.IsActionHeld(cur, "MoveBackward")) move.y -= 1.0f;
@@ -673,6 +691,16 @@ void PlayerApp::UpdateInputAndCamera(float dt, int fbWidth, int fbHeight) {
         }
     } else {
         rawMouseReady = false;
+        const InputSample& cur = scriptInput.Current();
+        pendingCameraRigInput = {};
+        if (scriptCursorLocked) {
+            pendingCameraRigInput.lookDelta = { cur.mouseDelta.x, cur.mouseDelta.y };
+            pendingCameraRigInput.inputActive = true;
+        }
+        if (cur.hasGamepad && glm::length(glm::vec2(cur.rightStick.x, cur.rightStick.y)) > 0.05f) {
+            pendingCameraRigInput.lookDelta += glm::vec2(cur.rightStick.x, -cur.rightStick.y) * (dt * 600.0f);
+            pendingCameraRigInput.inputActive = true;
+        }
     }
 }
 
@@ -828,10 +856,14 @@ void PlayerApp::TickSimulation(float dt) {
 
     Animator::StepScene(scene, *assets, animators, skinPalettes, &scriptRunner);
 
+    const bool vcamActive = cameraRigWorld.HasActiveCamera(scene);
     if (playerController) {
         playerController->Update(dt, playerInput);
         playerInput.jumpPressed = false;
-        camera.position = playerController->Eye();
+        if (!vcamActive) {
+            camera.position = playerController->Eye();
+            camera.roll = 0.0f;
+        }
         if (const GameObject* camObj = scene.Find(activeCameraId)) {
             const glm::mat4 current = scene.WorldMatrix(camObj->id);
             Transform world;
@@ -841,20 +873,50 @@ void PlayerApp::TickSimulation(float dt) {
                            glm::length(glm::vec3(current[2]))};
             scene.SetWorldMatrix(camObj->id, world.Matrix());
         }
-    } else if (const GameObject* camObj = scene.Find(activeCameraId)) {
-        // Sync render camera from the active scene Camera GameObject (e.g. driven by gameplay scripts).
-        const glm::mat4 world = scene.WorldMatrix(camObj->id);
-        camera.position = glm::vec3(world[3]);
-        const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
-        if (glm::length(forward) > 1e-4f) {
-            camera.LookAt(camera.position + glm::normalize(forward));
+    }
+
+    const float aspect = (renderer && renderer->Height() > 0)
+        ? (static_cast<float>(renderer->Width()) / static_cast<float>(renderer->Height()))
+        : (16.0f / 9.0f);
+    if (cameraRigWorld.Step(scene, &physicsWorld, Time::UnscaledDeltaTime(), pendingCameraRigInput, aspect)) {
+        const CameraPose& pose = cameraRigWorld.OutputPose();
+        camera.SetFromPose(pose.position, pose.orientation);
+        camera.fov = pose.fov;
+        camera.nearPlane = pose.nearPlane;
+        camera.farPlane = pose.farPlane;
+        camera.focusDistance = pose.focusDistance;
+        camera.aperture = pose.aperture;
+        if (!playerController && activeCameraId != 0) {
+            if (GameObject* camObj = scene.Find(activeCameraId)) {
+                const glm::mat4 rotMat = glm::mat4_cast(pose.orientation);
+                glm::mat4 worldMat = rotMat;
+                worldMat[3] = glm::vec4(pose.position, 1.0f);
+                scene.SetWorldMatrix(camObj->id, worldMat);
+                if (camObj->camera) {
+                    camObj->camera->fov = pose.fov;
+                    camObj->camera->nearPlane = pose.nearPlane;
+                    camObj->camera->farPlane = pose.farPlane;
+                }
+            }
         }
-        if (camObj->camera) {
-            camera.fov = camObj->camera->fov;
-            camera.nearPlane = camObj->camera->nearPlane;
-            camera.farPlane = camObj->camera->farPlane;
+    } else if (!playerController) {
+        if (const GameObject* camObj = scene.Find(activeCameraId)) {
+            // Sync render camera from the active scene Camera GameObject (e.g. driven by gameplay scripts).
+            const glm::mat4 world = scene.WorldMatrix(camObj->id);
+            camera.position = glm::vec3(world[3]);
+            camera.roll = 0.0f;
+            const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+            if (glm::length(forward) > 1e-4f) {
+                camera.LookAt(camera.position + glm::normalize(forward));
+            }
+            if (camObj->camera) {
+                camera.fov = camObj->camera->fov;
+                camera.nearPlane = camObj->camera->nearPlane;
+                camera.farPlane = camObj->camera->farPlane;
+            }
         }
     }
+    pendingCameraRigInput = {};
 
     UpdateParticles(dt);
     audioEngine.SyncScene(scene, *assets, false);

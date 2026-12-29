@@ -421,8 +421,24 @@ void CollectSceneColliders(const Scene& scene,
     {
         if (obj.id == selfObjectId || !scene.IsVisible(obj.id)) continue;
 
-        // Include PlayerComponent capsule automatically so cloth drapes around the FPS player
-        if (obj.player && obj.player->enabled)
+        // Include CharacterControllerComponent or PlayerComponent capsule automatically so cloth drapes around characters
+        if (obj.characterController && obj.characterController->enabled)
+        {
+            const glm::mat4 wMat = scene.WorldMatrix(obj.id);
+            const glm::vec3 feet = glm::vec3(wMat * glm::vec4(obj.characterController->center, 1.0f));
+            const float r = std::max(0.05f, obj.characterController->radius);
+            const float h = std::max(r * 2.0f + 0.02f, obj.characterController->height);
+            const float padR = r + safeOffset;
+            const glm::vec3 pA = feet + glm::vec3(0.0f, r, 0.0f);
+            const glm::vec3 pB = feet + glm::vec3(0.0f, h - r, 0.0f);
+            const glm::vec3 cMin = glm::min(pA, pB) - glm::vec3(padR);
+            const glm::vec3 cMax = glm::max(pA, pB) + glm::vec3(padR);
+            if (AabbOverlap(clothWorldMin, clothWorldMax, cMin, cMax))
+            {
+                capsules.push_back({ pA, pB, padR });
+            }
+        }
+        else if (obj.player && obj.player->enabled)
         {
             const glm::vec3 feet(scene.WorldMatrix(obj.id)[3]);
             const float r = std::max(0.05f, obj.player->radius);

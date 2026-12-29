@@ -9,6 +9,10 @@
 // Declares built-in engine component fields once via FieldVisual for UI, multi-edit, copy/paste, and undo
 ENGINE_API void ReflectComponent(FieldVisual& fields, LightComponent& light);
 ENGINE_API void ReflectComponent(FieldVisual& fields, CameraComponent& camera);
+ENGINE_API void ReflectComponent(FieldVisual& fields, CameraBrainComponent& brain);
+ENGINE_API void ReflectComponent(FieldVisual& fields, VirtualCameraComponent& vcam);
+ENGINE_API void ReflectComponent(FieldVisual& fields, CameraTargetGroupComponent& group);
+ENGINE_API void ReflectComponent(FieldVisual& fields, CameraDollyTrackComponent& track);
 ENGINE_API void ReflectComponent(FieldVisual& fields, DecalComponent& decal);
 ENGINE_API void ReflectComponent(FieldVisual& fields, RigidBodyComponent& rb);
 ENGINE_API void ReflectComponent(FieldVisual& fields, JointComponent& joint);
@@ -16,6 +20,7 @@ ENGINE_API void ReflectComponent(FieldVisual& fields, DestructibleComponent& des
 ENGINE_API void ReflectComponent(FieldVisual& fields, ClothComponent& cloth);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ColliderComponent& collider);
 ENGINE_API void ReflectComponent(FieldVisual& fields, ParticleSystemComponent& ps);
+ENGINE_API void ReflectComponent(FieldVisual& fields, CharacterControllerComponent& cc);
 ENGINE_API void ReflectComponent(FieldVisual& fields, PlayerComponent& player);
 ENGINE_API void ReflectComponent(FieldVisual& fields, SkinnedMeshRendererComponent& skinned);
 ENGINE_API void ReflectComponent(FieldVisual& fields, LightProbeGroupComponent& lp);

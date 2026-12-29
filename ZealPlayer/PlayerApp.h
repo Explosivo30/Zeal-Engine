@@ -10,6 +10,7 @@
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
 #include "../EngineRuntimeZeal/Particles.h"
 #include "../EngineRuntimeZeal/Cloth.h"
+#include "../EngineRuntimeZeal/VirtualCamera.h"
 #include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/PlatformServices.h"
@@ -110,6 +111,8 @@ private:
     PhysicsWorld physicsWorld;
     DestructionWorld destructionWorld;
     ClothWorld clothWorld;
+    CameraRigWorld cameraRigWorld;
+    CameraRigInput pendingCameraRigInput{};
     AudioEngine audioEngine;
     NavMeshWorld navMeshWorld;
     UISystem uiSystem;

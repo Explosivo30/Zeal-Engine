@@ -311,6 +311,30 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.characterController)
+    {
+        const CharacterControllerComponent& cc = *o.characterController;
+        data["characterController"] = {
+            { "enabled", cc.enabled },
+            { "radius", cc.radius },
+            { "height", cc.height },
+            { "minHeight", cc.minHeight },
+            { "slopeLimit", cc.slopeLimit },
+            { "stepOffset", cc.stepOffset },
+            { "stickToFloorDistance", cc.stickToFloorDistance },
+            { "skinWidth", cc.skinWidth },
+            { "mass", cc.mass },
+            { "maxPushStrength", cc.maxPushStrength },
+            { "gravityScale", cc.gravityScale },
+            { "useGravity", cc.useGravity },
+            { "enableInnerBody", cc.enableInnerBody },
+            { "enhancedInternalEdgeRemoval", cc.enhancedInternalEdgeRemoval },
+            { "center", Vec(cc.center) },
+            { "layer", cc.layer },
+            { "layerMask", cc.layerMask }
+        };
+    }
+
     if (o.player)
     {
         const PlayerComponent& p = *o.player;
@@ -456,15 +480,156 @@ Json Encode(const GameObject& o)
         };
     }
 
+    if (o.cameraBrain)
+    {
+        const CameraBrainComponent& br = *o.cameraBrain;
+        Json overrides = Json::array();
+        for (const CameraBlendOverride& ov : br.customBlends)
+        {
+            overrides.push_back({
+                { "fromName", ov.fromName },
+                { "toName", ov.toName },
+                { "style", static_cast<int>(ov.blend.style) },
+                { "duration", ov.blend.duration }
+            });
+        }
+        data["cameraBrain"] = {
+            { "enabled", br.enabled },
+            { "defaultBlendStyle", static_cast<int>(br.defaultBlend.style) },
+            { "defaultBlendDuration", br.defaultBlend.duration },
+            { "ignoreTimeScale", br.ignoreTimeScale },
+            { "customBlends", std::move(overrides) }
+        };
+    }
+
+    if (o.virtualCamera)
+    {
+        const VirtualCameraComponent& vc = *o.virtualCamera;
+        data["virtualCamera"] = {
+            { "enabled", vc.enabled },
+            { "priority", vc.priority },
+            { "followTargetId", vc.followTargetId },
+            { "lookAtTargetId", vc.lookAtTargetId },
+            { "timeChannel", vc.timeChannel },
+            { "fov", vc.fov },
+            { "usePhysicalLens", vc.usePhysicalLens },
+            { "focalLengthMm", vc.focalLengthMm },
+            { "sensorHeightMm", vc.sensorHeightMm },
+            { "nearPlane", vc.nearPlane },
+            { "farPlane", vc.farPlane },
+            { "dutchRoll", vc.dutchRoll },
+            { "focusDistance", vc.focusDistance },
+            { "aperture", vc.aperture },
+            { "bodyMode", static_cast<int>(vc.bodyMode) },
+            { "bindingMode", static_cast<int>(vc.bindingMode) },
+            { "followOffset", Vec(vc.followOffset) },
+            { "followDamping", Vec(vc.followDamping) },
+            { "cameraDistance", vc.cameraDistance },
+            { "useInputAxis", vc.useInputAxis },
+            { "orbitalRadius", vc.orbitalRadius },
+            { "orbitalYaw", vc.orbitalYaw },
+            { "orbitalPitch", vc.orbitalPitch },
+            { "minPitch", vc.minPitch },
+            { "maxPitch", vc.maxPitch },
+            { "yawSpeed", vc.yawSpeed },
+            { "pitchSpeed", vc.pitchSpeed },
+            { "invertY", vc.invertY },
+            { "recenterToTargetHeading", vc.recenterToTargetHeading },
+            { "recenterWaitTime", vc.recenterWaitTime },
+            { "recenterTime", vc.recenterTime },
+            { "dollyTrackId", vc.dollyTrackId },
+            { "pathPosition", vc.pathPosition },
+            { "autoDolly", vc.autoDolly },
+            { "autoDollyOffset", vc.autoDollyOffset },
+            { "aimMode", static_cast<int>(vc.aimMode) },
+            { "trackedObjectOffset", Vec(vc.trackedObjectOffset) },
+            { "horizontalDamping", vc.horizontalDamping },
+            { "verticalDamping", vc.verticalDamping },
+            { "screenX", vc.screenX },
+            { "screenY", vc.screenY },
+            { "deadZoneWidth", vc.deadZoneWidth },
+            { "deadZoneHeight", vc.deadZoneHeight },
+            { "softZoneWidth", vc.softZoneWidth },
+            { "softZoneHeight", vc.softZoneHeight },
+            { "lookaheadTime", vc.lookaheadTime },
+            { "lookaheadSmoothing", vc.lookaheadSmoothing },
+            { "lookaheadIgnoreY", vc.lookaheadIgnoreY },
+            { "lockOnTargetId", vc.lockOnTargetId },
+            { "lockOnBlendWeight", vc.lockOnBlendWeight },
+            { "lockOnShoulderOffset", Vec(vc.lockOnShoulderOffset) },
+            { "lockOnMaxDistance", vc.lockOnMaxDistance },
+            { "lockOnDamping", vc.lockOnDamping },
+            { "autoFrameTargetGroup", vc.autoFrameTargetGroup },
+            { "groupFramingSize", vc.groupFramingSize },
+            { "groupMinFov", vc.groupMinFov },
+            { "groupMaxFov", vc.groupMaxFov },
+            { "groupMinDistance", vc.groupMinDistance },
+            { "groupMaxDistance", vc.groupMaxDistance },
+            { "avoidObstacles", vc.avoidObstacles },
+            { "collisionRadius", vc.collisionRadius },
+            { "collisionBuffer", vc.collisionBuffer },
+            { "minCollisionDistance", vc.minCollisionDistance },
+            { "collisionDampingIn", vc.collisionDampingIn },
+            { "collisionDampingOut", vc.collisionDampingOut },
+            { "collisionLayerMask", vc.collisionLayerMask },
+            { "dynamicFovEnabled", vc.dynamicFovEnabled },
+            { "dynamicFovMaxAdd", vc.dynamicFovMaxAdd },
+            { "dynamicFovReferenceSpeed", vc.dynamicFovReferenceSpeed },
+            { "dynamicFovDamping", vc.dynamicFovDamping },
+            { "noisePreset", static_cast<int>(vc.noisePreset) },
+            { "noiseAmplitude", vc.noiseAmplitude },
+            { "noiseFrequency", vc.noiseFrequency },
+            { "receiveImpulses", vc.receiveImpulses }
+        };
+    }
+
+    if (o.cameraTargetGroup)
+    {
+        const CameraTargetGroupComponent& tg = *o.cameraTargetGroup;
+        Json membersArr = Json::array();
+        for (const CameraTargetGroupMember& m : tg.members)
+        {
+            membersArr.push_back({
+                { "targetId", m.targetId },
+                { "weight", m.weight },
+                { "radius", m.radius }
+            });
+        }
+        data["cameraTargetGroup"] = {
+            { "enabled", tg.enabled },
+            { "members", std::move(membersArr) }
+        };
+    }
+
+    if (o.cameraDollyTrack)
+    {
+        const CameraDollyTrackComponent& dt = *o.cameraDollyTrack;
+        Json pts = Json::array();
+        for (const glm::vec3& p : dt.waypoints)
+        {
+            pts.push_back(Vec(p));
+        }
+        data["cameraDollyTrack"] = {
+            { "enabled", dt.enabled },
+            { "looped", dt.looped },
+            { "waypoints", std::move(pts) }
+        };
+    }
+
     if (o.skinnedMesh)
     {
         const SkinnedMeshRendererComponent& sm = *o.skinnedMesh;
-        data["skinnedMesh"] = {
+        Json smJson = {
             { "enabled", sm.enabled },
             { "modelAsset", sm.modelAsset },
             { "texture", sm.texture },
             { "color", { sm.color.r, sm.color.g, sm.color.b, sm.color.a } }
         };
+        if (!sm.materials.empty())
+        {
+            smJson["materials"] = sm.materials;
+        }
+        data["skinnedMesh"] = std::move(smJson);
     }
 
     if (o.animator)
@@ -837,6 +1002,37 @@ GameObject Decode(const Json& j)
         o.collider = c;
     }
 
+    if (j.contains("characterController"))
+    {
+        const Json& d = j.at("characterController");
+        CharacterControllerComponent cc;
+        cc.enabled = d.value("enabled", true);
+        cc.radius = Number(d, "radius", cc.radius, 0.05f, 5.0f);
+        const float minCapH = 2.0f * cc.radius + 0.02f;
+        cc.height = Number(d, "height", cc.height, minCapH, 20.0f);
+        cc.minHeight = Number(d, "minHeight", cc.minHeight, minCapH, cc.height);
+        cc.slopeLimit = Number(d, "slopeLimit", cc.slopeLimit, 1.0f, 89.0f);
+        cc.stepOffset = Number(d, "stepOffset", cc.stepOffset, 0.0f, 5.0f);
+        cc.stickToFloorDistance = Number(d, "stickToFloorDistance", cc.stickToFloorDistance, 0.0f, 5.0f);
+        cc.skinWidth = Number(d, "skinWidth", cc.skinWidth, 0.002f, 0.25f);
+        cc.mass = Number(d, "mass", cc.mass, 1.0f, 10000.0f);
+        cc.maxPushStrength = Number(d, "maxPushStrength", cc.maxPushStrength, 0.0f, 100000.0f);
+        cc.gravityScale = Number(d, "gravityScale", cc.gravityScale, -10.0f, 10.0f);
+        cc.useGravity = d.value("useGravity", true);
+        cc.enableInnerBody = d.value("enableInnerBody", true);
+        cc.enhancedInternalEdgeRemoval = d.value("enhancedInternalEdgeRemoval", true);
+        if (d.contains("center") && d.at("center").is_array() && d.at("center").size() == 3)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                cc.center[i] = std::clamp(d.at("center").at(i).get<float>(), -100.0f, 100.0f);
+            }
+        }
+        cc.layer = std::min<std::uint32_t>(d.value("layer", 0u), 31u);
+        cc.layerMask = d.value("layerMask", 0xFFFFFFFFu);
+        o.characterController = cc;
+    }
+
     if (j.contains("player"))
     {
         const Json& d = j.at("player");
@@ -988,6 +1184,149 @@ GameObject Decode(const Json& j)
         o.cloth = cl;
     }
 
+    if (j.contains("cameraBrain") && j.at("cameraBrain").is_object())
+    {
+        const Json& d = j.at("cameraBrain");
+        CameraBrainComponent br;
+        br.enabled = d.value("enabled", true);
+        br.defaultBlend.style = static_cast<CameraBlendStyle>(std::clamp(d.value("defaultBlendStyle", 1), 0, 6));
+        br.defaultBlend.duration = Number(d, "defaultBlendDuration", br.defaultBlend.duration, 0.0f, 30.0f);
+        br.ignoreTimeScale = d.value("ignoreTimeScale", true);
+        if (d.contains("customBlends") && d.at("customBlends").is_array())
+        {
+            for (const Json& ovj : d.at("customBlends"))
+            {
+                if (!ovj.is_object()) continue;
+                CameraBlendOverride ov;
+                ov.fromName = ovj.value("fromName", std::string());
+                ov.toName = ovj.value("toName", std::string());
+                ov.blend.style = static_cast<CameraBlendStyle>(std::clamp(ovj.value("style", 1), 0, 6));
+                ov.blend.duration = Number(ovj, "duration", ov.blend.duration, 0.0f, 30.0f);
+                br.customBlends.push_back(std::move(ov));
+            }
+        }
+        o.cameraBrain = std::move(br);
+    }
+
+    if (j.contains("virtualCamera") && j.at("virtualCamera").is_object())
+    {
+        const Json& d = j.at("virtualCamera");
+        VirtualCameraComponent vc;
+        vc.enabled = d.value("enabled", true);
+        vc.priority = std::clamp(d.value("priority", 10), -10000, 10000);
+        vc.followTargetId = d.value("followTargetId", 0u);
+        vc.lookAtTargetId = d.value("lookAtTargetId", 0u);
+        vc.timeChannel = d.value("timeChannel", TimeChannels::World);
+        vc.fov = Number(d, "fov", vc.fov, ZealConstants::Camera::MinFov, ZealConstants::Camera::MaxFov);
+        vc.usePhysicalLens = d.value("usePhysicalLens", false);
+        vc.focalLengthMm = Number(d, "focalLengthMm", vc.focalLengthMm, 4.0f, 600.0f);
+        vc.sensorHeightMm = Number(d, "sensorHeightMm", vc.sensorHeightMm, 4.0f, 100.0f);
+        vc.nearPlane = Number(d, "nearPlane", vc.nearPlane, 0.001f, 100.0f);
+        vc.farPlane = Number(d, "farPlane", vc.farPlane, std::max(vc.nearPlane + 0.1f, 1.0f), 100000.0f);
+        vc.dutchRoll = Number(d, "dutchRoll", vc.dutchRoll, -180.0f, 180.0f);
+        vc.focusDistance = Number(d, "focusDistance", vc.focusDistance, 0.05f, 10000.0f);
+        vc.aperture = Number(d, "aperture", vc.aperture, 0.5f, 64.0f);
+        vc.bodyMode = static_cast<CameraBodyMode>(std::clamp(d.value("bodyMode", 2), 0, 5));
+        vc.bindingMode = static_cast<CameraBindingMode>(std::clamp(d.value("bindingMode", 3), 0, 3));
+        if (d.contains("followOffset")) vc.followOffset = ReadVec(d.at("followOffset"));
+        if (d.contains("followDamping")) vc.followDamping = glm::clamp(ReadVec(d.at("followDamping")), glm::vec3(0.0f), glm::vec3(20.0f));
+        vc.cameraDistance = Number(d, "cameraDistance", vc.cameraDistance, 0.1f, 200.0f);
+        vc.useInputAxis = d.value("useInputAxis", true);
+        vc.orbitalRadius = Number(d, "orbitalRadius", vc.orbitalRadius, 0.2f, 200.0f);
+        vc.orbitalYaw = Number(d, "orbitalYaw", vc.orbitalYaw, -3600.0f, 3600.0f);
+        vc.orbitalPitch = Number(d, "orbitalPitch", vc.orbitalPitch, -89.0f, 89.0f);
+        vc.minPitch = Number(d, "minPitch", vc.minPitch, -89.0f, 89.0f);
+        vc.maxPitch = Number(d, "maxPitch", vc.maxPitch, -89.0f, 89.0f);
+        if (vc.minPitch > vc.maxPitch) std::swap(vc.minPitch, vc.maxPitch);
+        vc.yawSpeed = Number(d, "yawSpeed", vc.yawSpeed, 0.001f, 20.0f);
+        vc.pitchSpeed = Number(d, "pitchSpeed", vc.pitchSpeed, 0.001f, 20.0f);
+        vc.invertY = d.value("invertY", false);
+        vc.recenterToTargetHeading = d.value("recenterToTargetHeading", false);
+        vc.recenterWaitTime = Number(d, "recenterWaitTime", vc.recenterWaitTime, 0.0f, 30.0f);
+        vc.recenterTime = Number(d, "recenterTime", vc.recenterTime, 0.05f, 30.0f);
+        vc.dollyTrackId = d.value("dollyTrackId", 0u);
+        vc.pathPosition = Number(d, "pathPosition", vc.pathPosition, 0.0f, 1.0f);
+        vc.autoDolly = d.value("autoDolly", false);
+        vc.autoDollyOffset = Number(d, "autoDollyOffset", vc.autoDollyOffset, -1.0f, 1.0f);
+        vc.aimMode = static_cast<CameraAimMode>(std::clamp(d.value("aimMode", 2), 0, 4));
+        if (d.contains("trackedObjectOffset")) vc.trackedObjectOffset = ReadVec(d.at("trackedObjectOffset"));
+        vc.horizontalDamping = Number(d, "horizontalDamping", vc.horizontalDamping, 0.0f, 20.0f);
+        vc.verticalDamping = Number(d, "verticalDamping", vc.verticalDamping, 0.0f, 20.0f);
+        vc.screenX = Number(d, "screenX", vc.screenX, 0.05f, 0.95f);
+        vc.screenY = Number(d, "screenY", vc.screenY, 0.05f, 0.95f);
+        vc.deadZoneWidth = Number(d, "deadZoneWidth", vc.deadZoneWidth, 0.0f, 1.0f);
+        vc.deadZoneHeight = Number(d, "deadZoneHeight", vc.deadZoneHeight, 0.0f, 1.0f);
+        vc.softZoneWidth = Number(d, "softZoneWidth", vc.softZoneWidth, 0.05f, 1.0f);
+        vc.softZoneHeight = Number(d, "softZoneHeight", vc.softZoneHeight, 0.05f, 1.0f);
+        vc.lookaheadTime = Number(d, "lookaheadTime", vc.lookaheadTime, 0.0f, 2.0f);
+        vc.lookaheadSmoothing = Number(d, "lookaheadSmoothing", vc.lookaheadSmoothing, 0.1f, 30.0f);
+        vc.lookaheadIgnoreY = d.value("lookaheadIgnoreY", true);
+        vc.lockOnTargetId = d.value("lockOnTargetId", 0u);
+        vc.lockOnBlendWeight = Number(d, "lockOnBlendWeight", vc.lockOnBlendWeight, 0.0f, 1.0f);
+        if (d.contains("lockOnShoulderOffset")) vc.lockOnShoulderOffset = ReadVec(d.at("lockOnShoulderOffset"));
+        vc.lockOnMaxDistance = Number(d, "lockOnMaxDistance", vc.lockOnMaxDistance, 1.0f, 500.0f);
+        vc.lockOnDamping = Number(d, "lockOnDamping", vc.lockOnDamping, 0.0f, 10.0f);
+        vc.autoFrameTargetGroup = d.value("autoFrameTargetGroup", true);
+        vc.groupFramingSize = Number(d, "groupFramingSize", vc.groupFramingSize, 0.1f, 0.98f);
+        vc.groupMinFov = Number(d, "groupMinFov", vc.groupMinFov, 10.0f, 140.0f);
+        vc.groupMaxFov = Number(d, "groupMaxFov", vc.groupMaxFov, vc.groupMinFov, 150.0f);
+        vc.groupMinDistance = Number(d, "groupMinDistance", vc.groupMinDistance, 0.5f, 200.0f);
+        vc.groupMaxDistance = Number(d, "groupMaxDistance", vc.groupMaxDistance, vc.groupMinDistance, 500.0f);
+        vc.avoidObstacles = d.value("avoidObstacles", true);
+        vc.collisionRadius = Number(d, "collisionRadius", vc.collisionRadius, 0.05f, 2.0f);
+        vc.collisionBuffer = Number(d, "collisionBuffer", vc.collisionBuffer, 0.0f, 2.0f);
+        vc.minCollisionDistance = Number(d, "minCollisionDistance", vc.minCollisionDistance, 0.1f, 20.0f);
+        vc.collisionDampingIn = Number(d, "collisionDampingIn", vc.collisionDampingIn, 0.0f, 5.0f);
+        vc.collisionDampingOut = Number(d, "collisionDampingOut", vc.collisionDampingOut, 0.0f, 5.0f);
+        vc.collisionLayerMask = d.value("collisionLayerMask", 0xFFFFFFFFu);
+        vc.dynamicFovEnabled = d.value("dynamicFovEnabled", false);
+        vc.dynamicFovMaxAdd = Number(d, "dynamicFovMaxAdd", vc.dynamicFovMaxAdd, -40.0f, 60.0f);
+        vc.dynamicFovReferenceSpeed = Number(d, "dynamicFovReferenceSpeed", vc.dynamicFovReferenceSpeed, 0.5f, 200.0f);
+        vc.dynamicFovDamping = Number(d, "dynamicFovDamping", vc.dynamicFovDamping, 0.01f, 10.0f);
+        vc.noisePreset = static_cast<CameraNoisePreset>(std::clamp(d.value("noisePreset", 0), 0, 4));
+        vc.noiseAmplitude = Number(d, "noiseAmplitude", vc.noiseAmplitude, 0.0f, 10.0f);
+        vc.noiseFrequency = Number(d, "noiseFrequency", vc.noiseFrequency, 0.05f, 10.0f);
+        vc.receiveImpulses = d.value("receiveImpulses", true);
+        o.virtualCamera = vc;
+    }
+
+    if (j.contains("cameraTargetGroup") && j.at("cameraTargetGroup").is_object())
+    {
+        const Json& d = j.at("cameraTargetGroup");
+        CameraTargetGroupComponent tg;
+        tg.enabled = d.value("enabled", true);
+        if (d.contains("members") && d.at("members").is_array())
+        {
+            for (const Json& mj : d.at("members"))
+            {
+                if (!mj.is_object()) continue;
+                CameraTargetGroupMember m;
+                m.targetId = mj.value("targetId", 0u);
+                m.weight = Number(mj, "weight", 1.0f, 0.0f, 100.0f);
+                m.radius = Number(mj, "radius", 0.5f, 0.0f, 100.0f);
+                tg.members.push_back(m);
+            }
+        }
+        o.cameraTargetGroup = std::move(tg);
+    }
+
+    if (j.contains("cameraDollyTrack") && j.at("cameraDollyTrack").is_object())
+    {
+        const Json& d = j.at("cameraDollyTrack");
+        CameraDollyTrackComponent dt;
+        dt.enabled = d.value("enabled", true);
+        dt.looped = d.value("looped", false);
+        dt.waypoints.clear();
+        if (d.contains("waypoints") && d.at("waypoints").is_array())
+        {
+            for (const Json& pt : d.at("waypoints"))
+            {
+                dt.waypoints.push_back(ReadVec(pt));
+            }
+        }
+        o.cameraDollyTrack = std::move(dt);
+    }
+
     if (j.contains("skinnedMesh"))
     {
         const Json& d = j.at("skinnedMesh");
@@ -1000,6 +1339,13 @@ GameObject Decode(const Json& j)
             for (int i = 0; i < 4; ++i)
             {
                 sm.color[i] = std::clamp(d.at("color").at(i).get<float>(), 0.0f, 1.0f);
+            }
+        }
+        if (d.contains("materials") && d.at("materials").is_array())
+        {
+            for (const Json& m : d.at("materials"))
+            {
+                sm.materials.push_back(m.is_string() ? m.get<std::string>() : std::string());
             }
         }
         o.skinnedMesh = sm;

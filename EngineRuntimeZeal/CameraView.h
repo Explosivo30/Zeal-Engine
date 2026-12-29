@@ -3,6 +3,7 @@
 #include "ZealConstants.h"
 #include <glm.hpp>
 #include <gtc/matrix_transform.hpp>
+#include <gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -67,12 +68,19 @@ struct CameraView
         float nearP,
         float farP,
         const glm::vec2& viewport = { 1.0f, 1.0f },
-        const glm::mat4& prevVP = glm::mat4(1.0f))
+        const glm::mat4& prevVP = glm::mat4(1.0f),
+        const glm::vec3& upVec = { 0.0f, 1.0f, 0.0f })
     {
         CameraView cam;
         cam.position = pos;
         cam.forward = glm::length(fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec3(0.0f, 0.0f, -1.0f);
-        cam.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        glm::vec3 safeUp = glm::length(upVec) > 1e-6f ? glm::normalize(upVec) : glm::vec3(0.0f, 1.0f, 0.0f);
+        if (std::fabs(glm::dot(cam.forward, safeUp)) > 0.9995f)
+        {
+            safeUp = std::fabs(cam.forward.y) > 0.95f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+        const glm::vec3 right = glm::normalize(glm::cross(cam.forward, safeUp));
+        cam.up = glm::normalize(glm::cross(right, cam.forward));
         cam.fovDegrees = fovDeg;
         cam.nearPlane = nearP;
         cam.farPlane = farP;
@@ -82,6 +90,26 @@ struct CameraView
         cam.projection = glm::perspective(glm::radians(fovDeg), std::max(aspect, 0.001f), nearP, farP);
         cam.viewProjection = cam.projection * cam.view;
         cam.prevViewProjection = prevVP;
+        return cam;
+    }
+
+    static CameraView FromPose(const glm::vec3& pos,
+        const glm::quat& orientation,
+        float fovDeg,
+        float aspect,
+        float nearP,
+        float farP,
+        float focusDist = ZealConstants::CameraView::DefaultFocusDistance,
+        float apertureF = ZealConstants::CameraView::DefaultAperture,
+        const glm::vec2& viewport = { 1.0f, 1.0f },
+        const glm::mat4& prevVP = glm::mat4(1.0f))
+    {
+        const glm::quat q = glm::length(orientation) > 1e-6f ? glm::normalize(orientation) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::vec3 fwd = q * glm::vec3(0.0f, 0.0f, -1.0f);
+        const glm::vec3 upVec = q * glm::vec3(0.0f, 1.0f, 0.0f);
+        CameraView cam = FromPerspective(pos, fwd, fovDeg, aspect, nearP, farP, viewport, prevVP, upVec);
+        cam.focusDistance = focusDist;
+        cam.aperture = apertureF;
         return cam;
     }
 };
