@@ -1,0 +1,12 @@
+{
+  "name": "Copper",
+  "version": 1,
+  "shader": "StandardPBR",
+  "albedoColor": [
+    0.96,
+    0.21,
+    0.035,
+    1
+  ],
+  "roughness": 0.5
+}

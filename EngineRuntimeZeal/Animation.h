@@ -2,6 +2,7 @@
 
 #include "ZealConstants.h"
 #include "EngineExport.h"
+#include "Quaternion.h"
 #include "ZealTime.h"
 
 #include <glm.hpp>
@@ -18,7 +19,44 @@ class AssetManager;
 class Scene;
 class ScriptRunner;
 
-constexpr std::size_t kMaxSkinJoints = 128;
+#include <memory>
+struct AnimationPlayback;
+struct AnimatorComponent;
+struct GameObject;
+
+struct MorphDelta
+{
+    glm::vec4 position{}, normal{}, tangent{};
+};
+
+struct SkinPrimitive
+{
+    std::uint32_t firstIndex{}, indexCount{}, firstVertex{}, vertexCount{};
+    std::uint32_t materialSlot{}, firstShape{}, shapeCount{}, deltaOffset{};
+};
+
+enum class TrackInterpolation { Linear, Step, Cubic };
+
+template<class Value>
+Value InterpolateCubic(const Value& a, const Value& outgoing, const Value& b, const Value& incoming,
+                       float t, float seconds)
+{
+    const float t2 = t * t, t3 = t2 * t;
+    return a * (2 * t3 - 3 * t2 + 1) + outgoing * ((t3 - 2 * t2 + t) * seconds)
+         + b * (3 * t2 - 2 * t3) + incoming * ((t3 - t2) * seconds);
+}
+
+struct WeightKey
+{
+    float time{}, value{};
+    TrackInterpolation mode = TrackInterpolation::Linear;
+    float incoming{}, outgoing{};
+};
+struct MorphChannel
+{
+    std::size_t shape = 0;
+    std::vector<WeightKey> keys;
+};
 
 // Single bone in a hierarchical skeleton
 struct Bone
@@ -28,6 +66,7 @@ struct Bone
     glm::vec3 bindPosition{ 0.0f };
     glm::quat bindRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
     glm::vec3 bindScale{ 1.0f };
+    glm::mat4 parentSpace{ 1.0f };
     glm::mat4 inverseBindMatrix{ 1.0f };
 };
 
@@ -43,12 +82,16 @@ struct Vec3Key
 {
     float time = 0.0f;
     glm::vec3 value{ 0.0f };
+    TrackInterpolation mode = TrackInterpolation::Linear;
+    glm::vec3 incoming{}, outgoing{};
 };
 
 struct QuatKey
 {
     float time = 0.0f;
     glm::quat value{ 1.0f, 0.0f, 0.0f, 0.0f };
+    TrackInterpolation mode = TrackInterpolation::Linear;
+    glm::quat incoming{}, outgoing{};
 };
 
 // Keyframe tracks for a single bone inside an AnimationClipAsset
@@ -74,6 +117,7 @@ struct AnimationClipAsset
     float duration = 0.0f;
     std::vector<BoneChannel> channels;
     std::vector<AnimationEvent> events;
+    std::vector<MorphChannel> morphs;
 };
 
 // Vertex with integer joint indices (uvec4, uploaded via glVertexAttribIPointer) and weights
@@ -82,6 +126,7 @@ struct SkinnedVertex
     glm::vec3 position{ 0.0f };
     glm::vec3 normal{ 0.0f, 1.0f, 0.0f };
     glm::vec2 uv{ 0.0f };
+    glm::vec4 tangent{ 1, 0, 0, 1 };
     glm::uvec4 joints{ 0u, 0u, 0u, 0u };
     glm::vec4 weights{ 1.0f, 0.0f, 0.0f, 0.0f };
 };
@@ -91,6 +136,11 @@ struct SkinnedModelAsset
 {
     std::vector<SkinnedVertex> vertices;
     std::vector<std::uint32_t> indices;
+    std::vector<SkinPrimitive> primitives;
+    std::vector<std::string> materialNames, shapeNames;
+    std::vector<float> defaultWeights;
+    std::vector<MorphDelta> deltas;
+    std::vector<glm::mat4> restMatrices;
     SkeletonAsset skeleton;
     std::vector<AnimationClipAsset> clips;
     glm::vec3 boundsMin{ -0.5f };
@@ -144,6 +194,9 @@ struct AnimationEventPayload
 class AnimatorInstance
 {
 public:
+    std::shared_ptr<AnimationPlayback> playback;
+    std::vector<float> morphWeights;
+    ENGINE_API void ApplyPose(const SkeletonAsset& skeleton, const std::vector<BonePose>& pose);
     ENGINE_API void Play(const char* clipName, bool loop = true, float speed = 1.0f);
     ENGINE_API void CrossFade(const char* clipName, float fadeDuration = ZealConstants::Animation::CrossFadeSeconds, bool loop = true);
     ENGINE_API void Stop();
@@ -204,6 +257,19 @@ namespace Animator
                          AssetManager* assets,
                          std::unordered_map<std::uint32_t, AnimatorInstance>* instances);
     ENGINE_API void Unbind();
+    ENGINE_API bool SetFloat(std::uint32_t objectId, const char* name, float value);
+    ENGINE_API bool SetBool(std::uint32_t objectId, const char* name, bool value);
+    ENGINE_API bool SetTrigger(std::uint32_t objectId, const char* name);
+    ENGINE_API bool SetLayerWeight(std::uint32_t objectId, const char* name, float value);
+
+    ENGINE_API float GetFloat(std::uint32_t objectId, const char* name, float fallback = 0.0f);
+    ENGINE_API bool GetBool(std::uint32_t objectId, const char* name, bool fallback = false);
+    ENGINE_API float GetLayerWeight(std::uint32_t objectId, const char* name, float fallback = 0.0f);
+    ENGINE_API std::string CurrentState(std::uint32_t objectId, const char* layerName = "");
+    ENGINE_API float NormalizedTime(std::uint32_t objectId, const char* layerName = "");
+
+    ENGINE_API bool PlayMontage(std::uint32_t objectId, const char* clipPath, const char* slotOrLayer = "",
+                                float fadeIn = 0.1f, float fadeOut = 0.15f);
 
     ENGINE_API bool Play(std::uint32_t objectId, const char* clipName, bool loop = true, float speed = 1.0f);
     ENGINE_API bool CrossFade(std::uint32_t objectId, const char* clipName, float fadeDuration = ZealConstants::Animation::CrossFadeSeconds, bool loop = true);
@@ -213,6 +279,14 @@ namespace Animator
     ENGINE_API std::string CurrentClip(std::uint32_t objectId);
     ENGINE_API float CurrentTime(std::uint32_t objectId);
     ENGINE_API bool GetBoneWorldMatrix(std::uint32_t objectId, const char* boneName, glm::mat4& outMatrix);
+    ENGINE_API bool GetBoneWorldPosition(std::uint32_t objectId, const char* boneName, Vector3& outPosition);
+    ENGINE_API bool GetBoneWorldRotation(std::uint32_t objectId, const char* boneName, Quaternion& outRotation);
+    ENGINE_API bool PreviewAtTime(GameObject& object, AnimatorInstance& instance,
+                                  AssetManager& assets, const SkinnedModelAsset& asset);
+
+    ENGINE_API void PrepareScene(Scene& scene, AssetManager& assets,
+                                 std::unordered_map<std::uint32_t, AnimatorInstance>& instances,
+                                 std::unordered_map<std::uint32_t, std::vector<glm::mat4>>& skinPalettes);
 
     // Shared per-frame skeletal step + AnimationEvent -> Component::OnEvent dispatch for Editor Play and ZealPlayer.
     ENGINE_API void StepScene(Scene& scene,

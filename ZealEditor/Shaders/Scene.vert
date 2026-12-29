@@ -11,7 +11,7 @@ layout(location=5) in vec4 aWeights;  // Blend weights for up to 4 bones (sum = 
 // Per-object uniforms
 uniform mat4 model;       // Object local space -> world space
 uniform int uSkinned;     // 0 = static mesh, 1 = apply skeletal skinning
-uniform mat4 uJoints[128];// Final bone skinning palette (globalPose * inverseBindMatrix)
+#include "ZealSkinning.glsl"
 
 // Outputs interpolated to Scene.frag
 out vec2 uv;
@@ -24,12 +24,8 @@ void main() {
 
     // Linear blend skinning when rendering a glTF skeletal mesh
     if (uSkinned != 0) {
-        mat4 skin = aWeights.x * uJoints[aJoints.x]
-                  + aWeights.y * uJoints[aJoints.y]
-                  + aWeights.z * uJoints[aJoints.z]
-                  + aWeights.w * uJoints[aJoints.w];
-        localPos = skin * localPos;
-        localNormal = mat3(skin) * localNormal;
+        vec3 localTangent = vec3(0);
+        ApplySkin(localPos, localNormal, localTangent);
     }
 
     vec4 world = model * localPos;

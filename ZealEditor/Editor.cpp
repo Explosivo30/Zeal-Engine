@@ -265,6 +265,7 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     RegisterPanel(CreateViewportPanel());
     RegisterPanel(CreateHistoryPanel());
     RegisterPanel(CreateProfilerPanel());
+    RegisterPanel(CreateAnimationPanel());
     RegisterActions();
 
     // Initialize cross-platform audio backend (gracefully falls back to headless if no output device)
@@ -466,7 +467,8 @@ void Editor::RegisterActions() {
                           []() { return true; },
                           [this, panelId]() {
                               if (EditorPanel* found = FindPanel(panelId.c_str())) {
-                                  found->open = !found->open;
+                                  if (!found->open || found->PrepareClose(*this))
+                                      found->open = !found->open;
                               }
                           }});
     }
@@ -2675,32 +2677,7 @@ void Editor::SetupPlaySceneObjects() {
     clothWorld.PrepareScene(playScene, assets);
     Cloth::Bind(&clothWorld);
 
-    for (const GameObject& object : playScene.objects) {
-        if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
-            object.animator && object.animator->enabled) {
-            const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
-            if (asset) {
-                AnimatorInstance inst;
-                const std::string clip = !object.animator->clipName.empty()
-                                             ? object.animator->clipName
-                                             : (!asset->clips.empty() ? asset->clips.front().name : std::string{});
-                if (!clip.empty()) {
-                    if (object.animator->playing) {
-                        inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
-                        if (object.animator->currentTime > 0.0f) {
-                            inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime,
-                                                object.animator->loop);
-                            inst.SetCurrentTime(object.animator->currentTime);
-                        }
-                    } else {
-                        inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
-                    }
-                    skinPalettes[object.id] = inst.GetSkinMatrices();
-                }
-                animators.emplace(object.id, std::move(inst));
-            }
-        }
-    }
+    Animator::PrepareScene(playScene, assets, animators, skinPalettes);
 
     for (const GameObject& object : playScene.objects) {
         if (retainedScriptIds.find(object.id) != retainedScriptIds.end()) {
@@ -2899,7 +2876,9 @@ void Editor::TickPlay(float dt) {
     playScene.UpdateDayNight(stepDt);
 
     // Advance skeletal animations during Play Mode (shared Editor/Player step with AnimationEvent dispatch)
+    const auto animationStart = std::chrono::steady_clock::now();
     Animator::StepScene(playScene, assets, animators, skinPalettes, &scriptRunner);
+    animationCpuMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - animationStart).count();
     if (playerController) {
         playerController->Update(stepDt, playerInput);
         playerInput.jumpPressed = false;
@@ -3020,6 +2999,8 @@ void Editor::OpenBuildGameDialog() {
 }
 
 void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool starterTemplate) {
+    if (EditorPanel* studio = FindPanel("Animation"); studio && !studio->PrepareClose(*this))
+        return;
     try {
         auto loaded = empty ? (starterTemplate ? AssetOperations::CreateStarterScene() : Scene{}) : Scene::Load(path);
         pendingSnapshot.reset();
@@ -3029,6 +3010,9 @@ void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool st
         particleBatches.clear();
         renderer.InvalidateHiZ();
         scene = std::move(loaded);
+        animators.clear();
+        if (EditorPanel* studio = FindPanel("Animation"))
+            studio->open = false;
         selection.Clear();
         inspectedAssetKey.clear();
         sceneThumbCaptured = false;
@@ -3059,6 +3043,8 @@ void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool st
 }
 
 void Editor::RequestClose() {
+    if (EditorPanel* studio = FindPanel("Animation"); studio && !studio->PrepareClose(*this))
+        return;
     CommitPendingSnapshot();
     pendingProject.reset();
     pendingProjectFolder.clear();
@@ -3074,6 +3060,8 @@ void Editor::RequestClose() {
 }
 
 void Editor::RequestProjectChange(const std::filesystem::path& file) {
+    if (EditorPanel* studio = FindPanel("Animation"); studio && !studio->PrepareClose(*this))
+        return;
     CommitPendingSnapshot();
     pendingProject = Project::Open(file);
     pendingProjectFolder.clear();
@@ -3083,6 +3071,8 @@ void Editor::RequestProjectChange(const std::filesystem::path& file) {
 }
 
 void Editor::RequestNewProject(const std::filesystem::path& folder) {
+    if (EditorPanel* studio = FindPanel("Animation"); studio && !studio->PrepareClose(*this))
+        return;
     CommitPendingSnapshot();
     pendingProjectFolder = folder;
     pendingProject.reset();
@@ -3456,7 +3446,9 @@ void Editor::Shell() {
                 if (!panel->CanClose()) {
                     continue;
                 }
-                ImGui::MenuItem(panel->Name(), nullptr, &panel->open);
+                if (ImGui::MenuItem(panel->Name(), nullptr, panel->open) &&
+                    (!panel->open || panel->PrepareClose(*this)))
+                    panel->open = !panel->open;
             }
             ImGui::Separator();
             if (ImGui::MenuItem(TR("Open All Panels", "Abrir todos los paneles"))) {
@@ -3789,12 +3781,15 @@ void Editor::Shortcuts() {
             return;
         }
     }
-    const bool blocked = commandPaletteOpen || buildGameDialog.IsOpen() || playing || io.WantTextInput ||
+    const bool blocked = animationFocused || commandPaletteOpen || buildGameDialog.IsOpen() || playing || io.WantTextInput ||
                          ImGui::IsAnyItemActive() || navigating || ImGuizmo::IsUsing();
     ActionRegistryUI::ProcessShortcuts(actions, blocked);
 }
 
 void Editor::Frame(float dt) {
+    animationCpuMs = 0.f;
+    studioGpuMs = 0.f;
+    animationFocused = false;
     const std::chrono::steady_clock::time_point frameStart = std::chrono::steady_clock::now();
     float wallFrameMs = dt * ZealConstants::Time::MillisecondsPerSecond;
     if (hasLastFrameStartTime) {
@@ -3882,6 +3877,10 @@ void Editor::Frame(float dt) {
     sample.fps = ZealConstants::Time::MillisecondsPerSecond / sample.frameTotalMs;
     sample.cpuActiveMs = cpuActiveMs;
     sample.simCpuMs = lastSimCpuMs;
+    sample.animationCpuMs = animationCpuMs;
+    sample.studioGpuMs = studioGpuMs;
+    sample.skinMatrices = rStats.skinMatrices;
+    sample.activeMorphs = rStats.activeMorphs;
     sample.renderCpuMs = rStats.cpuRenderSubmitMs;
     sample.uiCpuMs = std::max(0.0f, cpuActiveMs - sample.simCpuMs - sample.renderCpuMs);
 
@@ -3985,18 +3984,18 @@ void Editor::SyncCursorLock() {
 
 void Editor::UpdateEditSkinPalettes() {
     skinPalettes.clear();
-    for (const GameObject& object : scene.objects) {
+    for (GameObject& object : scene.objects) {
         if (!object.skinnedMesh || !object.skinnedMesh->enabled || object.skinnedMesh->modelAsset.empty())
             continue;
+        object.skinnedMesh->morphWeights.clear();
         if (!object.animator || !object.animator->enabled)
             continue;
         const SkinnedModelAsset* asset = assets.GetSkinnedAsset(object.skinnedMesh->modelAsset);
-        if (!asset || asset->clips.empty())
+        if (!asset)
             continue;
-        const std::string clip =
-            !object.animator->clipName.empty() ? object.animator->clipName : asset->clips.front().name;
-        AnimatorInstance preview;
-        if (preview.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop)) {
+        AnimatorInstance& preview = animators[object.id];
+        if (Animator::PreviewAtTime(object, preview, assets, *asset)) {
+            object.skinnedMesh->morphWeights = preview.morphWeights;
             skinPalettes[object.id] = preview.GetSkinMatrices();
         }
     }

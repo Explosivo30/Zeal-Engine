@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "model": "Assets/Orbit.gltf",
+  "parameters": [
+    {
+      "name": "Wave",
+      "type": 2
+    },
+    {
+      "name": "Happy",
+      "type": 2
+    },
+    {
+      "name": "Speed",
+      "type": 0,
+      "initial": 1
+    }
+  ],
+  "layers": [
+    {
+      "name": "Locomotion",
+      "states": [
+        {
+          "name": "Run",
+          "clip": "Run"
+        },
+        {
+          "name": "Idle",
+          "clip": "",
+          "x": 163,
+          "y": 85
+        }
+      ],
+      "transitions": [
+        {
+          "from": 0,
+          "to": 1,
+          "parameter": "Speed",
+          "comparison": 1,
+          "threshold": 0.1,
+          "seconds": 0.2
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "parameter": "Speed",
+          "comparison": 0,
+          "threshold": 0.1,
+          "seconds": 0.2
+        }
+      ]
+    },
+    {
+      "name": "Greeting",
+      "mask": [
+        "Arm.L",
+        "Forearm.L"
+      ],
+      "states": [
+        {
+          "name": "Rest",
+          "clip": "",
+          "x": 12,
+          "y": 14
+        },
+        {
+          "name": "Wave",
+          "clip": "Assets/Hello.zealanim",
+          "x": 150,
+          "y": 72,
+          "loop": false
+        }
+      ],
+      "transitions": [
+        {
+          "from": 0,
+          "to": 1,
+          "parameter": "Wave",
+          "comparison": 0,
+          "seconds": 0.2
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "comparison": 3,
+          "seconds": 0.25
+        }
+      ]
+    },
+    {
+      "name": "Smile",
+      "faceOnly": true,
+      "states": [
+        {
+          "name": "Rest",
+          "clip": "",
+          "x": 12,
+          "y": 14
+        },
+        {
+          "name": "Smile",
+          "clip": "Assets/Smile.zealanim",
+          "x": 150,
+          "y": 72,
+          "loop": false
+        }
+      ],
+      "transitions": [
+        {
+          "from": 0,
+          "to": 1,
+          "parameter": "Happy",
+          "comparison": 0,
+          "seconds": 0.2
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "comparison": 3,
+          "seconds": 0.25,
+          "parameter": "Happy"
+        }
+      ]
+    }
+  ]
+}

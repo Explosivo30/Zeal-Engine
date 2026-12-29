@@ -7,6 +7,7 @@
 
 #include <json.hpp>
 #include <miniaudio.h>
+#include "AnimationStudio.h"
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +143,9 @@ struct AudioEngine::Impl {
             }
         }
     };
+
+    std::unique_ptr<ActiveVoice> dialoguePreview;
+    std::unordered_map<uint32_t, std::unique_ptr<ActiveVoice>> dialogue;
 
     struct MixerGroupNode {
         ma_sound_group group{};
@@ -651,6 +655,12 @@ float AudioEngine::GetSourceOcclusionFactor(uint32_t objectId) const {
 }
 
 void AudioEngine::SyncScene(const Scene& scene, const AssetManager& assets, bool paused) {
+    for (auto it = impl->dialogue.begin(); it != impl->dialogue.end();) {
+        const GameObject* actor = scene.Find(it->first);
+        if (!actor || !actor->animator || !actor->animator->enabled || actor->animator->animationAsset.empty())
+            it = impl->dialogue.erase(it);
+        else ++it;
+    }
     if (!impl->initialized) {
         return;
     }
@@ -1045,6 +1055,16 @@ void AudioEngine::SetPausedAll(bool paused) {
         return;
     }
     impl->pausedAll = paused;
+    for (const auto& entry : impl->dialogue) {
+        Impl::ActiveVoice& voice = *entry.second;
+        if (!voice.initialized) continue;
+        if (paused) {
+            voice.wasPlayingBeforePause = ma_sound_is_playing(&voice.sound) == MA_TRUE;
+            ma_sound_stop(&voice.sound);
+        } else if (voice.wasPlayingBeforePause) {
+            ma_sound_start(&voice.sound);
+        }
+    }
 
     for (auto it = impl->sourceVoices.begin(); it != impl->sourceVoices.end(); ++it) {
         Impl::ActiveVoice* voice = it->second.get();
@@ -1083,6 +1103,8 @@ void AudioEngine::StopAll() {
     if (!impl) {
         return;
     }
+    StopDialoguePreview();
+    impl->dialogue.clear();
     impl->sourceVoices.clear();
     impl->oneShots.clear();
     impl->awakeTriggered.clear();
@@ -1097,6 +1119,90 @@ void AudioEngine::StopAll() {
             impl->ApplyBusGain(static_cast<AudioBus>(i));
         }
     }
+}
+
+float AudioEngine::SyncAnimationVoice(uint32_t actor, const AssetManager& assets, const std::string& clip,
+                                      float sampleTime, bool restart, bool running)
+{
+    if (!IsInitialized() || IsHeadless()) return sampleTime;
+    if (clip.empty()) {
+        impl->dialogue.erase(actor);
+        return sampleTime;
+    }
+    std::unique_ptr<Impl::ActiveVoice>& slot = impl->dialogue[actor];
+    if (!slot || slot->resolvedKey != clip) {
+        slot = std::make_unique<Impl::ActiveVoice>();
+        slot->resolvedKey = clip;
+        slot->initialized = InitSoundFromPath(&impl->engine, assets.Path(clip), MA_SOUND_FLAG_NO_SPATIALIZATION,
+                                              &impl->voiceGroup, &slot->sound) == MA_SUCCESS;
+        restart = true;
+    }
+    if (!slot->initialized) return sampleTime;
+    ma_sound* sound = &slot->sound;
+    if (restart) ma_sound_seek_to_second(sound, sampleTime);
+    if (!running || impl->pausedAll) ma_sound_stop(sound);
+    else if (!ma_sound_is_playing(sound) && !ma_sound_at_end(sound)) ma_sound_start(sound);
+    float cursor = 0;
+    return !ma_sound_at_end(sound) && ma_sound_get_cursor_in_seconds(sound, &cursor) == MA_SUCCESS ? cursor : sampleTime;
+}
+
+bool AudioEngine::PreviewDialogue(const std::filesystem::path& path, float time)
+{
+    StopDialoguePreview();
+    if (!IsInitialized() || IsHeadless()) return false;
+    std::unique_ptr<Impl::ActiveVoice> voice = std::make_unique<Impl::ActiveVoice>();
+    if (InitSoundFromPath(&impl->engine, path, MA_SOUND_FLAG_NO_SPATIALIZATION,
+                          &impl->voiceGroup, &voice->sound) != MA_SUCCESS) return false;
+    voice->initialized = true;
+    if (ma_sound_seek_to_second(&voice->sound, time) != MA_SUCCESS ||
+        ma_sound_start(&voice->sound) != MA_SUCCESS) return false;
+    impl->dialoguePreview = std::move(voice);
+    return true;
+}
+
+float AudioEngine::DialoguePosition() const
+{
+    float time = 0;
+    if (!impl->dialoguePreview || !ma_sound_is_playing(&impl->dialoguePreview->sound)) return -1;
+    return ma_sound_get_cursor_in_seconds(&impl->dialoguePreview->sound, &time) == MA_SUCCESS ? time : -1;
+}
+
+void AudioEngine::StopDialoguePreview()
+{
+    impl->dialoguePreview.reset();
+}
+
+AnimationCurve AnalyzeDialogue(const std::filesystem::path& path)
+{
+    using namespace ZealConstants::Animation;
+    ma_decoder decoder{};
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, VoiceRate);
+#ifdef _WIN32
+    const ma_result result = ma_decoder_init_file_w(path.c_str(), &config, &decoder);
+#else
+    const ma_result result = ma_decoder_init_file(path.c_str(), &config, &decoder);
+#endif
+    if (result != MA_SUCCESS) throw std::runtime_error("Cannot decode voice: " + path.u8string());
+    AnimationCurve curve;
+    float samples[VoiceWindow];
+    float envelope = 0;
+    ma_uint64 total = 0, count = 0;
+    do {
+        count = 0;
+        ma_decoder_read_pcm_frames(&decoder, samples, VoiceWindow, &count);
+        if (!count) break;
+        float energy = 0;
+        for (ma_uint64 i = 0; i < count; ++i) energy += samples[i] * samples[i];
+        const float rms = std::sqrt(energy / static_cast<float>(count));
+        const float level = std::clamp((rms - VoiceGate) * VoiceGain, 0.f, 1.f);
+        envelope = glm::mix(envelope, level, level > envelope ? 0.75f : 0.35f);
+        curve.keys.push_back({float(total) / VoiceRate, envelope});
+        total += count;
+    } while (count == VoiceWindow);
+    ma_decoder_uninit(&decoder);
+    if (!total) throw std::runtime_error("Empty voice recording");
+    curve.keys.push_back({float(total) / VoiceRate, 0});
+    return curve;
 }
 
 float AudioEngine::ProbeDurationSeconds(const std::filesystem::path& filePath) {
@@ -1138,6 +1244,11 @@ void Unbind() {
     gAudioEngine = nullptr;
     gAudioScene = nullptr;
     gAudioAssets = nullptr;
+}
+
+float SyncAnimationVoice(uint32_t actor, const std::string& clip, float sampleTime, bool restart, bool running) {
+    if (!gAudioEngine || !gAudioAssets) return sampleTime;
+    return gAudioEngine->SyncAnimationVoice(actor, *gAudioAssets, clip, sampleTime, restart, running);
 }
 
 bool Play(uint32_t objectId) {

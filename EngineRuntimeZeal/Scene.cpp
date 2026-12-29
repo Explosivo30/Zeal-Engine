@@ -487,6 +487,7 @@ Json Encode(const GameObject& o)
             { "currentTime", anim.currentTime },
             { "defaultCrossFade", anim.defaultCrossFade },
             { "clipName", anim.clipName },
+            { "animationAsset", anim.animationAsset }, { "clipOverrides", anim.clipOverrides },
             { "timeChannel", anim.timeChannel },
             { "events", std::move(eventsArr) }
         };
@@ -1009,6 +1010,8 @@ GameObject Decode(const Json& j)
     {
         const Json& d = j.at("animator");
         AnimatorComponent anim;
+        anim.animationAsset = d.value("animationAsset", std::string{});
+        anim.clipOverrides = d.value("clipOverrides", std::map<std::string, std::string>{});
         anim.enabled = d.value("enabled", true);
         anim.playing = d.value("playing", true);
         anim.loop = d.value("loop", true);

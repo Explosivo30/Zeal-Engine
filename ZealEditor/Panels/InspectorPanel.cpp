@@ -503,7 +503,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
     }
 
-    if (!object->mesh.empty()) MaterialsInspector(*object);
+    if (!object->mesh.empty() || object->skinnedMesh) MaterialsInspector(*object);
     if (object->skinnedMesh) SkinnedMeshInspector(*object);
     if (object->animator) AnimatorInspector(*object);
     if (object->decal) DecalInspector(*object);

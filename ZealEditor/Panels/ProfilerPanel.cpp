@@ -455,6 +455,8 @@ void Editor::DrawProfilerPanel(bool* pOpen) {
                     ImGui::TextColored(ColorVec4(56, 189, 248), "CPU Total: %.2f ms (Sim %.2f | Render %.2f | UI %.2f)",
                                        hs.cpuActiveMs, hs.simCpuMs, hs.renderCpuMs, hs.uiCpuMs);
                     ImGui::TextColored(ColorVec4(245, 158, 11), "GPU Total: %.2f ms", hs.gpuTotalMs);
+                    ImGui::Text("Animation CPU %.3f ms | Studio GPU %.3f ms", hs.animationCpuMs, hs.studioGpuMs);
+                    ImGui::TextDisabled("Skin matrices %u | Morph weights %u", hs.skinMatrices, hs.activeMorphs);
                     ImGui::TextDisabled("Draws: %u | RAM: %.0f MB | VRAM: %.0f MB",
                                         hs.drawCalls, hs.ramProcessMb,
                                         hs.vramProcessMb > 0.0f ? hs.vramProcessMb : hs.vramUsedMb);

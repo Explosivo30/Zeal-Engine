@@ -145,8 +145,10 @@ void Editor::MaterialsInspector(GameObject& object) {
         return;
     }
 
-    const GpuMesh* gpuMesh = assets.GetGpuMesh(object.mesh);
-    const std::size_t slotCount = (gpuMesh && !gpuMesh->MaterialNames().empty()) ? gpuMesh->MaterialNames().size() : 1;
+    const SkinnedModelAsset* skin = object.skinnedMesh ? assets.GetSkinnedAsset(object.skinnedMesh->modelAsset) : nullptr;
+    const GpuMesh* gpuMesh = skin ? nullptr : assets.GetGpuMesh(object.mesh);
+    const std::vector<std::string>* names = skin ? &skin->materialNames : (gpuMesh ? &gpuMesh->MaterialNames() : nullptr);
+    const std::size_t slotCount = names && !names->empty() ? names->size() : 1;
     if (object.materials.size() < slotCount) {
         object.materials.resize(slotCount);
     }
@@ -154,8 +156,8 @@ void Editor::MaterialsInspector(GameObject& object) {
     const AssetFieldContext matCtx = MakeAssetFieldContext();
     for (std::size_t slot = 0; slot < slotCount; ++slot) {
         ImGui::PushID(static_cast<int>(slot));
-        const std::string slotLabel = (gpuMesh && slot < gpuMesh->MaterialNames().size())
-            ? ("Slot " + std::to_string(slot) + ": " + gpuMesh->MaterialNames()[slot])
+        const std::string slotLabel = (names && slot < names->size())
+            ? ("Slot " + std::to_string(slot) + ": " + (*names)[slot])
             : ("Slot " + std::to_string(slot));
         ImGui::TextDisabled("%s", slotLabel.c_str());
 

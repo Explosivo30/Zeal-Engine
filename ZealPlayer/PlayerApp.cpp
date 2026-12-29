@@ -19,6 +19,20 @@ namespace fs = std::filesystem;
 
 namespace {
 
+const int shortWarmupFrames = 20;
+const int profileWarmupFrames = static_cast<int>(10 * ZealConstants::Time::FixedRateHz);
+const int profileWindowFrames = static_cast<int>(30 * ZealConstants::Time::FixedRateHz);
+
+void PrintTimings(const char* label, std::vector<double>& samples) {
+    if (samples.empty()) return;
+    std::sort(samples.begin(), samples.end());
+    const size_t middle = samples.size() / 2;
+    const double median = (samples[middle] + samples[(samples.size() - 1) / 2]) * 0.5;
+    const size_t rank = static_cast<size_t>(std::ceil(0.95 * samples.size()));
+    std::cout << " | " << label << " median/p95 (ms)=" << median << "/" << samples[rank - 1];
+    samples.clear();
+}
+
 void PlayerDebugLogHandler(LogSeverity severity, const char* message, void*) {
     if (!message) return;
     if (severity == LogSeverity::Error) {
@@ -280,30 +294,7 @@ void PlayerApp::SetupActiveScene() {
     clothWorld.PrepareScene(scene, *assets);
     Cloth::Bind(&clothWorld);
 
-    for (const GameObject& object : scene.objects) {
-        if (object.skinnedMesh && object.skinnedMesh->enabled && !object.skinnedMesh->modelAsset.empty() &&
-            object.animator && object.animator->enabled) {
-            const SkinnedModelAsset* asset = assets->GetSkinnedAsset(object.skinnedMesh->modelAsset);
-            if (!asset) continue;
-            AnimatorInstance inst;
-            const std::string clip = !object.animator->clipName.empty()
-                ? object.animator->clipName
-                : (!asset->clips.empty() ? asset->clips.front().name : std::string{});
-            if (!clip.empty()) {
-                if (object.animator->playing) {
-                    inst.Play(clip.c_str(), object.animator->loop, object.animator->speed);
-                    if (object.animator->currentTime > 0.0f) {
-                        inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
-                        inst.SetCurrentTime(object.animator->currentTime);
-                    }
-                } else {
-                    inst.EvaluateAtTime(*asset, clip.c_str(), object.animator->currentTime, object.animator->loop);
-                }
-                skinPalettes[object.id] = inst.GetSkinMatrices();
-            }
-            animators.emplace(object.id, std::move(inst));
-        }
-    }
+    Animator::PrepareScene(scene, *assets, animators, skinPalettes);
 
     for (const GameObject& object : scene.objects) {
         if (retainedScriptIds.find(object.id) != retainedScriptIds.end()) {
@@ -826,7 +817,10 @@ void PlayerApp::TickSimulation(float dt) {
 
     scene.UpdateDayNight(dt);
 
+    const double animationStart = options.smokeTest ? glfwGetTime() : 0.0;
     Animator::StepScene(scene, *assets, animators, skinPalettes, &scriptRunner);
+    if (options.smokeTest)
+        animationCpuMs = (glfwGetTime() - animationStart) * ZealConstants::Time::MillisecondsPerSecond;
 
     if (playerController) {
         playerController->Update(dt, playerInput);
@@ -934,6 +928,9 @@ int PlayerApp::Run() {
 
     double lastTime = glfwGetTime();
     int renderedFrames = 0;
+    std::vector<double> animationSamples, sceneGpuSamples;
+    const int warmupFrames = options.smokeFrames >= profileWarmupFrames + profileWindowFrames
+        ? profileWarmupFrames : shortWarmupFrames;
     std::size_t nextSmokeClick = 0;
     int smokeClickPhase = 0; // 0 = wait/press, 1 = release
     bool minimizedPausedAudio = false;
@@ -1027,6 +1024,18 @@ int PlayerApp::Run() {
         renderer->PresentToBackbuffer(fbW, fbH);
         glfwSwapBuffers(window);
         ++renderedFrames;
+        if (options.smokeTest && renderedFrames > warmupFrames) {
+            animationSamples.push_back(animationCpuMs);
+            if (renderer->Stats().totalGpuMs > 0)
+                sceneGpuSamples.push_back(renderer->Stats().totalGpuMs);
+            if (animationSamples.size() == static_cast<size_t>(profileWindowFrames) ||
+                renderedFrames == options.smokeFrames) {
+                std::cout << "[Profile] Poses=" << skinPalettes.size() << " | Samples=" << animationSamples.size();
+                PrintTimings("Animation CPU", animationSamples);
+                PrintTimings("Scene GPU", sceneGpuSamples);
+                std::cout << '\n';
+            }
+        }
 
         if (options.smokeTest && renderedFrames >= std::max(1, options.smokeFrames)) {
             if (!options.screenshotPath.empty()) {

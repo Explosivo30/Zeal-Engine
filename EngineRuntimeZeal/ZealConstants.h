@@ -4,6 +4,17 @@
 namespace ZealConstants {
 
 namespace Animation {
+    inline constexpr int DocumentVersion = 1;
+    inline constexpr int FramesPerSecond = 30;
+    inline constexpr int VoiceRate = 16000;
+    inline constexpr int VoiceWindow = 320;
+    inline constexpr float VoiceGate = 0.012f;
+    inline constexpr float VoiceGain = 6.0f;
+    inline constexpr float ReachEpsilon = 0.00001f;
+    inline constexpr int MaxUndoSteps = 64;
+    inline constexpr unsigned int SkinBinding = 0;
+    inline constexpr unsigned int DeltaBinding = 2;
+    inline constexpr unsigned int WeightBinding = 3;
     inline const float CrossFadeSeconds = 0.25f;
     inline const float MinKeySpan = 0.00001f;
     inline const float MinWeightSum = 0.00001f;

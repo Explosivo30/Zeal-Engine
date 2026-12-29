@@ -8,7 +8,7 @@ layout(location=5) in vec4 aWeights;
 
 uniform int uUseGpuInstancing;
 uniform int uSkinned;
-uniform mat4 uJoints[128];
+#include "ZealSkinning.glsl"
 uniform mat4 uLightVP;
 uniform mat4 uModel;
 uniform vec4 uAlbedoColor;
@@ -28,14 +28,8 @@ void main() {
 
     vec4 localPos = vec4(aPosition, 1.0);
     if (uSkinned != 0) {
-        float wSum = aWeights.x + aWeights.y + aWeights.z + aWeights.w;
-        if (wSum > 1e-4) {
-            mat4 skin = aWeights.x * uJoints[min(aJoints.x, 127u)]
-                      + aWeights.y * uJoints[min(aJoints.y, 127u)]
-                      + aWeights.z * uJoints[min(aJoints.z, 127u)]
-                      + aWeights.w * uJoints[min(aJoints.w, 127u)];
-            localPos = skin * localPos;
-        }
+        vec3 localNormal = vec3(0); vec3 localTangent = vec3(0);
+        ApplySkin(localPos, localNormal, localTangent);
     }
 
     vUV = vec2(aUV.x, 1.0 - aUV.y);

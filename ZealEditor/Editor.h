@@ -44,7 +44,9 @@ struct GLFWwindow;
 #include <ImGuizmo.h>
 
 
+class AnimationPanel;
 class Editor {
+    friend class AnimationPanel;
 public:
     Editor(AssetManager& assets, Renderer& renderer,
            const std::filesystem::path& engineRoot,
@@ -141,6 +143,7 @@ public:
     void DrawConsolePanel(bool* pOpen);
     void DrawViewportPanel(float dt);
     void DrawHistoryPanel(bool* pOpen);
+    void OpenAnimation(uint32_t objectId, const std::string& reference = {});
     void DrawProfilerPanel(bool* pOpen);
     EditorProfiler& Profiler() { return profiler; }
     const EditorProfiler& Profiler() const { return profiler; }
@@ -225,6 +228,9 @@ private:
     std::vector<std::unique_ptr<EditorPanel>> panels;
     EditorProfiler profiler;
     float lastSimCpuMs = 0.0f;
+    float animationCpuMs = 0.0f;
+    float studioGpuMs = 0.0f;
+    bool animationFocused = false;
     bool editorVsync = true;
     float vramPollTimer = 1.0f;
     VramStats cachedVramStats{};

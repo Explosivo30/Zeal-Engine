@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "model": "Assets/Orbit.gltf",
+  "rig": {
+    "controls": [
+      {
+        "name": "Raise",
+        "bindings": [
+          {
+            "bone": "Arm.L",
+            "axis": 2,
+            "gain": 92
+          }
+        ]
+      },
+      {
+        "name": "Wave",
+        "bindings": [
+          {
+            "bone": "Forearm.L",
+            "axis": 2,
+            "gain": 70
+          }
+        ]
+      }
+    ]
+  },
+  "clip": {
+    "duration": 2.5,
+    "tracks": {
+      "Raise": {
+        "keys": [
+          {
+            "time": 0,
+            "value": 1
+          }
+        ]
+      },
+      "Wave": {
+        "keys": [
+          {
+            "time": 0,
+            "value": 1
+          },
+          {
+            "time": 0.3,
+            "value": 0.55
+          },
+          {
+            "time": 0.6,
+            "value": 1
+          },
+          {
+            "time": 0.9,
+            "value": 0.55
+          },
+          {
+            "time": 1.2,
+            "value": 1
+          },
+          {
+            "time": 1.5,
+            "value": 0.55
+          },
+          {
+            "time": 1.8,
+            "value": 1
+          },
+          {
+            "time": 2.1,
+            "value": 0.55
+          },
+          {
+            "time": 2.5,
+            "value": 1
+          }
+        ],
+        "interpolation": 2
+      }
+    }
+  }
+}
