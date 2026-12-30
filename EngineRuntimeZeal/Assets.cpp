@@ -40,6 +40,200 @@ std::vector<Vertex> Cube() {
     for (int f=0;f<6;++f) for(int k : order) vertices.push_back({p[faces[f][k]],uv[k],normals[f]});
     return vertices;
 }
+std::vector<Vertex> Plane() {
+    const glm::vec3 n(0.0f, 1.0f, 0.0f);
+    const Vertex v0{{-0.5f, 0.0f,  0.5f}, {0.0f, 0.0f}, n};
+    const Vertex v1{{ 0.5f, 0.0f,  0.5f}, {1.0f, 0.0f}, n};
+    const Vertex v2{{ 0.5f, 0.0f, -0.5f}, {1.0f, 1.0f}, n};
+    const Vertex v3{{-0.5f, 0.0f, -0.5f}, {0.0f, 1.0f}, n};
+    return {v0, v1, v2, v0, v2, v3};
+}
+std::vector<Vertex> Sphere() {
+    constexpr int kSectors = 24;
+    constexpr int kRings = 16;
+    constexpr float kRadius = 0.5f;
+    constexpr float kPi = 3.14159265358979323846f;
+    std::vector<Vertex> grid((kRings + 1) * (kSectors + 1));
+    for (int r = 0; r <= kRings; ++r) {
+        const float v = static_cast<float>(r) / static_cast<float>(kRings);
+        const float phi = kPi * v;
+        const float sinPhi = std::sin(phi);
+        const float cosPhi = std::cos(phi);
+        for (int s = 0; s <= kSectors; ++s) {
+            const float u = static_cast<float>(s) / static_cast<float>(kSectors);
+            const float theta = 2.0f * kPi * u;
+            const glm::vec3 n(sinPhi * std::cos(theta), cosPhi, sinPhi * std::sin(theta));
+            grid[static_cast<std::size_t>(r * (kSectors + 1) + s)] = {n * kRadius, {u, 1.0f - v}, n};
+        }
+    }
+    std::vector<Vertex> vertices;
+    vertices.reserve(static_cast<std::size_t>(kRings * kSectors * 6));
+    for (int r = 0; r < kRings; ++r) {
+        for (int s = 0; s < kSectors; ++s) {
+            const std::size_t i00 = static_cast<std::size_t>(r * (kSectors + 1) + s);
+            const std::size_t i01 = i00 + 1;
+            const std::size_t i10 = static_cast<std::size_t>((r + 1) * (kSectors + 1) + s);
+            const std::size_t i11 = i10 + 1;
+            if (r > 0) {
+                vertices.push_back(grid[i00]);
+                vertices.push_back(grid[i01]);
+                vertices.push_back(grid[i11]);
+            }
+            if (r + 1 < kRings) {
+                vertices.push_back(grid[i00]);
+                vertices.push_back(grid[i11]);
+                vertices.push_back(grid[i10]);
+            }
+        }
+    }
+    return vertices;
+}
+std::vector<Vertex> Cylinder() {
+    constexpr int kSegments = 24;
+    constexpr float kRadius = 0.5f;
+    constexpr float kHalfH = 0.5f;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    std::vector<Vertex> vertices;
+    vertices.reserve(static_cast<std::size_t>(kSegments * 12));
+    for (int i = 0; i < kSegments; ++i) {
+        const float u0 = static_cast<float>(i) / static_cast<float>(kSegments);
+        const float u1 = static_cast<float>(i + 1) / static_cast<float>(kSegments);
+        const float a0 = kTwoPi * u0;
+        const float a1 = kTwoPi * u1;
+        const float c0 = std::cos(a0), s0 = std::sin(a0);
+        const float c1 = std::cos(a1), s1 = std::sin(a1);
+        const glm::vec3 n0(c0, 0.0f, s0);
+        const glm::vec3 n1(c1, 0.0f, s1);
+        const Vertex b0{{c0 * kRadius, -kHalfH, s0 * kRadius}, {u0, 0.0f}, n0};
+        const Vertex t0{{c0 * kRadius,  kHalfH, s0 * kRadius}, {u0, 1.0f}, n0};
+        const Vertex b1{{c1 * kRadius, -kHalfH, s1 * kRadius}, {u1, 0.0f}, n1};
+        const Vertex t1{{c1 * kRadius,  kHalfH, s1 * kRadius}, {u1, 1.0f}, n1};
+        // Side wall (outward CCW)
+        vertices.push_back(b0); vertices.push_back(t0); vertices.push_back(t1);
+        vertices.push_back(b0); vertices.push_back(t1); vertices.push_back(b1);
+        // Top cap (+Y)
+        const glm::vec3 topN(0.0f, 1.0f, 0.0f);
+        const Vertex topC{{0.0f, kHalfH, 0.0f}, {0.5f, 0.5f}, topN};
+        const Vertex top0{{c0 * kRadius, kHalfH, s0 * kRadius}, {0.5f + 0.5f * c0, 0.5f + 0.5f * s0}, topN};
+        const Vertex top1{{c1 * kRadius, kHalfH, s1 * kRadius}, {0.5f + 0.5f * c1, 0.5f + 0.5f * s1}, topN};
+        vertices.push_back(topC); vertices.push_back(top1); vertices.push_back(top0);
+        // Bottom cap (-Y)
+        const glm::vec3 botN(0.0f, -1.0f, 0.0f);
+        const Vertex botC{{0.0f, -kHalfH, 0.0f}, {0.5f, 0.5f}, botN};
+        const Vertex bot0{{c0 * kRadius, -kHalfH, s0 * kRadius}, {0.5f + 0.5f * c0, 0.5f - 0.5f * s0}, botN};
+        const Vertex bot1{{c1 * kRadius, -kHalfH, s1 * kRadius}, {0.5f + 0.5f * c1, 0.5f - 0.5f * s1}, botN};
+        vertices.push_back(botC); vertices.push_back(bot0); vertices.push_back(bot1);
+    }
+    return vertices;
+}
+std::vector<Vertex> Capsule() {
+    constexpr int kSectors = 24;
+    constexpr int kHemiRings = 8;
+    constexpr float kRadius = 0.5f;
+    constexpr float kHalfCyl = 0.5f; // Total height = 2 * kHalfCyl + 2 * kRadius = 2.0m
+    constexpr float kPi = 3.14159265358979323846f;
+    constexpr float kTotalH = 2.0f * (kHalfCyl + kRadius);
+
+    struct RingSpec { float y; float ringRadius; float ny; float nRad; };
+    std::vector<RingSpec> rings;
+    rings.reserve(static_cast<std::size_t>(kHemiRings * 2 + 2));
+    for (int r = 0; r <= kHemiRings; ++r) {
+        const float phi = (0.5f * kPi) * static_cast<float>(r) / static_cast<float>(kHemiRings);
+        const float s = std::sin(phi), c = std::cos(phi);
+        rings.push_back({kHalfCyl + kRadius * c, kRadius * s, c, s});
+    }
+    for (int r = 0; r <= kHemiRings; ++r) {
+        const float phi = 0.5f * kPi + (0.5f * kPi) * static_cast<float>(r) / static_cast<float>(kHemiRings);
+        const float s = std::sin(phi), c = std::cos(phi);
+        rings.push_back({-kHalfCyl + kRadius * c, kRadius * s, c, s});
+    }
+
+    const int ringCount = static_cast<int>(rings.size());
+    std::vector<Vertex> grid(static_cast<std::size_t>(ringCount * (kSectors + 1)));
+    for (int r = 0; r < ringCount; ++r) {
+        const RingSpec& spec = rings[static_cast<std::size_t>(r)];
+        const float v = (spec.y + kTotalH * 0.5f) / kTotalH;
+        for (int s = 0; s <= kSectors; ++s) {
+            const float u = static_cast<float>(s) / static_cast<float>(kSectors);
+            const float theta = 2.0f * kPi * u;
+            const float ct = std::cos(theta), st = std::sin(theta);
+            const glm::vec3 pos(spec.ringRadius * ct, spec.y, spec.ringRadius * st);
+            const glm::vec3 n = glm::normalize(glm::vec3(spec.nRad * ct, spec.ny, spec.nRad * st));
+            grid[static_cast<std::size_t>(r * (kSectors + 1) + s)] = {pos, {u, v}, n};
+        }
+    }
+
+    std::vector<Vertex> vertices;
+    vertices.reserve(static_cast<std::size_t>((ringCount - 1) * kSectors * 6));
+    for (int r = 0; r + 1 < ringCount; ++r) {
+        for (int s = 0; s < kSectors; ++s) {
+            const std::size_t i00 = static_cast<std::size_t>(r * (kSectors + 1) + s);
+            const std::size_t i01 = i00 + 1;
+            const std::size_t i10 = static_cast<std::size_t>((r + 1) * (kSectors + 1) + s);
+            const std::size_t i11 = i10 + 1;
+            if (r > 0) {
+                vertices.push_back(grid[i00]);
+                vertices.push_back(grid[i01]);
+                vertices.push_back(grid[i11]);
+            }
+            if (r + 2 < ringCount) {
+                vertices.push_back(grid[i00]);
+                vertices.push_back(grid[i11]);
+                vertices.push_back(grid[i10]);
+            }
+        }
+    }
+    return vertices;
+}
+std::vector<Vertex> Ramp() {
+    // 1x1x1m wedge rising along +Z from y = -0.5 (at z = -0.5) to y = +0.5 (at z = +0.5)
+    const glm::vec3 b0(-0.5f, -0.5f, -0.5f);
+    const glm::vec3 b1( 0.5f, -0.5f, -0.5f);
+    const glm::vec3 b2( 0.5f, -0.5f,  0.5f);
+    const glm::vec3 b3(-0.5f, -0.5f,  0.5f);
+    const glm::vec3 t2( 0.5f,  0.5f,  0.5f);
+    const glm::vec3 t3(-0.5f,  0.5f,  0.5f);
+    const glm::vec3 nBot(0.0f, -1.0f, 0.0f);
+    const glm::vec3 nBack(0.0f, 0.0f, 1.0f);
+    const glm::vec3 nSlope = glm::normalize(glm::vec3(0.0f, 1.0f, -1.0f));
+    const glm::vec3 nLeft(-1.0f, 0.0f, 0.0f);
+    const glm::vec3 nRight(1.0f, 0.0f, 0.0f);
+    return {
+        // Bottom (-Y)
+        {b0, {0,0}, nBot}, {b1, {1,0}, nBot}, {b2, {1,1}, nBot},
+        {b0, {0,0}, nBot}, {b2, {1,1}, nBot}, {b3, {0,1}, nBot},
+        // Back (+Z)
+        {b3, {0,0}, nBack}, {b2, {1,0}, nBack}, {t2, {1,1}, nBack},
+        {b3, {0,0}, nBack}, {t2, {1,1}, nBack}, {t3, {0,1}, nBack},
+        // Slope (+Y / -Z)
+        {b0, {0,0}, nSlope}, {t3, {0,1}, nSlope}, {t2, {1,1}, nSlope},
+        {b0, {0,0}, nSlope}, {t2, {1,1}, nSlope}, {b1, {1,0}, nSlope},
+        // Left (-X)
+        {b0, {0,0}, nLeft}, {b3, {1,0}, nLeft}, {t3, {1,1}, nLeft},
+        // Right (+X)
+        {b1, {0,0}, nRight}, {t2, {1,1}, nRight}, {b2, {1,0}, nRight}
+    };
+}
+bool IsBuiltinPrimitiveKey(const std::string& key) {
+    return key == "builtin:cube" || key == "builtin:plane" || key == "builtin:sphere" ||
+           key == "builtin:cylinder" || key == "builtin:capsule" || key == "builtin:ramp";
+}
+std::vector<Vertex> BuildBuiltinVertices(const std::string& key) {
+    if (key == "builtin:plane") return Plane();
+    if (key == "builtin:sphere") return Sphere();
+    if (key == "builtin:cylinder") return Cylinder();
+    if (key == "builtin:capsule") return Capsule();
+    if (key == "builtin:ramp") return Ramp();
+    return Cube();
+}
+std::string BuiltinPrimitiveLabel(const std::string& key) {
+    if (key == "builtin:plane") return "Plane";
+    if (key == "builtin:sphere") return "Sphere";
+    if (key == "builtin:cylinder") return "Cylinder";
+    if (key == "builtin:capsule") return "Capsule";
+    if (key == "builtin:ramp") return "Ramp";
+    return "Cube";
+}
 bool Finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 GLuint UploadTexture(int w, int h, const unsigned char* pixels,bool sRGB) {
     GLuint id=0; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id);
@@ -234,6 +428,11 @@ void AssetManager::PumpLoading() {
 AssetManager::AssetManager(std::filesystem::path base, bool scanImmediately) : root(std::move(base)) {
     if (glGenVertexArrays != nullptr && glGenTextures != nullptr) {
         meshes.emplace("builtin:cube", std::make_unique<Model>(Cube()));
+        meshes.emplace("builtin:plane", std::make_unique<Model>(Plane()));
+        meshes.emplace("builtin:sphere", std::make_unique<Model>(Sphere()));
+        meshes.emplace("builtin:cylinder", std::make_unique<Model>(Cylinder()));
+        meshes.emplace("builtin:capsule", std::make_unique<Model>(Capsule()));
+        meshes.emplace("builtin:ramp", std::make_unique<Model>(Ramp()));
         const unsigned char white[] = {255, 255, 255, 255};
         textures.emplace("", UploadTexture(1, 1, white, false));
     }
@@ -258,9 +457,15 @@ std::filesystem::path AssetManager::Path(const std::string& key) const {
     return root/relative;
 }
 const Model& AssetManager::GetModel(const std::string& key) {
-    const std::string resolved = (key == "builtin:cube" || key.empty()) ? key : ResolveKey(key);
+    const std::string resolved = (IsBuiltinPrimitiveKey(key) || key.empty()) ? key : ResolveKey(key);
     const std::unordered_map<std::string, std::unique_ptr<Model>>::iterator found = meshes.find(resolved);
     if (found != meshes.end()) return *found->second;
+    if (IsBuiltinPrimitiveKey(resolved)) {
+        std::unique_ptr<Model> model = std::make_unique<Model>(BuildBuiltinVertices(resolved));
+        const Model& reference = *model;
+        meshes.emplace(resolved, std::move(model));
+        return reference;
+    }
     if (!failedMeshes.count(resolved)) {
         try {
             std::unique_ptr<Model> model = std::make_unique<Model>(ReadOBJ(Path(resolved), GetNormalsMode(resolved)));
@@ -274,7 +479,7 @@ const Model& AssetManager::GetModel(const std::string& key) {
 
 const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
 {
-    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key == "builtin:cloth_plane" || key.rfind("runtime:", 0) == 0);
+    const bool isBuiltinOrRuntime = (IsBuiltinPrimitiveKey(key) || key == "builtin:cloth_plane" || key.rfind("runtime:", 0) == 0);
     const std::string resolved = isBuiltinOrRuntime ? key : ResolveKey(key);
     if (resolved.empty())
         return nullptr;
@@ -291,9 +496,9 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
         try
         {
             MeshAsset loaded;
-            if (resolved == "builtin:cube")
+            if (IsBuiltinPrimitiveKey(resolved))
             {
-                loaded = BuildMeshAssetFromVertices(Cube(), "Cube");
+                loaded = BuildMeshAssetFromVertices(BuildBuiltinVertices(resolved), BuiltinPrimitiveLabel(resolved));
             }
             else if (resolved == "builtin:cloth_plane")
             {
@@ -373,7 +578,7 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
 
 const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
 {
-    const bool isBuiltinOrRuntime = (key == "builtin:cube" || key == "builtin:cloth_plane" || key.rfind("runtime:", 0) == 0);
+    const bool isBuiltinOrRuntime = (IsBuiltinPrimitiveKey(key) || key == "builtin:cloth_plane" || key.rfind("runtime:", 0) == 0);
     const std::string resolved = isBuiltinOrRuntime ? key : ResolveKey(key);
     if (resolved.empty())
         return nullptr;
@@ -769,8 +974,8 @@ GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     return textures.at("");
 }
 NormalsMode AssetManager::GetNormalsMode(const std::string& mesh) {
-    const std::string resolved = (mesh == "builtin:cube") ? mesh : ResolveKey(mesh);
-    if(resolved=="builtin:cube")return NormalsMode::Preserve;
+    const std::string resolved = IsBuiltinPrimitiveKey(mesh) ? mesh : ResolveKey(mesh);
+    if (IsBuiltinPrimitiveKey(resolved)) return NormalsMode::Preserve;
     const std::unordered_map<std::string, NormalsMode>::const_iterator found = normalsModes.find(resolved);
     if(found!=normalsModes.end())return found->second;
     NormalsMode mode=NormalsMode::Preserve;
@@ -804,7 +1009,15 @@ void AssetManager::SetNormalsMode(const std::string& mesh,NormalsMode mode) {
 
 
 void AssetManager::Scan() {
-    entries={{"builtin:cube","Cube",AssetKind::Mesh}};
+    entries = {
+        {"builtin:cube", "Cube", AssetKind::Mesh},
+        {"builtin:plane", "Plane", AssetKind::Mesh},
+        {"builtin:sphere", "Sphere", AssetKind::Mesh},
+        {"builtin:cylinder", "Cylinder", AssetKind::Mesh},
+        {"builtin:capsule", "Capsule", AssetKind::Mesh},
+        {"builtin:ramp", "Ramp", AssetKind::Mesh},
+    };
+    const std::size_t builtinCount = entries.size();
     registry.Clear();
     const auto scripts=root/"Scripts";
     if(std::filesystem::is_directory(scripts)) {
@@ -837,12 +1050,14 @@ void AssetManager::Scan() {
         else if(ext==".prefab") kind=AssetKind::Prefab;
         else if(ext==".zealscene" || ext==".scene") kind=AssetKind::Scene;
         else if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") kind = AssetKind::Audio;
+        else if (ext == ".zealcue") kind = AssetKind::SoundCue;
         else continue;
         const std::string key = std::filesystem::relative(entry.path(), root).generic_string();
         const std::string guid = registry.EnsureMetaAndRegister(key, entry.path());
         entries.push_back({ key, entry.path().stem().string(), kind, guid });
     }
-    std::sort(entries.begin()+1,entries.end(),[](const auto& a,const auto& b){ return a.key<b.key; });
+    std::sort(entries.begin() + static_cast<std::ptrdiff_t>(builtinCount), entries.end(),
+              [](const auto& a, const auto& b) { return a.key < b.key; });
     failedMeshes.clear();
     failedSkinned.clear();
     failedTextures.clear();
@@ -861,6 +1076,8 @@ std::string AssetManager::MatchingTexture(const std::string& mesh) const {
 
 std::string AssetManager::ResolveKey(const std::string& keyOrGuid) const
 {
+    if (keyOrGuid.rfind("builtin:", 0) == 0)
+        return keyOrGuid;
     return registry.ResolveKey(keyOrGuid);
 }
 
@@ -930,7 +1147,7 @@ std::shared_ptr<PreparedAssetBatch> AssetManager::CreatePreparedBatch(
     for (const auto& fk : failedTextures) batch->alreadyFailedTextures.insert(fk);
 
     auto resolveSafePath = [this](const std::string& rawKey, std::string& outResolved, std::filesystem::path& outFull) -> bool {
-        if (rawKey.empty() || rawKey == "builtin:cube" || rawKey == "builtin:cloth_plane" ||
+        if (rawKey.empty() || IsBuiltinPrimitiveKey(rawKey) || rawKey == "builtin:cloth_plane" ||
             rawKey.rfind("runtime:", 0) == 0) {
             return false;
         }

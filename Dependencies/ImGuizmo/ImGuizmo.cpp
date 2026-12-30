@@ -742,7 +742,7 @@ namespace IMGUIZMO_NAMESPACE
       TripodState mTripodState;
       TripodState mActiveTripodState;
 
-      float mAxisLimit=0.0025f;
+      float mAxisLimit=0.0008f;
       float mPlaneLimit=0.02f;
 
       // bounds stretching
@@ -2284,7 +2284,7 @@ namespace IMGUIZMO_NAMESPACE
 
       const vec_t screenCoord = makeVect(io.MousePos - ImVec2(gContext.mX, gContext.mY));
 
-      // compute
+      // Test 2-axis plane quads first so single axes cannot steal clicks from plane handles.
       for (int i = 0; i < 3 && type == MT_NONE; i++)
       {
          bool isAxisMasked = ((1 << i) & gContext.mAxisMask) != 0;
@@ -2298,6 +2298,29 @@ namespace IMGUIZMO_NAMESPACE
          const float len = IntersectRayPlane(gContext.mRayOrigin, gContext.mRayVector, BuildPlan(gContext.mModel.v.position, dirAxis));
          vec_t posOnPlan = gContext.mRayOrigin + gContext.mRayVector * len;
 
+         const float dx = dirPlaneX.Dot3((posOnPlan - gContext.mModel.v.position) * (1.f / gContext.mScreenFactor));
+         const float dy = dirPlaneY.Dot3((posOnPlan - gContext.mModel.v.position) * (1.f / gContext.mScreenFactor));
+         if (belowPlaneLimit && dx >= quadUV[0] && dx <= quadUV[4] && dy >= quadUV[1] && dy <= quadUV[3] && Contains(op, TRANSLATE_PLANS[i]))
+         {
+            if ((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked)
+               continue;
+            type = static_cast<MOVETYPE>(MT_MOVE_YZ + i);
+            if (gizmoHitProportion)
+            {
+               *gizmoHitProportion = makeVect(dx, dy, 0.f);
+            }
+         }
+      }
+
+      // Only if no 2-axis plane was hit, test the 3 single-axis arrows.
+      for (int i = 0; i < 3 && type == MT_NONE; i++)
+      {
+         bool isAxisMasked = ((1 << i) & gContext.mAxisMask) != 0;
+         vec_t dirPlaneX, dirPlaneY, dirAxis;
+         bool belowAxisLimit, belowPlaneLimit;
+         ComputeTripodAxisAndVisibility(i, dirAxis, dirPlaneX, dirPlaneY, belowAxisLimit, belowPlaneLimit);
+         dirAxis.TransformVector(gContext.mModel);
+
          const ImVec2 axisStartOnScreen = worldToPos(gContext.mModel.v.position + dirAxis * gContext.mScreenFactor * 0.1f, gContext.mViewProjection) - ImVec2(gContext.mX, gContext.mY);
          const ImVec2 axisEndOnScreen = worldToPos(gContext.mModel.v.position + dirAxis * gContext.mScreenFactor, gContext.mViewProjection) - ImVec2(gContext.mX, gContext.mY);
 
@@ -2305,22 +2328,8 @@ namespace IMGUIZMO_NAMESPACE
          if ((closestPointOnAxis - screenCoord).Length() < 12.f && Intersects(op, static_cast<OPERATION>(TRANSLATE_X << i))) // pixel size
          {
             if (isAxisMasked)
-               break;
+               continue;
             type = static_cast<MOVETYPE>(MT_MOVE_X + i);
-         }
-
-         const float dx = dirPlaneX.Dot3((posOnPlan - gContext.mModel.v.position) * (1.f / gContext.mScreenFactor));
-         const float dy = dirPlaneY.Dot3((posOnPlan - gContext.mModel.v.position) * (1.f / gContext.mScreenFactor));
-         if (belowPlaneLimit && dx >= quadUV[0] && dx <= quadUV[4] && dy >= quadUV[1] && dy <= quadUV[3] && Contains(op, TRANSLATE_PLANS[i]))
-         {
-            if ((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked)
-               break;
-            type = static_cast<MOVETYPE>(MT_MOVE_YZ + i);
-         }
-
-         if (gizmoHitProportion)
-         {
-            *gizmoHitProportion = makeVect(dx, dy, 0.f);
          }
       }
       return type;

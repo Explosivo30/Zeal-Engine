@@ -2,6 +2,8 @@
 
 Official **Manual** and **C++ Scripting API Reference** for **Zeal-Engine v1.3** (`Runtime API v8`), available in **English** and **Spanish**.
 
+**Online:** https://explosivo30.github.io/Zeal-Engine/ ([Manual EN](https://explosivo30.github.io/Zeal-Engine/#/en/manual/overview) · [Manual ES](https://explosivo30.github.io/Zeal-Engine/#/es/manual/overview) · [Scripting API](https://explosivo30.github.io/Zeal-Engine/#/en/api/index))
+
 This folder is a zero-build static web application (`index.html`, `assets/`, `content/`). All paths are relative and require no bundler or external CDN.
 
 ## Viewing Offline (Local Preview)

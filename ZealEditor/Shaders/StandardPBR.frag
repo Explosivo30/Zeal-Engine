@@ -22,6 +22,8 @@ uniform sampler2D uSsaoMap;
 
 uniform vec4 uAlbedoColor;
 uniform vec3 uEmissiveColor;
+uniform vec2 uUvTiling = vec2(1.0);
+uniform vec2 uUvOffset = vec2(0.0);
 uniform float uMetallic;
 uniform float uRoughness;
 uniform float uAoStrength;
@@ -41,7 +43,8 @@ layout(location=1) out uint pickingId;
 void main() {
     ZealApplyLodDither(vLodFade);
 
-    vec4 albedoSample = texture(uAlbedoMap, vUV);
+    vec2 uv = vUV * uUvTiling + uUvOffset;
+    vec4 albedoSample = texture(uAlbedoMap, uv);
     float alpha = albedoSample.a * vTint.a;
     if (alpha <= 0.002) discard;
     if (uAlphaCutoff > 0.0 && alpha < uAlphaCutoff) discard;
@@ -49,15 +52,15 @@ void main() {
 
     vec3 N = normalize(vNormal);
     if (uHasNormalMap != 0) {
-        vec3 mapN = ZealDecodeNormal(uNormalMap, vUV, uNormalMapIsBC5, uNormalScale);
+        vec3 mapN = ZealDecodeNormal(uNormalMap, uv, uNormalMapIsBC5, uNormalScale);
         N = normalize(vTBN * mapN);
     }
     if (!gl_FrontFacing) N = -N;
 
-    vec4 mr = texture(uMetallicRoughnessMap, vUV);
+    vec4 mr = texture(uMetallicRoughnessMap, uv);
     float roughness = clamp(mr.g * uRoughness, 0.04, 1.0);
     float metallic = clamp(mr.b * uMetallic, 0.0, 1.0);
-    float ao = mix(1.0, texture(uAoMap, vUV).r, uAoStrength);
+    float ao = mix(1.0, texture(uAoMap, uv).r, uAoStrength);
 
     vec3 V = normalize(uCamera.positionAndNear.xyz - vWorldPos);
     vec3 direct = vec3(0.0);
@@ -90,7 +93,7 @@ void main() {
     vec2 screenUV = gl_FragCoord.xy / max(uCamera.viewportAndJitter.xy, vec2(1.0));
     float ssao = texture(uSsaoMap, screenUV).r;
     vec3 ambient = ZealEvaluationAmbient(N, albedo * (1.0 - metallic * 0.5), ao * ssao, uAmbientSky, uAmbientGround);
-    vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
+    vec3 emissive = texture(uEmissiveMap, uv).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
 
     vec3 finalRgb = ZealApplyAtmosphericFog(direct + ambient + emissive, vWorldPos, uCamera.positionAndNear.xyz);
     if (uClusterHeatmap != 0) {

@@ -492,7 +492,7 @@ EditorPanel* Editor::FindPanel(const char* id) {
     return nullptr;
 }
 
-void Editor::OpenScript(const std::string& key) {
+void Editor::OpenScript(const std::string& key, int line) {
     const auto file = assets.Path(key);
     if (!std::filesystem::is_regular_file(file)) {
         Log("Script not found: " + key);
@@ -500,12 +500,12 @@ void Editor::OpenScript(const std::string& key) {
     }
     const std::string& editorPref = ZealUI::Preferences().externalCodeEditor;
     if (!editorPref.empty()) {
-        if (!Zeal::Platform::OpenFileWithApplication(file, std::filesystem::u8path(editorPref))) {
+        if (!Zeal::Platform::OpenFileWithApplication(file, std::filesystem::u8path(editorPref), line)) {
             Log("Could not launch the selected editor. Choose another under Edit > External Code Editor.");
         }
         return;
     }
-    if (!Zeal::Platform::OpenFileWithApplication(file)) {
+    if (!Zeal::Platform::OpenFileWithApplication(file, {}, line)) {
         Log("Could not open " + key + " in the code editor.");
     }
 }
@@ -2139,56 +2139,56 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point, uint32_
     std::string ext = std::filesystem::path(key).extension().string();
     for (char& c : ext)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    auto extractEmbeddedMaterials = [&](GameObject& target) {
+        try {
+            const std::filesystem::path gltfFullPath = assets.Path(key);
+            const std::filesystem::path outMatDir =
+                assets.Root() / "Assets" / "Materials" / gltfFullPath.stem();
+            const std::vector<std::string> extracted =
+                ExtractGltfMaterials(gltfFullPath, outMatDir, assets.Root(), false);
+            if (!extracted.empty()) {
+                assets.Scan();
+                target.materials.resize(extracted.size());
+                for (std::size_t slot = 0; slot < extracted.size(); ++slot) {
+                    const std::string guid = assets.GuidFor(extracted[slot]);
+                    target.materials[slot] = guid.empty() ? extracted[slot] : guid;
+                }
+            }
+        } catch (const std::exception& e) {
+            Log(std::string("glTF material extraction skipped: ") + e.what());
+        }
+    };
+
     if (ext == ".glb" || ext == ".gltf") {
         const SkinnedModelAsset* asset = assets.GetSkinnedAsset(key);
-        GameObject o;
-        o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
-        o.mesh.clear();
-        o.name = std::filesystem::path(key).stem().string();
-        o.skinnedMesh = SkinnedMeshRendererComponent{};
-        o.skinnedMesh->modelAsset = key;
-        o.skinnedMesh->texture = assets.MatchingTexture(key);
-        if (asset) {
-            // Auto-extract embedded glTF/GLB PBR materials into reusable .zealmat files (preserves existing files).
-            try {
-                const std::filesystem::path gltfFullPath = assets.Path(key);
-                const std::filesystem::path outMatDir =
-                    assets.Root() / "Assets" / "Materials" / gltfFullPath.stem();
-                const std::vector<std::string> extracted =
-                    ExtractGltfMaterials(gltfFullPath, outMatDir, assets.Root(), false);
-                if (!extracted.empty()) {
-                    assets.Scan();
-                    o.materials.resize(extracted.size());
-                    for (std::size_t slot = 0; slot < extracted.size(); ++slot) {
-                        const std::string guid = assets.GuidFor(extracted[slot]);
-                        o.materials[slot] = guid.empty() ? extracted[slot] : guid;
-                    }
-                }
-            } catch (const std::exception& e) {
-                Log(std::string("glTF material extraction skipped: ") + e.what());
-            }
+        const bool isSkinned = asset && (!asset->skeleton.bones.empty() || !asset->clips.empty());
+        if (isSkinned) {
+            GameObject o;
+            o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
+            o.mesh.clear();
+            o.name = std::filesystem::path(key).stem().string();
+            o.skinnedMesh = SkinnedMeshRendererComponent{};
+            o.skinnedMesh->modelAsset = key;
+            o.skinnedMesh->texture = assets.MatchingTexture(key);
+            extractEmbeddedMaterials(o);
+            o.animator = AnimatorComponent{};
             if (!asset->clips.empty()) {
-                o.animator = AnimatorComponent{};
                 o.animator->clipName = asset->clips.front().name;
                 o.animator->loop = true;
                 o.animator->playing = true;
             }
-            const auto extent = asset->boundsMax - asset->boundsMin;
-            const float size = std::max({extent.x, extent.y, extent.z, 0.001f});
-            const float scale = 2.0f / size;
-            o.transform.scale = glm::vec3(scale);
-            const auto center = (asset->boundsMin + asset->boundsMax) * 0.5f;
-            o.transform.position = point - glm::vec3(center.x, asset->boundsMin.y, center.z) * scale;
-        } else {
-            o.transform.position = point;
+            o.transform.scale = glm::vec3(1.0f);
+            const glm::vec3 center = (asset->boundsMin + asset->boundsMax) * 0.5f;
+            o.transform.position = point - glm::vec3(center.x, asset->boundsMin.y, center.z);
+            const std::vector<uint32_t> beforeSel = ActiveSelection();
+            const uint32_t newId = scene.Add(std::move(o));
+            selection.SelectSingle(newId);
+            PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
+                "Add " + scene.Find(newId)->name, scene, {newId}, {}, beforeSel, ActiveSelection()));
+            SendObjectToCollab(newId);
+            return newId;
         }
-        const std::vector<uint32_t> beforeSel = ActiveSelection();
-        const uint32_t newId = scene.Add(std::move(o));
-        selection.SelectSingle(newId);
-        PushExecutedCommand(CreateObjectsCommand::FromSceneObjects(
-            "Add " + scene.Find(newId)->name, scene, {newId}, {}, beforeSel, ActiveSelection()));
-        SendObjectToCollab(newId);
-        return newId;
     }
 
     const Model& model = assets.GetModel(key);
@@ -2196,15 +2196,35 @@ uint32_t Editor::AddMesh(const std::string& key, const glm::vec3& point, uint32_
     o.parent = (parentId != 0 && scene.Find(parentId) != nullptr) ? parentId : 0u;
     o.mesh = key;
     o.collider = ColliderComponent{};
-    o.collider->type = key == "builtin:cube" ? ColliderType::Box : ColliderType::Mesh;
-    o.name = key == "builtin:cube" ? "Cube" : std::filesystem::path(key).stem().string();
+    if (key == "builtin:cube") {
+        o.name = "Cube";
+        o.collider->type = ColliderType::Box;
+    } else if (key == "builtin:plane") {
+        o.name = "Plane";
+        o.collider->type = ColliderType::Box;
+    } else if (key == "builtin:sphere") {
+        o.name = "Sphere";
+        o.collider->type = ColliderType::Sphere;
+    } else if (key == "builtin:cylinder") {
+        o.name = "Cylinder";
+        o.collider->type = ColliderType::ConvexHull;
+    } else if (key == "builtin:capsule") {
+        o.name = "Capsule";
+        o.collider->type = ColliderType::Capsule;
+    } else if (key == "builtin:ramp") {
+        o.name = "Ramp";
+        o.collider->type = ColliderType::ConvexHull;
+    } else {
+        o.name = std::filesystem::path(key).stem().string();
+        o.collider->type = ColliderType::Mesh;
+    }
     o.texture = assets.MatchingTexture(key);
-    const auto extent = model.Max() - model.Min();
-    const float size = std::max({extent.x, extent.y, extent.z, .001f});
-    const float scale = key == "builtin:cube" ? 1.f : 2.f / size;
-    o.transform.scale = glm::vec3(scale);
-    const auto center = (model.Min() + model.Max()) * .5f;
-    o.transform.position = point - glm::vec3(center.x, model.Min().y, center.z) * scale;
+    if (ext == ".glb" || ext == ".gltf") {
+        extractEmbeddedMaterials(o);
+    }
+    o.transform.scale = glm::vec3(1.0f);
+    const glm::vec3 center = (model.Min() + model.Max()) * 0.5f;
+    o.transform.position = point - glm::vec3(center.x, model.Min().y, center.z);
     const std::vector<uint32_t> beforeSel = ActiveSelection();
     const uint32_t newId = scene.Add(std::move(o));
     selection.SelectSingle(newId);
@@ -2362,8 +2382,13 @@ void Editor::ImportDroppedFiles(const std::vector<std::filesystem::path>& paths)
         Notify(msg, ToastKind::Success, 3.0f);
     }
     for (const std::string& err : res.errors) {
-        Log("[Error] Import failed: " + err);
-        Notify("Import error: " + err, ToastKind::Error, 4.0f);
+        if (err.rfind("[Warning] ", 0) == 0) {
+            Log(err);
+            Notify(err.substr(10), ToastKind::Warning, 5.0f);
+        } else {
+            Log("[Error] Import failed: " + err);
+            Notify(err, ToastKind::Error, 4.5f);
+        }
     }
     if (res.importedCount == 0 && res.errors.empty() && res.skippedCount > 0) {
         Notify("Unsupported file type(s) dropped.", ToastKind::Warning, 2.5f);
@@ -2798,7 +2823,7 @@ void Editor::PollScriptBuild() {
     } catch (const std::exception& e) {
         playRequested = false;
         failedSources = buildingSources;
-        Log(e.what());
+        Log(std::string("[Error] ") + e.what());
         ImGui::SetWindowFocus("###Console");
     }
 }
@@ -2829,7 +2854,7 @@ void Editor::StartScriptBuild(bool enterPlay) {
             }
         } catch (const std::exception& error) {
             failedSources = buildingSources;
-            Log(error.what());
+            Log(std::string("[Error] ") + error.what());
             return;
         }
     }
@@ -4105,6 +4130,8 @@ void Editor::Frame(float dt) {
     Shell();
     if (LoadingFrame())
         return;
+
+    renderer.ApplySceneLighting(RenderScene().lighting);
 
     for (const std::unique_ptr<EditorPanel>& panel : panels) {
         if (!panel->open) {

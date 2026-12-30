@@ -3,9 +3,13 @@
 #include "../EngineRuntimeZeal/Material.h"
 #include "../EngineRuntimeZeal/Scene.h"
 
+#include <json.hpp>
+
 #include <algorithm>
 #include <cctype>
+#include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 namespace AssetOperations {
 
@@ -48,11 +52,11 @@ std::string ToRelKey(const std::filesystem::path& root, const std::filesystem::p
 }
 
 std::filesystem::path TargetSubfolderForExtension(const std::string& extLower) {
-    if (extLower == ".obj" || extLower == ".gltf" || extLower == ".glb" || extLower == ".fbx" || extLower == ".mtl") {
+    if (extLower == ".obj" || extLower == ".gltf" || extLower == ".glb" || extLower == ".mtl") {
         return std::filesystem::path("Assets") / "Models";
     }
     if (extLower == ".png" || extLower == ".jpg" || extLower == ".jpeg" || extLower == ".tga" ||
-        extLower == ".bmp" || extLower == ".hdr" || extLower == ".ktx2") {
+        extLower == ".bmp" || extLower == ".ktx2") {
         return std::filesystem::path("Assets") / "Textures";
     }
     if (extLower == ".zealmat") {
@@ -84,18 +88,160 @@ bool MatchesTypeToken(AssetKind kind, const std::string& token) {
     return false;
 }
 
+std::string NormalizePathKey(const std::filesystem::path& p) {
+    std::error_code ec;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(p, ec);
+    return LowerAscii((ec ? p.lexically_normal() : canonical).generic_string());
+}
+
+bool IsExternalGltfUri(const std::string& uri) {
+    if (uri.empty()) return false;
+    if (uri.rfind("data:", 0) == 0) return false;
+    if (uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0) return false;
+    return true;
+}
+
+std::filesystem::path MakeUniqueSubdir(const std::filesystem::path& parentDir, const std::string& stem) {
+    std::filesystem::path candidate = parentDir / stem;
+    int suffix = 1;
+    while (std::filesystem::exists(candidate)) {
+        candidate = parentDir / (stem + "_" + std::to_string(suffix++));
+    }
+    return candidate;
+}
+
 } // namespace
 
 ImportSummary ImportExternalFiles(const std::filesystem::path& projectRoot,
                                   const std::vector<std::filesystem::path>& sourcePaths) {
     ImportSummary summary;
+    std::unordered_set<std::string> consumedPaths;
+
+    // First pass: import .gltf files into dedicated Assets/Models/<stem>/ subfolders along with companion .bin/textures
+    for (const std::filesystem::path& src : sourcePaths) {
+        try {
+            if (!std::filesystem::is_regular_file(src)) continue;
+            const std::string extLower = LowerAscii(src.extension().string());
+            if (extLower != ".gltf") continue;
+
+            consumedPaths.insert(NormalizePathKey(src));
+            const std::string cleanStem = SanitizeStem(src.stem().string(), "Model");
+            const std::filesystem::path modelsRoot = projectRoot / "Assets" / "Models";
+            std::filesystem::create_directories(modelsRoot);
+            const std::filesystem::path targetDir = MakeUniqueSubdir(modelsRoot, cleanStem);
+            std::filesystem::create_directories(targetDir);
+
+            const std::filesystem::path dstGltf = targetDir / src.filename();
+            std::filesystem::copy_file(src, dstGltf, std::filesystem::copy_options::overwrite_existing);
+
+            std::vector<std::string> externalUris;
+            std::unordered_set<std::string> seenUris;
+            auto addUri = [&](const std::string& uri) {
+                if (!IsExternalGltfUri(uri)) return;
+                if (seenUris.insert(uri).second) {
+                    externalUris.push_back(uri);
+                }
+            };
+
+            try {
+                std::ifstream in(src);
+                if (in) {
+                    const nlohmann::json j = nlohmann::json::parse(in);
+                    if (j.contains("buffers") && j["buffers"].is_array()) {
+                        for (const auto& buf : j["buffers"]) {
+                            if (buf.is_object() && buf.contains("uri") && buf["uri"].is_string()) {
+                                addUri(buf["uri"].get<std::string>());
+                            }
+                        }
+                    }
+                    if (j.contains("images") && j["images"].is_array()) {
+                        for (const auto& img : j["images"]) {
+                            if (img.is_object() && img.contains("uri") && img["uri"].is_string()) {
+                                addUri(img["uri"].get<std::string>());
+                            }
+                        }
+                    }
+                }
+            } catch (...) {
+                // If JSON parsing fails, still check for sibling .bin below
+            }
+
+            const std::filesystem::path siblingBin = src.parent_path() / (src.stem().string() + ".bin");
+            if (std::filesystem::is_regular_file(siblingBin)) {
+                addUri(siblingBin.filename().string());
+            }
+
+            std::vector<std::string> missingUris;
+            for (const std::string& uri : externalUris) {
+                const std::filesystem::path relUri = std::filesystem::u8path(uri).lexically_normal();
+                if (relUri.is_absolute() || (!relUri.empty() && *relUri.begin() == "..")) {
+                    missingUris.push_back(uri);
+                    continue;
+                }
+                std::filesystem::path resolvedSrc = src.parent_path() / relUri;
+                if (!std::filesystem::is_regular_file(resolvedSrc)) {
+                    resolvedSrc.clear();
+                    const std::string wantedName = LowerAscii(relUri.filename().string());
+                    for (const std::filesystem::path& candidate : sourcePaths) {
+                        if (std::filesystem::is_regular_file(candidate) &&
+                            LowerAscii(candidate.filename().string()) == wantedName) {
+                            resolvedSrc = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (!resolvedSrc.empty() && std::filesystem::is_regular_file(resolvedSrc)) {
+                    const std::filesystem::path dstDep = targetDir / relUri;
+                    if (dstDep.has_parent_path()) {
+                        std::filesystem::create_directories(dstDep.parent_path());
+                    }
+                    std::filesystem::copy_file(resolvedSrc, dstDep, std::filesystem::copy_options::overwrite_existing);
+                    consumedPaths.insert(NormalizePathKey(resolvedSrc));
+                } else {
+                    missingUris.push_back(uri);
+                }
+            }
+
+            if (!missingUris.empty()) {
+                std::string missingList;
+                for (std::size_t i = 0; i < missingUris.size(); ++i) {
+                    if (i > 0) missingList += ", ";
+                    missingList += missingUris[i];
+                }
+                summary.errors.push_back(
+                    "[Warning] " + src.filename().string() +
+                    ": faltan archivos externos (" + missingList +
+                    "). Exporta como .glb autocontenido para evitar enlaces rotos.");
+            }
+
+            summary.importedRelPaths.push_back(ToRelKey(projectRoot, dstGltf));
+            ++summary.importedCount;
+        } catch (const std::exception& e) {
+            summary.errors.push_back(src.filename().string() + ": " + e.what());
+        }
+    }
+
+    // Second pass: import remaining files
     for (const std::filesystem::path& src : sourcePaths) {
         try {
             if (!std::filesystem::is_regular_file(src)) {
                 ++summary.skippedCount;
                 continue;
             }
+            if (consumedPaths.count(NormalizePathKey(src)) > 0) {
+                continue;
+            }
             const std::string extLower = LowerAscii(src.extension().string());
+            if (extLower == ".fbx") {
+                ++summary.skippedCount;
+                summary.errors.push_back(src.filename().string() + ": FBX no soportado: expórtalo como .glb desde Blender");
+                continue;
+            }
+            if (extLower == ".hdr") {
+                ++summary.skippedCount;
+                summary.errors.push_back(src.filename().string() + ": HDR no soportado actualmente: usa texturas PNG/JPG/TGA/KTX2");
+                continue;
+            }
             const std::filesystem::path relDir = TargetSubfolderForExtension(extLower);
             if (relDir.empty()) {
                 ++summary.skippedCount;
@@ -119,7 +265,7 @@ bool RenameAssetPreservingGuid(const std::filesystem::path& projectRoot,
                                const std::string& newStem,
                                std::string& outNewKey,
                                std::string& outError) {
-    if (oldKey.empty() || oldKey == "builtin:cube") {
+    if (oldKey.empty() || oldKey.rfind("builtin:", 0) == 0) {
         outError = "Built-in assets cannot be renamed.";
         return false;
     }
@@ -161,7 +307,7 @@ bool DuplicateAssetFile(const std::filesystem::path& projectRoot,
                         const std::string& key,
                         std::string& outNewKey,
                         std::string& outError) {
-    if (key.empty() || key == "builtin:cube") {
+    if (key.empty() || key.rfind("builtin:", 0) == 0) {
         outError = "Built-in assets cannot be duplicated.";
         return false;
     }
@@ -185,7 +331,7 @@ bool DuplicateAssetFile(const std::filesystem::path& projectRoot,
 bool DeleteAssetFile(const std::filesystem::path& projectRoot,
                      const std::string& key,
                      std::string& outError) {
-    if (key.empty() || key == "builtin:cube") {
+    if (key.empty() || key.rfind("builtin:", 0) == 0) {
         outError = "Built-in assets cannot be deleted.";
         return false;
     }

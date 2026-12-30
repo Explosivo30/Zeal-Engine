@@ -232,8 +232,10 @@ void AnimationPanel::DrawPreview(Editor& editor, const SkinnedModelAsset& asset,
         preview->gpuDrivenEnabled = false;
     }
 
-    Scene& scene = sceneView ? environment : isolated;
-    GameObject* actor = scene.Find(actorId);
+    const bool useSceneRef = sceneView && (actorId != 0);
+    const uint32_t targetActorId = useSceneRef ? actorId : previewActorId;
+    Scene& scene = useSceneRef ? environment : isolated;
+    GameObject* actor = scene.Find(targetActorId);
 
     if (!actor || !actor->skinnedMesh)
     {
@@ -241,7 +243,7 @@ void AnimationPanel::DrawPreview(Editor& editor, const SkinnedModelAsset& asset,
     }
 
     std::vector<glm::mat4> globals;
-    ComputeSkinMatrices(asset.skeleton, pose.bones, globals, palettes[actorId]);
+    ComputeSkinMatrices(asset.skeleton, pose.bones, globals, palettes[targetActorId]);
     actor->skinnedMesh->morphWeights = pose.shapes;
 
     const float scale = ImGui::GetWindowViewport()->DpiScale;
@@ -285,7 +287,7 @@ void AnimationPanel::DrawPreview(Editor& editor, const SkinnedModelAsset& asset,
 
     if (!editingGraph)
     {
-        const glm::mat4 world = scene.WorldMatrix(actorId);
+        const glm::mat4 world = scene.WorldMatrix(targetActorId);
         const glm::mat4 view = camera.View();
         const glm::mat4 projection = camera.Projection(size.x / size.y);
         const glm::mat4 mvp = projection * view * world;

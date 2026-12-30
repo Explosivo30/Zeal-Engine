@@ -849,6 +849,22 @@ void PlayerApp::UpdateUI(int fbWidth, int fbHeight) {
                 data.summary = "Quick Save";
                 data.SetVector3("cameraPos", Vector3(camera.position));
                 SaveSystem::SaveSlot("quicksave", data);
+            } else if (action == "ui.quit") {
+                if (window) {
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
+                }
+            } else if (action.rfind("ui.load_scene:", 0) == 0) {
+                const std::string target = action.substr(14);
+                if (!target.empty()) {
+                    fs::path targetPath = fs::u8path(target);
+                    if (!targetPath.is_absolute()) {
+                        const fs::path assetPath = assets ? assets->Path(target) : (gameRoot / targetPath);
+                        targetPath = fs::is_regular_file(assetPath) ? assetPath : (gameRoot / targetPath);
+                    }
+                    if (fs::is_regular_file(targetPath)) {
+                        SceneManager::LoadScene(targetPath.u8string().c_str());
+                    }
+                }
             }
         }
     }
@@ -1169,10 +1185,18 @@ int PlayerApp::Run() {
         if (renderer->Width() != renderW || renderer->Height() != renderH) {
             renderer->Resize(renderW, renderH);
         }
-        renderer->shadowsEnabled = (activeGs.qualityPreset >= 1);
-        renderer->ssaoEnabled = (activeGs.qualityPreset >= ZealConstants::Player::SsaoMinQuality);
-        renderer->bloomEnabled = (activeGs.qualityPreset >= 1);
-        renderer->fxaaEnabled = (activeGs.qualityPreset >= 1);
+        const bool presetShadows = (activeGs.qualityPreset >= 1);
+        const bool presetSsao = (activeGs.qualityPreset >= ZealConstants::Player::SsaoMinQuality);
+        const bool presetBloom = (activeGs.qualityPreset >= 1);
+        const bool presetFxaa = (activeGs.qualityPreset >= 1);
+        renderer->shadowsEnabled = scene.lighting.shadowsEnabled && presetShadows;
+        renderer->ssaoEnabled = scene.lighting.ssaoEnabled && presetSsao;
+        renderer->skyboxEnabled = scene.lighting.skyboxEnabled;
+        renderer->bloomEnabled = scene.lighting.bloomEnabled && presetBloom;
+        renderer->fxaaEnabled = scene.lighting.fxaaEnabled && presetFxaa;
+        renderer->exposure = scene.lighting.exposure;
+        renderer->bloomThreshold = scene.lighting.bloomThreshold;
+        renderer->bloomIntensity = scene.lighting.bloomIntensity;
 
         UpdateInputAndCamera(Time::DeltaTime(), renderW, renderH);
         if (options.smokeTest && nextSmokeClick < options.smokeClickTargets.size() && renderedFrames >= ZealConstants::Player::SmokeClickDelayFrames) {

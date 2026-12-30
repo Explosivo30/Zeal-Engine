@@ -18,11 +18,26 @@
 
 using namespace ZealEditorUtil;
 
+namespace {
+
+struct PlayModeObjectSnapshot {
+    bool valid = false;
+    uint32_t sourceId = 0;
+    std::string sourceName;
+    std::string objectJson;
+};
+
+PlayModeObjectSnapshot s_playSnapshot;
+
+} // namespace
+
 void Editor::DrawInspectorPanel(bool* pOpen) {
     using namespace ZealUI;
     const auto pal = BuildPalette();
     const std::string title = PanelTitle("Inspector", "Inspector", "Inspector");
     ImGui::Begin(title.c_str(), pOpen);
+
+    Scene& activeScene = playing ? playScene : scene;
 
     // Top Inspector Lock bar (pin current object while browsing assets or selecting other objects)
     {
@@ -44,7 +59,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             ImGui::SetTooltip("%s", TR("Lock Inspector to the current object.",
                                        "Fija el Inspector en el objeto actual."));
         }
-        if (inspectorLocked && currentTargetId != 0 && (playing ? playScene : scene).Find(currentTargetId) == nullptr) {
+        if (inspectorLocked && currentTargetId != 0 && activeScene.Find(currentTargetId) == nullptr) {
             inspectorLocked = false;
             inspectorLockedId = 0;
         }
@@ -58,7 +73,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     }
 
     const uint32_t targetId = inspectorLocked ? inspectorLockedId : selection.Active();
-    auto* object = (playing ? playScene : scene).Find(targetId);
+    auto* object = activeScene.Find(targetId);
     if (!object) {
         ImGui::Spacing();
         ImGui::TextColored(pal.textMuted, "%s",
@@ -94,6 +109,68 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         SendObjectToCollab(object->id);
         transformSent = true;
     };
+
+    if (playing) {
+        const ImVec2 bMin = ImGui::GetCursorScreenPos();
+        const float bW = std::max(80.0f, ImGui::GetContentRegionAvail().x);
+        const float bH = 26.0f;
+        const ImVec2 bMax{bMin.x + bW, bMin.y + bH};
+        auto* dl = ImGui::GetWindowDrawList();
+        const ImU32 amberBorder = IM_COL32(242, 162, 46, 255);
+        const ImU32 amberBg = IM_COL32(242, 162, 46, 48);
+        dl->AddRectFilled(bMin, bMax, amberBg, 5.0f);
+        dl->AddRect(bMin, bMax, amberBorder, 5.0f, 0, 1.1f);
+        dl->AddCircleFilled({bMin.x + 12.0f, bMin.y + bH * 0.5f}, 4.0f, amberBorder, 12);
+        const char* playMsg = TR("Play Mode: temporary changes", "Play Mode: cambios temporales");
+        dl->AddText({bMin.x + 22.0f, bMin.y + (bH - ImGui::GetTextLineHeight()) * 0.5f},
+                    IM_COL32(255, 226, 172, 255), playMsg);
+        ImGui::Dummy({bW, bH});
+        if (RebelUI::Button(TR("Copy Values", "Copiar valores"), {bW, 22.0f}, RebelUI::Kind::Secondary)) {
+            s_playSnapshot.valid = true;
+            s_playSnapshot.sourceId = object->id;
+            s_playSnapshot.sourceName = object->name;
+            s_playSnapshot.objectJson = Scene::EncodeObjectJson(*object);
+            Notify(TR("Copied Play Mode values from ", "Valores de Play copiados de ") + object->name,
+                   ToastKind::Success, 2.2f);
+        }
+        ImGui::Spacing();
+    } else if (s_playSnapshot.valid && !lockedByOther) {
+        const float availW = ImGui::GetContentRegionAvail().x;
+        const float clearW = 24.0f;
+        const float pasteW = std::max(80.0f, availW - clearW - 4.0f);
+        if (RebelUI::Button(TR("Paste Play Values", "Pegar valores de Play"), {pasteW, 24.0f},
+                            RebelUI::Kind::Primary)) {
+            try {
+                GameObject pasted = Scene::DecodeObjectJson(s_playSnapshot.objectJson);
+                const uint32_t keepId = object->id;
+                const uint32_t keepParent = object->parent;
+                const std::string keepName = object->name;
+                *object = std::move(pasted);
+                object->id = keepId;
+                object->parent = keepParent;
+                if (s_playSnapshot.sourceId != keepId) {
+                    object->name = keepName;
+                }
+                scene.MarkTransformDirty(object->id);
+                commitObjectEdit("Paste Play Mode Values");
+                Notify(TR("Pasted Play Mode values (Ctrl+Z to undo)",
+                          "Valores de Play pegados (Ctrl+Z para deshacer)"),
+                       ToastKind::Success, 2.5f);
+            } catch (const std::exception& e) {
+                Log(e.what());
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s: %s", TR("From Play snapshot", "Desde copia de Play"),
+                              s_playSnapshot.sourceName.c_str());
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (RebelUI::Button("X##ClearPlaySnap", {clearW, 24.0f}, RebelUI::Kind::Utility)) {
+            s_playSnapshot.valid = false;
+            s_playSnapshot.objectJson.clear();
+        }
+        ImGui::Spacing();
+    }
 
     if (lockedByOther) {
         const ImVec2 bMin = ImGui::GetCursorScreenPos();
@@ -150,8 +227,10 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
 
         ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(playing);
         if (RebelUI::IconButton("##DupObj", RebelUI::Icon::Duplicate, TR("Duplicate (Ctrl+D)", "Duplicar (Ctrl+D)"),
                                 {28.0f, ImGui::GetFrameHeight()}, RebelUI::Kind::Secondary)) {
+            ImGui::EndDisabled();
             ImGui::EndDisabled();
             DuplicateSelection();
             ImGui::End();
@@ -161,10 +240,12 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         if (RebelUI::IconButton("##DelObj", RebelUI::Icon::Trash, TR("Delete (Del)", "Eliminar (Supr)"),
                                 {28.0f, ImGui::GetFrameHeight()}, RebelUI::Kind::Destructive)) {
             ImGui::EndDisabled();
+            ImGui::EndDisabled();
             DeleteSelection();
             ImGui::End();
             return;
         }
+        ImGui::EndDisabled();
     }
 
     // Editable Tag row used by ScriptGameObject::FindWithTag / CompareTag
@@ -269,16 +350,18 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         if (card.resetClicked) {
             std::vector<EditTransformCommand::Entry> entries;
             for (std::size_t si = 0; si < selectedSet.size(); ++si) {
-                GameObject* target = scene.Find(selectedSet[si]);
-                if (target != nullptr && !IsObjectLockedByOther(target->id)) {
+                GameObject* target = activeScene.Find(selectedSet[si]);
+                if (target != nullptr && (playing || !IsObjectLockedByOther(target->id))) {
                     const Transform before = target->transform;
                     target->transform = Transform{};
-                    scene.MarkTransformDirty(target->id);
-                    SendTransformToCollab(target->id, target->transform);
-                    entries.push_back({target->id, before, target->transform});
+                    activeScene.MarkTransformDirty(target->id);
+                    if (!playing) {
+                        SendTransformToCollab(target->id, target->transform);
+                        entries.push_back({target->id, before, target->transform});
+                    }
                 }
             }
-            if (!entries.empty()) {
+            if (!playing && !entries.empty()) {
                 PushExecutedCommand(std::make_unique<EditTransformCommand>(
                     "Reset Transform " + object->name, std::move(entries), 0ULL));
                 history.BreakMergeChain();
@@ -295,20 +378,22 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                     const glm::vec3 delta = newPosition - object->transform.position;
                     std::vector<EditTransformCommand::Entry> entries;
                     for (std::size_t si = 0; si < selectedSet.size(); ++si) {
-                        GameObject* target = scene.Find(selectedSet[si]);
-                        if (target != nullptr && !IsObjectLockedByOther(target->id)) {
+                        GameObject* target = activeScene.Find(selectedSet[si]);
+                        if (target != nullptr && (playing || !IsObjectLockedByOther(target->id))) {
                             const Transform before = target->transform;
                             SetTransformCommand collabCommand{};
                             collabCommand.objectId = target->id;
                             collabCommand.localTransform = target->transform;
                             collabCommand.localTransform.position =
                                 (target->id == object->id) ? newPosition : (target->transform.position + delta);
-                            ApplySetTransform(scene, collabCommand);
-                            SendTransformToCollab(target->id, target->transform);
-                            entries.push_back({target->id, before, target->transform});
+                            ApplySetTransform(activeScene, collabCommand);
+                            if (!playing) {
+                                SendTransformToCollab(target->id, target->transform);
+                                entries.push_back({target->id, before, target->transform});
+                            }
                         }
                     }
-                    if (!entries.empty()) {
+                    if (!playing && !entries.empty()) {
                         PushExecutedCommand(std::make_unique<EditTransformCommand>(
                             "Move " + object->name, std::move(entries),
                             CommandHistory::MakeMergeKey(object->id, 101u)));
@@ -320,18 +405,20 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                     const glm::vec3 delta = newRotation - object->transform.rotation;
                     std::vector<EditTransformCommand::Entry> entries;
                     for (std::size_t si = 0; si < selectedSet.size(); ++si) {
-                        GameObject* target = scene.Find(selectedSet[si]);
-                        if (target != nullptr && !IsObjectLockedByOther(target->id)) {
+                        GameObject* target = activeScene.Find(selectedSet[si]);
+                        if (target != nullptr && (playing || !IsObjectLockedByOther(target->id))) {
                             const Transform before = target->transform;
                             const glm::vec3 targetRot =
                                 (target->id == object->id) ? newRotation : (target->transform.rotation + delta);
                             SetLocalRotation(target->transform, targetRot);
-                            scene.MarkTransformDirty(target->id);
-                            SendTransformToCollab(target->id, target->transform);
-                            entries.push_back({target->id, before, target->transform});
+                            activeScene.MarkTransformDirty(target->id);
+                            if (!playing) {
+                                SendTransformToCollab(target->id, target->transform);
+                                entries.push_back({target->id, before, target->transform});
+                            }
                         }
                     }
-                    if (!entries.empty()) {
+                    if (!playing && !entries.empty()) {
                         PushExecutedCommand(std::make_unique<EditTransformCommand>(
                             "Rotate " + object->name, std::move(entries),
                             CommandHistory::MakeMergeKey(object->id, 102u)));
@@ -344,20 +431,22 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                     const glm::vec3 delta = clampedScale - object->transform.scale;
                     std::vector<EditTransformCommand::Entry> entries;
                     for (std::size_t si = 0; si < selectedSet.size(); ++si) {
-                        GameObject* target = scene.Find(selectedSet[si]);
-                        if (target != nullptr && !IsObjectLockedByOther(target->id)) {
+                        GameObject* target = activeScene.Find(selectedSet[si]);
+                        if (target != nullptr && (playing || !IsObjectLockedByOther(target->id))) {
                             const Transform before = target->transform;
                             const glm::vec3 targetScale =
                                 (target->id == object->id)
                                     ? clampedScale
                                     : glm::max(target->transform.scale + delta, glm::vec3(MinimumScale));
                             SetLocalScale(target->transform, targetScale);
-                            scene.MarkTransformDirty(target->id);
-                            SendTransformToCollab(target->id, target->transform);
-                            entries.push_back({target->id, before, target->transform});
+                            activeScene.MarkTransformDirty(target->id);
+                            if (!playing) {
+                                SendTransformToCollab(target->id, target->transform);
+                                entries.push_back({target->id, before, target->transform});
+                            }
                         }
                     }
-                    if (!entries.empty()) {
+                    if (!playing && !entries.empty()) {
                         PushExecutedCommand(std::make_unique<EditTransformCommand>(
                             "Scale " + object->name, std::move(entries),
                             CommandHistory::MakeMergeKey(object->id, 103u)));
@@ -365,6 +454,50 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                     transformSent = true;
                 }
                 ImGui::EndTable();
+            }
+
+            if (!object->mesh.empty() || (object->skinnedMesh && !object->skinnedMesh->modelAsset.empty())) {
+                ImGui::Spacing();
+                if (RebelUI::Button(TR("Normalize to 2m", "Normalizar a 2m"),
+                                    {ImGui::GetContentRegionAvail().x, 22.0f}, RebelUI::Kind::Secondary)) {
+                    glm::vec3 extent{1.0f};
+                    bool hasBounds = false;
+                    if (object->skinnedMesh && !object->skinnedMesh->modelAsset.empty()) {
+                        if (const SkinnedModelAsset* sk = assets.GetSkinnedAsset(object->skinnedMesh->modelAsset)) {
+                            extent = glm::abs(sk->boundsMax - sk->boundsMin);
+                            hasBounds = true;
+                        }
+                    }
+                    if (!hasBounds && !object->mesh.empty()) {
+                        if (const GpuMesh* gm = assets.GetGpuMesh(object->mesh)) {
+                            extent = glm::abs(gm->BoundsMax() - gm->BoundsMin());
+                            hasBounds = true;
+                        } else if (const MeshAsset* ma = assets.GetMeshAsset(object->mesh)) {
+                            extent = glm::abs(ma->boundsMax - ma->boundsMin);
+                            hasBounds = true;
+                        }
+                    }
+                    const float maxExtent = std::max({extent.x, extent.y, extent.z});
+                    if (maxExtent > 1e-4f) {
+                        const Transform before = object->transform;
+                        const glm::vec3 normalizedScale = glm::max(glm::vec3(2.0f / maxExtent), glm::vec3(MinimumScale));
+                        SetLocalScale(object->transform, normalizedScale);
+                        activeScene.MarkTransformDirty(object->id);
+                        if (!playing) {
+                            std::vector<EditTransformCommand::Entry> entries;
+                            entries.push_back({object->id, before, object->transform});
+                            PushExecutedCommand(std::make_unique<EditTransformCommand>(
+                                "Normalize Scale to 2m", std::move(entries), 0ULL));
+                            history.BreakMergeChain();
+                            SendTransformToCollab(object->id, object->transform);
+                        }
+                        transformSent = true;
+                    }
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", TR("Scales the mesh so its largest bounding dimension equals 2 meters.",
+                                               "Escala la malla para que su dimensión máxima sea de 2 metros."));
+                }
             }
             RebelUI::EndComponentCard();
         }
@@ -391,6 +524,16 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
             commitObjectEdit("Reset Mesh Renderer");
         }
         if (card.open) {
+            bool hasAssignedMaterial = false;
+            for (const std::string& matSlot : object->materials) {
+                if (!matSlot.empty()) {
+                    hasAssignedMaterial = true;
+                    break;
+                }
+            }
+
+            const AssetFieldContext assetCtx = MakeAssetFieldContext();
+
             if (ImGui::BeginTable("##MeshProps", 2, ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 92.0f);
                 ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
@@ -417,39 +560,6 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                                                "Incluye este objeto y sus hijos al hornear el NavMesh."));
                 }
 
-                RebelUI::PropertyLabel(TR("Double-Sided", "Doble cara"));
-                bool ds = object->doubleSided;
-                if (RebelUI::ToggleSwitch("##DoubleSidedToggle", &ds)) {
-                    object->doubleSided = ds;
-                    commitObjectEdit("Toggle Double-Sided");
-                }
-
-                RebelUI::PropertyLabel(TR("Color", "Color"));
-                glm::vec4 color = object->color;
-                if (ImGui::ColorEdit3("##MeshColor", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs)) {
-                    object->color = color;
-                    commitObjectEdit("Edit Mesh Color", CommandHistory::MakeMergeKey(object->id, 301u));
-                }
-                ImGui::SameLine();
-                ImGui::TextColored(pal.textMuted, "#%02X%02X%02X", static_cast<int>(object->color.x * 255.0f),
-                                   static_cast<int>(object->color.y * 255.0f),
-                                   static_cast<int>(object->color.z * 255.0f));
-
-                RebelUI::PropertyLabel(TR("Emission", "Emisión"));
-                float emission = object->emission;
-                if (ImGui::SliderFloat("##Emission", &emission, ZealConstants::Editor::InspectorPanel::MinEmission, ZealConstants::Editor::InspectorPanel::MaxEmission, "%.2f") && std::isfinite(emission)) {
-                    object->emission = std::clamp(emission, 0.0f, 100.0f);
-                    commitObjectEdit("Edit Emission", CommandHistory::MakeMergeKey(object->id, 302u));
-                }
-
-                RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
-                float cutoff = object->alphaCutoff;
-                if (ImGui::SliderFloat("##AlphaCutoff", &cutoff, ZealConstants::Editor::InspectorPanel::MinAlphaCutoff, ZealConstants::Editor::InspectorPanel::MaxAlphaCutoff, "%.2f")) {
-                    object->alphaCutoff = cutoff;
-                    commitObjectEdit("Edit Alpha Cutoff", CommandHistory::MakeMergeKey(object->id, 303u));
-                }
-
-                const AssetFieldContext assetCtx = MakeAssetFieldContext();
                 RebelUI::PropertyLabel(TR("Mesh", "Malla"));
                 {
                     AssetFieldOptions meshOpts;
@@ -462,7 +572,7 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                     }
                 }
 
-                if (object->mesh != "builtin:cube") {
+                if (object->mesh.rfind("builtin:", 0) != 0) {
                     RebelUI::PropertyLabel(TR("Normals", "Normales"));
                     try {
                         int normals = assets.GetNormalsMode(object->mesh) == NormalsMode::Smooth ? 1 : 0;
@@ -479,20 +589,77 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
                         ImGui::TextWrapped("%s", e.what());
                     }
                 }
-
-                RebelUI::PropertyLabel(TR("Texture", "Textura"));
-                {
-                    AssetFieldOptions texOpts;
-                    texOpts.allowClear = true;
-                    texOpts.emptyLabel = TR("Solid Color", "Color sólido");
-                    texOpts.previewSize = 26.0f;
-                    std::string editedTex = object->texture;
-                    if (DrawAssetField("##TextureAssetField", AssetKind::Texture, editedTex, assetCtx, texOpts)) {
-                        AssignTextureToObject(object->id, editedTex);
-                        transformSent = true;
-                    }
-                }
                 ImGui::EndTable();
+            }
+
+            auto drawFallbackSurfaceProps = [&]() {
+                if (ImGui::BeginTable("##MeshFallbackProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+                    ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+                    RebelUI::PropertyLabel(TR("Double-Sided", "Doble cara"));
+                    bool ds = object->doubleSided;
+                    if (RebelUI::ToggleSwitch("##DoubleSidedToggle", &ds)) {
+                        object->doubleSided = ds;
+                        commitObjectEdit("Toggle Double-Sided");
+                    }
+
+                    RebelUI::PropertyLabel(TR("Color", "Color"));
+                    glm::vec4 color = object->color;
+                    if (ImGui::ColorEdit3("##MeshColor", glm::value_ptr(color), ImGuiColorEditFlags_NoInputs)) {
+                        object->color = color;
+                        commitObjectEdit("Edit Mesh Color", CommandHistory::MakeMergeKey(object->id, 301u));
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextColored(pal.textMuted, "#%02X%02X%02X", static_cast<int>(object->color.x * 255.0f),
+                                       static_cast<int>(object->color.y * 255.0f),
+                                       static_cast<int>(object->color.z * 255.0f));
+
+                    RebelUI::PropertyLabel(TR("Emission", "Emisión"));
+                    float emission = object->emission;
+                    if (ImGui::SliderFloat("##Emission", &emission, ZealConstants::Editor::InspectorPanel::MinEmission, ZealConstants::Editor::InspectorPanel::MaxEmission, "%.2f") && std::isfinite(emission)) {
+                        object->emission = std::clamp(emission, 0.0f, 100.0f);
+                        commitObjectEdit("Edit Emission", CommandHistory::MakeMergeKey(object->id, 302u));
+                    }
+
+                    RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
+                    float cutoff = object->alphaCutoff;
+                    if (ImGui::SliderFloat("##AlphaCutoff", &cutoff, ZealConstants::Editor::InspectorPanel::MinAlphaCutoff, ZealConstants::Editor::InspectorPanel::MaxAlphaCutoff, "%.2f")) {
+                        object->alphaCutoff = cutoff;
+                        commitObjectEdit("Edit Alpha Cutoff", CommandHistory::MakeMergeKey(object->id, 303u));
+                    }
+
+                    RebelUI::PropertyLabel(TR("Texture", "Textura"));
+                    {
+                        AssetFieldOptions texOpts;
+                        texOpts.allowClear = true;
+                        texOpts.emptyLabel = TR("Solid Color", "Color sólido");
+                        texOpts.previewSize = 26.0f;
+                        std::string editedTex = object->texture;
+                        if (DrawAssetField("##TextureAssetField", AssetKind::Texture, editedTex, assetCtx, texOpts)) {
+                            if (playing) {
+                                object->texture = editedTex;
+                            } else {
+                                AssignTextureToObject(object->id, editedTex);
+                            }
+                            transformSent = true;
+                        }
+                    }
+                    ImGui::EndTable();
+                }
+            };
+
+            if (hasAssignedMaterial) {
+                ImGui::Spacing();
+                ImGui::TextColored(pal.textMuted, "%s",
+                                   TR("Controlled by .zealmat (values below act only as fallback without material)",
+                                      "Controlado por .zealmat (los valores siguientes solo actúan como fallback sin material)"));
+                if (ImGui::TreeNode(TR("Fallback (no .zealmat)", "Fallback (sin .zealmat)"))) {
+                    drawFallbackSurfaceProps();
+                    ImGui::TreePop();
+                }
+            } else {
+                drawFallbackSurfaceProps();
             }
             RebelUI::EndComponentCard();
         }
@@ -570,7 +737,9 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
     }
 
     // Linked Prefab overrides (Apply / Revert / Unpack / Nested) and Save Prefab card
-    PrefabInspector(*object);
+    if (!playing) {
+        PrefabInspector(*object);
+    }
 
     // Prominent + Add Component button (also accepts Script drag-and-drop!)
     ImGui::Spacing();
@@ -930,7 +1099,7 @@ class InspectorPanel final : public EditorPanel {
 public:
     const char* Id() const override { return "Inspector"; }
     const char* Name() const override { return ZealUI::TR("Inspector", "Inspector"); }
-    bool DisableDuringPlay() const override { return true; }
+    bool DisableDuringPlay() const override { return false; }
     void Draw(Editor& editor, float) override { editor.DrawInspectorPanel(&open); }
 };
 } // namespace

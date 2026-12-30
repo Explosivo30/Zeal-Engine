@@ -49,13 +49,26 @@ void AnimationPanel::Load(Editor& editor, uint32_t id, const std::string& key)
         }
     }
 
-    if (!actor || !actor->skinnedMesh)
+    std::string model;
+
+    if (actor && actor->skinnedMesh)
+    {
+        model = actor->skinnedMesh->modelAsset;
+    }
+    else if (!next.model.empty())
+    {
+        model = next.model;
+    }
+    else if (path.empty() && !document.model.empty())
+    {
+        model = document.model;
+    }
+    else
     {
         throw std::runtime_error(TR("Select the matching character in the scene first.",
                                     "Selecciona primero el personaje compatible en la escena."));
     }
 
-    const std::string model = actor->skinnedMesh->modelAsset;
     const SkinnedModelAsset* asset = assets.GetSkinnedAsset(model);
 
     if (!asset)
@@ -68,7 +81,7 @@ void AnimationPanel::Load(Editor& editor, uint32_t id, const std::string& key)
     {
         next.rig = DetectAnimationRig(*asset);
 
-        if (actor->animator)
+        if (actor && actor->animator)
         {
             const int source = asset->FindClipIndex(actor->animator->clipName.c_str());
 
@@ -89,9 +102,13 @@ void AnimationPanel::Load(Editor& editor, uint32_t id, const std::string& key)
     }
 
     Stop(editor);
-    actorId = actor->id;
-    Snapshot(editor);
+    actorId = (actor && actor->skinnedMesh) ? actor->id : 0;
+    if (actorId == 0)
+    {
+        sceneView = false;
+    }
     document = std::move(next);
+    Snapshot(editor);
     resource = path;
 
     boneNames.clear();
@@ -219,7 +236,7 @@ void AnimationPanel::PerformRedo(Editor& editor)
 
 void AnimationPanel::FrameCharacter(const SkinnedModelAsset& asset)
 {
-    const glm::mat4 world = environment.WorldMatrix(actorId);
+    const glm::mat4 world = (actorId != 0) ? environment.WorldMatrix(actorId) : isolated.WorldMatrix(previewActorId);
     focusPoint = glm::vec3(world * glm::vec4((asset.boundsMax + asset.boundsMin) * 0.5f, 1.0f));
     const float radius =
         std::max(0.5f, glm::length(glm::vec3(world * glm::vec4(asset.boundsMax - asset.boundsMin, 0.0f))));
@@ -459,6 +476,11 @@ void AnimationPanel::DrawToolbar(Editor& editor, const SkinnedModelAsset& asset)
         {
             Assign(editor, resource);
         }
+        if (!bound && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+            ImGui::SetTooltip("%s", TR("Standalone preview: no matching character in the active scene.",
+                                       "Vista independiente: no hay ningún personaje compatible en la escena activa."));
+        }
 
         if (!editingGraph && !dirty && !document.clip.baked.empty())
         {
@@ -567,13 +589,20 @@ void AnimationPanel::DrawToolbar(Editor& editor, const SkinnedModelAsset& asset)
         ImGui::SameLine();
     }
 
-    if (RebelUI::Button(TR("Scene Ref", "Escena"), {84.0f, btnH}, RebelUI::Kind::Toggle, sceneView,
+    ImGui::BeginDisabled(!bound);
+    if (RebelUI::Button(TR("Scene Ref", "Escena"), {84.0f, btnH}, RebelUI::Kind::Toggle, sceneView && bound,
                         RebelUI::Icon::Scene))
     {
         SetSceneReference(!sceneView);
     }
+    ImGui::EndDisabled();
+    if (!bound && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("%s", TR("Unavailable in standalone preview (no matching character in the active scene).",
+                                   "No disponible en vista independiente (no hay personaje compatible en la escena)."));
+    }
 
-    if (sceneView)
+    if (sceneView && bound)
     {
         ImGui::SameLine();
 
@@ -810,6 +839,7 @@ bool AnimationPanel::DrawDocumentPrompt(Editor& editor)
             open = false;
             preview.reset();
             actorId = 0;
+            previewActorId = 0;
             return true;
         }
 
@@ -934,10 +964,27 @@ void AnimationPanel::Draw(Editor& editor, float dt)
         return;
     }
 
-    const GameObject* obj = editor.scene.Find(actorId);
+    std::string activeModelKey;
 
-    if (!obj || !obj->skinnedMesh ||
-        editor.assets.ResolveKey(obj->skinnedMesh->modelAsset) != editor.assets.ResolveKey(document.model))
+    if (actorId != 0)
+    {
+        const GameObject* obj = editor.scene.Find(actorId);
+        if (obj && obj->skinnedMesh &&
+            editor.assets.ResolveKey(obj->skinnedMesh->modelAsset) == editor.assets.ResolveKey(document.model))
+        {
+            activeModelKey = obj->skinnedMesh->modelAsset;
+        }
+    }
+    else if (!document.model.empty())
+    {
+        activeModelKey = document.model;
+        if (previewActorId == 0 || !isolated.Find(previewActorId))
+        {
+            Snapshot(editor);
+        }
+    }
+
+    if (activeModelKey.empty())
     {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", TR("Select a character with a GLB or glTF model in the hierarchy.",
@@ -960,7 +1007,7 @@ void AnimationPanel::Draw(Editor& editor, float dt)
         return;
     }
 
-    const SkinnedModelAsset* asset = editor.assets.GetSkinnedAsset(obj->skinnedMesh->modelAsset);
+    const SkinnedModelAsset* asset = editor.assets.GetSkinnedAsset(activeModelKey);
 
     if (!asset)
     {

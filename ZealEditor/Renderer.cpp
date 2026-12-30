@@ -504,6 +504,17 @@ void Renderer::Resize(int w,int h) {
 
     gpuCuller.ResizeHiZ(w, h);
 }
+void Renderer::ApplySceneLighting(const SceneLighting& lighting) {
+    shadowsEnabled = lighting.shadowsEnabled;
+    ssaoEnabled = lighting.ssaoEnabled;
+    skyboxEnabled = lighting.skyboxEnabled;
+    bloomEnabled = lighting.bloomEnabled;
+    fxaaEnabled = lighting.fxaaEnabled;
+    exposure = lighting.exposure;
+    bloomThreshold = lighting.bloomThreshold;
+    bloomIntensity = lighting.bloomIntensity;
+}
+
 void Renderer::Draw(const Scene& scene, AssetManager& assets, const EditorCamera& camera, uint32_t selected, bool grid,
     const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes,
     const std::vector<ParticleRenderBatch>* particleBatches) {
@@ -1546,6 +1557,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             passState.lastMat.normalScale == mat.normalScale &&
             passState.lastMat.emissiveIntensity == mat.emissiveIntensity &&
             passState.lastMat.alphaCutoff == mat.alphaCutoff &&
+            passState.lastMat.uvTiling == mat.uvTiling &&
+            passState.lastMat.uvOffset == mat.uvOffset &&
             passState.lastMat.queue == mat.queue &&
             passState.lastMat.toonSteps == mat.toonSteps &&
             passState.lastMat.toonSmoothness == mat.toonSmoothness &&
@@ -1560,6 +1573,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         if (!sameMat) {
             shader->SetVec4("uAlbedoColor", mat.albedoColor);
             shader->SetVec3("uEmissiveColor", mat.emissiveColor);
+            shader->SetVec2("uUvTiling", mat.uvTiling);
+            shader->SetVec2("uUvOffset", mat.uvOffset);
             shader->SetFloat("uMetallic", mat.metallic);
             shader->SetFloat("uRoughness", mat.roughness);
             shader->SetFloat("uAoStrength", mat.aoStrength);
@@ -1621,6 +1636,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                 unlitShader.SetInt("uUseGpuInstancing", 0);
                 unlitShader.SetMat4("uModel", item.model);
                 unlitShader.SetVec4("uAlbedoColor", glm::vec4(1.0f, 0.64f, 0.20f, 1.0f));
+                unlitShader.SetVec2("uUvTiling", glm::vec2(1.0f));
+                unlitShader.SetVec2("uUvOffset", glm::vec2(0.0f));
                 unlitShader.SetFloat("uEmissiveIntensity", 0.0f);
                 unlitShader.SetFloat("uAlphaCutoff", 0.0f);
                 unlitShader.SetFloat("uLodFade", 0.0f);
@@ -1664,6 +1681,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             unlitShader.Bind();
             unlitShader.SetInt("uUseGpuInstancing", 0);
             unlitShader.SetVec4("uAlbedoColor", glm::vec4(1.0f, 0.64f, 0.20f, 1.0f));
+            unlitShader.SetVec2("uUvTiling", glm::vec2(1.0f));
+            unlitShader.SetVec2("uUvOffset", glm::vec2(0.0f));
             unlitShader.SetFloat("uEmissiveIntensity", 0.0f);
             unlitShader.SetFloat("uAlphaCutoff", 0.0f);
             unlitShader.SetFloat("uLodFade", 0.0f);
@@ -1713,6 +1732,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                 shader->SetMat4("uModel", item.model);
                 shader->SetVec4("uAlbedoColor", mat.albedoColor);
                 shader->SetVec3("uEmissiveColor", mat.emissiveColor);
+                shader->SetVec2("uUvTiling", mat.uvTiling);
+                shader->SetVec2("uUvOffset", mat.uvOffset);
                 shader->SetFloat("uMetallic", mat.metallic);
                 shader->SetFloat("uRoughness", mat.roughness);
                 shader->SetFloat("uAoStrength", mat.aoStrength);
@@ -1765,6 +1786,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
                     bindSkin(unlitShader, item);
                     unlitShader.SetMat4("uModel", item.model);
                     unlitShader.SetVec4("uAlbedoColor", glm::vec4(1.0f, 0.64f, 0.20f, 1.0f));
+                    unlitShader.SetVec2("uUvTiling", glm::vec2(1.0f));
+                    unlitShader.SetVec2("uUvOffset", glm::vec2(0.0f));
                     unlitShader.SetFloat("uEmissiveIntensity", 0.0f);
                     unlitShader.SetFloat("uAlphaCutoff", 0.0f);
                     unlitShader.SetFloat("uLodFade", 0.0f);

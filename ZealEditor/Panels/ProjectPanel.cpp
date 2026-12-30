@@ -1,4 +1,6 @@
 #include "../../EngineRuntimeZeal/ZealConstants.h"
+#include "../../EngineRuntimeZeal/AnimationStudio.h"
+#include "../../EngineRuntimeZeal/Audio.h"
 #include "../Editor.h"
 #include "../AssetOperations.h"
 #include "EditorPanel.h"
@@ -12,8 +14,141 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace ZealEditorUtil;
+
+namespace {
+
+std::string s_currentFolderRel;
+
+bool IsBuiltinAssetKey(const std::string& key) {
+    return key.rfind("builtin:", 0) == 0;
+}
+
+std::string NormalizeRelPath(std::string p) {
+    std::replace(p.begin(), p.end(), '\\', '/');
+    while (!p.empty() && p.front() == '/') p.erase(p.begin());
+    while (!p.empty() && p.back() == '/') p.pop_back();
+    return p;
+}
+
+std::string ParentFolderOfKey(const std::string& key) {
+    if (IsBuiltinAssetKey(key)) return {};
+    const std::string norm = NormalizeRelPath(key);
+    const std::size_t slash = norm.rfind('/');
+    return (slash == std::string::npos) ? std::string() : norm.substr(0, slash);
+}
+
+bool IsKeyInFolder(const std::string& key, const std::string& folderRel, bool directOnly) {
+    if (folderRel.empty()) return true;
+    if (IsBuiltinAssetKey(key)) return false;
+    const std::string parent = ParentFolderOfKey(key);
+    if (directOnly) return parent == folderRel;
+    if (parent == folderRel) return true;
+    return parent.size() > folderRel.size() &&
+           parent.compare(0, folderRel.size(), folderRel) == 0 &&
+           parent[folderRel.size()] == '/';
+}
+
+int CategoryIndexForKind(AssetKind kind) {
+    switch (kind) {
+        case AssetKind::Mesh: return 1;
+        case AssetKind::Texture: return 2;
+        case AssetKind::Material: return 3;
+        case AssetKind::Prefab: return 4;
+        case AssetKind::Scene: return 5;
+        case AssetKind::Script: return 6;
+        case AssetKind::Audio: return 7;
+        case AssetKind::SoundCue: return 8;
+        case AssetKind::Clip:
+        case AssetKind::AnimatorGraph:
+        case AssetKind::ControlRig:
+        case AssetKind::Expressions: return 9;
+    }
+    return 0;
+}
+
+bool MatchesAssetTab(AssetKind kind, int tab) {
+    if (tab == 0) return true;
+    return CategoryIndexForKind(kind) == tab;
+}
+
+std::vector<std::filesystem::path> ListSubdirectories(const std::filesystem::path& dir) {
+    std::vector<std::filesystem::path> result;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) return result;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        std::error_code isDirEc;
+        if (entry.is_directory(isDirEc) && !isDirEc) {
+            const std::string name = entry.path().filename().string();
+            if (!name.empty() && name[0] != '.') {
+                result.push_back(entry.path());
+            }
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        return a.filename().string() < b.filename().string();
+    });
+    return result;
+}
+
+void DrawFolderTreeNode(const std::filesystem::path& root,
+                        const std::filesystem::path& dir,
+                        int& assetTab) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) return;
+
+    const std::string rel = NormalizeRelPath(std::filesystem::relative(dir, root, ec).generic_string());
+    const std::string name = dir.filename().string();
+    const std::vector<std::filesystem::path> children = ListSubdirectories(dir);
+
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+    if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (s_currentFolderRel == rel) flags |= ImGuiTreeNodeFlags_Selected;
+    if (!s_currentFolderRel.empty() &&
+        s_currentFolderRel.size() > rel.size() &&
+        s_currentFolderRel.compare(0, rel.size(), rel) == 0 &&
+        s_currentFolderRel[rel.size()] == '/') {
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+    }
+
+    ImGui::PushID(rel.c_str());
+    const bool open = ImGui::TreeNodeEx(name.c_str(), flags);
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+        s_currentFolderRel = rel;
+        assetTab = 0;
+    }
+    if (open && !children.empty()) {
+        for (const auto& sub : children) {
+            DrawFolderTreeNode(root, sub, assetTab);
+        }
+        ImGui::TreePop();
+    }
+    ImGui::PopID();
+}
+
+std::filesystem::path MakeUniqueFileInDir(const std::filesystem::path& dir,
+                                          const std::string& rawStem,
+                                          const std::string& ext) {
+    std::string stem;
+    for (char c : rawStem) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) || c == '_' || c == '-' || c == ' ') stem.push_back(c);
+    }
+    while (!stem.empty() && stem.front() == ' ') stem.erase(stem.begin());
+    while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+    if (stem.empty()) stem = "NewAsset";
+    std::filesystem::path candidate = dir / (stem + ext);
+    int suffix = 1;
+    while (std::filesystem::exists(candidate)) {
+        candidate = dir / (stem + "_" + std::to_string(suffix++) + ext);
+    }
+    return candidate;
+}
+
+} // namespace
 
 void Editor::DrawProjectPanel(bool* pOpen) {
     using namespace ZealUI;
@@ -26,19 +161,20 @@ void Editor::DrawProjectPanel(bool* pOpen) {
     ImGui::PopStyleVar();
 
     const std::vector<AssetEntry>& entries = assets.Entries();
-    int counts[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    constexpr int kCatCount = 10;
+    int counts[kCatCount] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (const AssetEntry& e : entries) {
         ++counts[0];
-        const int idx = static_cast<int>(e.kind) + 1;
-        if (idx >= 1 && idx <= 7)
+        const int idx = CategoryIndexForKind(e.kind);
+        if (idx >= 1 && idx < kCatCount)
             ++counts[idx];
     }
 
-    const float sidebarW = std::min(150.0f, std::max(116.0f, ImGui::GetContentRegionAvail().x * 0.22f));
+    const float sidebarW = std::min(176.0f, std::max(132.0f, ImGui::GetContentRegionAvail().x * 0.24f));
 
-    // Left Category Sidebar
+    // Left Category + Folder Tree Sidebar
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.bgToolbar);
-    ImGui::BeginChild("##AssetSidebar", {sidebarW, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("##AssetSidebar", {sidebarW, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_None);
     {
         auto* draw = ImGui::GetWindowDrawList();
         const ImVec2 wPos = ImGui::GetWindowPos();
@@ -51,7 +187,7 @@ void Editor::DrawProjectPanel(bool* pOpen) {
             const char* es;
             RebelUI::Icon icon;
         };
-        const CatDef cats[8] = {
+        const CatDef cats[kCatCount] = {
             {"All Assets", "Todos", RebelUI::Icon::AllAssets},
             {"Models", "Modelos", RebelUI::Icon::Cube},
             {"Textures", "Texturas", RebelUI::Icon::Texture},
@@ -59,19 +195,22 @@ void Editor::DrawProjectPanel(bool* pOpen) {
             {"Prefabs", "Prefabs", RebelUI::Icon::Prefab},
             {"Scenes", "Escenas", RebelUI::Icon::Scene},
             {"Scripts", "Scripts", RebelUI::Icon::Script},
-            {"Audio", "Audio", RebelUI::Icon::Play}};
+            {"Audio", "Audio", RebelUI::Icon::Play},
+            {"Sound Cues", "Sound Cues", RebelUI::Icon::Play},
+            {"Animations", "Animaciones", RebelUI::Icon::Characters}};
 
         ImGui::SetCursorPos({6.0f, 8.0f});
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < kCatCount; ++i) {
             ImGui::SetCursorPosX(6.0f);
             const ImVec2 rowMin = ImGui::GetCursorScreenPos();
             const float rowW = sidebarW - 13.0f;
-            const float rowH = 28.0f;
-            const bool active = (assetTab == i);
+            const float rowH = 24.0f;
+            const bool active = (assetTab == i && s_currentFolderRel.empty());
 
             ImGui::PushID(i);
             if (ImGui::InvisibleButton("##CatRow", {rowW, rowH})) {
                 assetTab = i;
+                s_currentFolderRel.clear();
             }
             const bool hovered = ImGui::IsItemHovered();
             ImGui::PopID();
@@ -87,22 +226,34 @@ void Editor::DrawProjectPanel(bool* pOpen) {
 
             const float cy = rowMin.y + rowH * 0.5f;
             const ImU32 iconCol = ImGui::GetColorU32(active ? pal.accentHover : pal.textSecondary);
-            RebelUI::DrawIcon(*draw, cats[i].icon, {rowMin.x + 15.0f, cy}, 13.0f, iconCol);
+            RebelUI::DrawIcon(*draw, cats[i].icon, {rowMin.x + 14.0f, cy}, 12.0f, iconCol);
 
             const char* label = TR(cats[i].en, cats[i].es);
             const ImVec2 textSz = ImGui::CalcTextSize(label);
-            draw->AddText({rowMin.x + 28.0f, cy - textSz.y * 0.5f},
+            draw->AddText({rowMin.x + 26.0f, cy - textSz.y * 0.5f},
                           ImGui::GetColorU32(active ? ImVec4{1, 1, 1, 1} : pal.textPrimary), label);
 
             char countBuf[ZealConstants::Buffers::ProjectPanel::CountBufCapacity];
             std::snprintf(countBuf, sizeof(countBuf), "%d", counts[i]);
             const ImVec2 cntSz = ImGui::CalcTextSize(countBuf);
-            draw->AddText({rowMin.x + rowW - cntSz.x - 7.0f, cy - cntSz.y * 0.5f},
+            draw->AddText({rowMin.x + rowW - cntSz.x - 6.0f, cy - cntSz.y * 0.5f},
                           ImGui::GetColorU32(active ? pal.textSecondary : pal.textMuted), countBuf);
 
-            if (i + 1 < 8)
-                ImGui::Dummy({0.0f, 2.0f});
+            if (i + 1 < kCatCount)
+                ImGui::Dummy({0.0f, 1.0f});
         }
+
+        // Real Folder Tree (Assets/ & Scripts/)
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        ImGui::SetCursorPosX(10.0f);
+        ImGui::TextColored(pal.textMuted, "%s", TR("FOLDERS", "CARPETAS"));
+        ImGui::Spacing();
+        ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 12.0f);
+        DrawFolderTreeNode(assets.Root(), assets.Root() / "Assets", assetTab);
+        DrawFolderTreeNode(assets.Root(), assets.Root() / "Scripts", assetTab);
+        ImGui::PopStyleVar();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -124,13 +275,15 @@ void Editor::DrawProjectPanel(bool* pOpen) {
     auto drawCreateAssetMenu = [&]() {
         if (ImGui::MenuItem(TR("Folder", "Carpeta"))) openCreateModal(1, "NewFolder");
         if (ImGui::MenuItem(TR("Material (.zealmat)", "Material (.zealmat)"))) openCreateModal(2, "NewMaterial");
+        if (ImGui::MenuItem(TR("Sound Cue (.zealcue)", "Sound Cue (.zealcue)"))) openCreateModal(5, "NewSoundCue");
+        if (ImGui::MenuItem(TR("Animation (.zealanim)", "Animación (.zealanim)"))) openCreateModal(6, "NewAnimation");
         if (ImGui::MenuItem(TR("C++ Script", "Script C++"))) openCreateModal(3, "NewScript");
         if (ImGui::MenuItem(TR("Scene (.zealscene)", "Escena (.zealscene)"))) openCreateModal(4, "NewScene");
     };
 
     // Keyboard shortcuts when Project panel is focused (F2 Rename, Del Delete, Ctrl+D Duplicate)
     if (!playing && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
-        !selectedAssetKey.empty() && selectedAssetKey != "builtin:cube" && projectRenamingKey.empty()) {
+        !selectedAssetKey.empty() && !IsBuiltinAssetKey(selectedAssetKey) && projectRenamingKey.empty()) {
         if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
             projectRenamingKey = selectedAssetKey;
             Zeal::Platform::CopyString(projectRenameBuf, std::filesystem::path(selectedAssetKey).stem().string());
@@ -209,6 +362,40 @@ void Editor::DrawProjectPanel(bool* pOpen) {
     }
 
     ImGui::BeginDisabled(playing && assetTab != 6);
+
+    // Clickable Breadcrumb Bar (Project > Assets > Subfolder > ...)
+    {
+        ImGui::Spacing();
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {5.0f, 2.0f});
+        if (RebelUI::SmallButton(TR("Project", "Proyecto"))) {
+            s_currentFolderRel.clear();
+        }
+        if (!s_currentFolderRel.empty()) {
+            std::string accum;
+            std::size_t start = 0;
+            int crumbIdx = 0;
+            while (start < s_currentFolderRel.size()) {
+                const std::size_t slash = s_currentFolderRel.find('/', start);
+                const std::string seg = (slash == std::string::npos)
+                    ? s_currentFolderRel.substr(start)
+                    : s_currentFolderRel.substr(start, slash - start);
+                accum = accum.empty() ? seg : (accum + "/" + seg);
+                ImGui::SameLine(0.0f, 3.0f);
+                ImGui::TextColored(pal.textMuted, ">");
+                ImGui::SameLine(0.0f, 3.0f);
+                ImGui::PushID(crumbIdx++);
+                if (RebelUI::SmallButton(seg.c_str())) {
+                    s_currentFolderRel = accum;
+                    assetTab = 0;
+                }
+                ImGui::PopID();
+                if (slash == std::string::npos) break;
+                start = slash + 1;
+            }
+        }
+        ImGui::PopStyleVar();
+    }
+
     if (assetTab == 5) {
         ImGui::Spacing();
         ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 104.0f));
@@ -244,6 +431,8 @@ void Editor::DrawProjectPanel(bool* pOpen) {
             AssignTextureToObject(activeId, e.guid.empty() ? e.key : e.guid);
         else if (e.kind == AssetKind::Audio)
             audioEngine.PlayOneShot(e.guid.empty() ? e.key : e.guid, assets, 1.0f, 1.0f, AudioBus::SFX);
+        else if (e.kind == AssetKind::SoundCue)
+            audioEngine.PlayCueAsset(e.guid.empty() ? e.key : e.guid, assets);
     };
 
     auto drawAssetContextMenu = [&](const AssetEntry& e) {
@@ -255,10 +444,11 @@ void Editor::DrawProjectPanel(bool* pOpen) {
                                      ? TR("Apply to Selected Object", "Aplicar al objeto seleccionado")
                                  : e.kind == AssetKind::Scene ? TR("Open Scene", "Abrir escena")
                                  : e.kind == AssetKind::Audio ? TR("Preview Audio", "Escuchar audio")
-                                                              : e.kind == AssetKind::Script ? TR("Open Script", "Abrir script")
+                                 : e.kind == AssetKind::SoundCue ? TR("Preview Sound Cue", "Escuchar Sound Cue")
+                                 : e.kind == AssetKind::Script ? TR("Open Script", "Abrir script")
                                  : TR("Open Animation Studio", "Abrir estudio de animación");
         if (ImGui::MenuItem(actionText)) activateAssetEntry(e);
-        if (e.key != "builtin:cube") {
+        if (!IsBuiltinAssetKey(e.key)) {
             ImGui::Separator();
             if (ImGui::MenuItem(TR("Rename", "Renombrar"), "F2")) {
                 projectRenamingKey = e.key;
@@ -320,13 +510,36 @@ void Editor::DrawProjectPanel(bool* pOpen) {
     const ImGuiPayload* curPayload = ImGui::GetDragDropPayload();
     const bool draggingSceneObj = curPayload != nullptr && curPayload->IsDataType("ENGINE_OBJECT");
 
+    // Collect immediate child folders when browsing a folder with no active search filter
+    std::vector<std::filesystem::path> childFolders;
+    if (!s_currentFolderRel.empty() && queryStr.empty()) {
+        childFolders = ListSubdirectories(assets.Root() / std::filesystem::u8path(s_currentFolderRel));
+    }
+
     if (prefs.assetListView) {
         // Compact List View
         if (ImGui::BeginTable("AssetListTable", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
+            for (const std::filesystem::path& subDir : childFolders) {
+                std::error_code ec;
+                const std::string subRel = NormalizeRelPath(std::filesystem::relative(subDir, assets.Root(), ec).generic_string());
+                const std::string subName = "[Folder] " + subDir.filename().string();
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(subRel.c_str());
+                ImGui::Selectable(subName.c_str(), false, ImGuiSelectableFlags_SpanAllColumns);
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                    s_currentFolderRel = subRel;
+                    assetTab = 0;
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextColored(pal.textMuted, "%s", subRel.c_str());
+                ImGui::PopID();
+            }
             for (const AssetEntry& e : entries) {
-                if (assetTab != 0 && (static_cast<int>(e.kind) + 1) != assetTab) continue;
+                if (!MatchesAssetTab(e.kind, assetTab)) continue;
+                if (!IsKeyInFolder(e.key, s_currentFolderRel, queryStr.empty())) continue;
                 if (!AssetOperations::MatchesAssetQuery(e, queryStr)) continue;
 
                 ImGui::TableNextRow();
@@ -386,8 +599,59 @@ void Editor::DrawProjectPanel(bool* pOpen) {
         const int cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + cellGap) / (cardWidth + cellGap)));
 
         if (ImGui::BeginTable("AssetCardGrid", cols, ImGuiTableFlags_ScrollY, ImGui::GetContentRegionAvail())) {
+            // Render child folder cards first
+            for (const std::filesystem::path& subDir : childFolders) {
+                std::error_code ec;
+                const std::string subRel = NormalizeRelPath(std::filesystem::relative(subDir, assets.Root(), ec).generic_string());
+                const std::string subName = subDir.filename().string();
+
+                ImGui::TableNextColumn();
+                ImGui::PushID(("folder:" + subRel).c_str());
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const ImVec2 pMax{p.x + cardWidth, p.y + cardHeight};
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+
+                ImGui::InvisibleButton("##FolderCard", {cardWidth, cardHeight});
+                const bool hovered = ImGui::IsItemHovered();
+                const ImU32 cardBg = ImGui::GetColorU32(hovered ? pal.bgCardHeader : pal.bgCard);
+                const ImU32 cardBorder = ImGui::GetColorU32(hovered ? pal.borderStrong : pal.borderSubtle);
+                draw->AddRectFilled(p, pMax, cardBg, pal.rounding + 1.0f);
+                draw->AddRect(p, pMax, cardBorder, pal.rounding + 1.0f, 0, 1.0f);
+
+                const ImVec2 prevMin{p.x + 7.0f, p.y + 7.0f};
+                const ImVec2 prevMax{p.x + cardWidth - 7.0f, p.y + 7.0f + thumbBox};
+                draw->AddRectFilledMultiColor(prevMin, prevMax, IM_COL32(34, 34, 40, 255), IM_COL32(34, 34, 40, 255),
+                                              IM_COL32(18, 18, 22, 255), IM_COL32(18, 18, 22, 255));
+                const ImU32 folderStrip = IM_COL32(235, 192, 82, 235);
+                RebelUI::DrawIcon(*draw, RebelUI::Icon::Folder,
+                                  {(prevMin.x + prevMax.x) * 0.5f, (prevMin.y + prevMax.y) * 0.5f},
+                                  std::min(36.0f, thumbBox * 0.38f), folderStrip);
+                draw->AddRectFilled({prevMin.x, prevMax.y - 2.5f}, prevMax, folderStrip, 1.0f);
+                draw->AddRect(prevMin, prevMax, ImGui::GetColorU32(pal.borderSubtle), pal.rounding - 1.0f);
+
+                const ImVec2 labelMin{p.x + 6.0f, prevMax.y + 5.0f};
+                const ImVec2 labelMax{p.x + cardWidth - 6.0f, pMax.y - 4.0f};
+                const float labelWrapW = labelMax.x - labelMin.x;
+                const ImVec4 labelClip{labelMin.x, labelMin.y, labelMax.x, labelMax.y};
+                const ImVec2 singleSz = ImGui::CalcTextSize(subName.c_str());
+                const float textX = singleSz.x < labelWrapW ? (labelMin.x + (labelWrapW - singleSz.x) * 0.5f) : labelMin.x;
+                const float textY = singleSz.x < labelWrapW
+                    ? (labelMin.y + std::max(0.0f, (labelMax.y - labelMin.y - singleSz.y * 0.92f) * 0.45f))
+                    : labelMin.y;
+                draw->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.92f, {textX, textY},
+                              ImGui::GetColorU32(pal.textPrimary), subName.c_str(), nullptr, labelWrapW, &labelClip);
+
+                if (hovered && ImGui::IsMouseDoubleClicked(0)) {
+                    s_currentFolderRel = subRel;
+                    assetTab = 0;
+                }
+                ImGui::PopID();
+            }
+
             for (const auto& e : entries) {
-                if (assetTab != 0 && (static_cast<int>(e.kind) + 1) != assetTab)
+                if (!MatchesAssetTab(e.kind, assetTab))
+                    continue;
+                if (!IsKeyInFolder(e.key, s_currentFolderRel, queryStr.empty()))
                     continue;
                 if (!AssetOperations::MatchesAssetQuery(e, queryStr))
                     continue;
@@ -448,6 +712,13 @@ void Editor::DrawProjectPanel(bool* pOpen) {
                 } else if (e.kind == AssetKind::Audio) {
                     typeStrip = IM_COL32(242, 108, 152, 230);
                     fallbackIcon = RebelUI::Icon::Play;
+                } else if (e.kind == AssetKind::SoundCue) {
+                    typeStrip = IM_COL32(248, 184, 72, 235);
+                    fallbackIcon = RebelUI::Icon::Play;
+                } else if (e.kind == AssetKind::Clip || e.kind == AssetKind::AnimatorGraph ||
+                           e.kind == AssetKind::ControlRig || e.kind == AssetKind::Expressions) {
+                    typeStrip = IM_COL32(138, 224, 96, 235);
+                    fallbackIcon = RebelUI::Icon::Characters;
                 }
 
                 if (e.kind == AssetKind::Texture) {
@@ -496,11 +767,18 @@ void Editor::DrawProjectPanel(bool* pOpen) {
                 } else {
                     const float cx = (prevMin.x + prevMax.x) * 0.5f;
                     const float cy = (prevMin.y + prevMax.y) * 0.5f;
-                    RebelUI::DrawIcon(*draw, fallbackIcon, {cx, cy - (e.kind == AssetKind::Script ? 7.0f : 0.0f)},
+                    const char* badge = nullptr;
+                    if (e.kind == AssetKind::Script) badge = "C++";
+                    else if (e.kind == AssetKind::SoundCue) badge = "CUE";
+                    else if (e.kind == AssetKind::Clip) badge = "ANIM";
+                    else if (e.kind == AssetKind::AnimatorGraph) badge = "GRAPH";
+                    else if (e.kind == AssetKind::ControlRig) badge = "RIG";
+                    else if (e.kind == AssetKind::Expressions) badge = "FACE";
+                    RebelUI::DrawIcon(*draw, fallbackIcon, {cx, cy - (badge ? 7.0f : 0.0f)},
                                       std::min(34.0f, thumbBox * 0.36f), typeStrip);
-                    if (e.kind == AssetKind::Script) {
-                        const ImVec2 tagSz = ImGui::CalcTextSize("C++");
-                        draw->AddText({cx - tagSz.x * 0.5f, cy + 12.0f}, ImGui::GetColorU32(pal.textSecondary), "C++");
+                    if (badge) {
+                        const ImVec2 tagSz = ImGui::CalcTextSize(badge);
+                        draw->AddText({cx - tagSz.x * 0.5f, cy + 12.0f}, ImGui::GetColorU32(pal.textSecondary), badge);
                     }
                 }
 
@@ -602,6 +880,8 @@ void Editor::DrawProjectPanel(bool* pOpen) {
         const char* heading = projectCreateKind == 1   ? TR("New Folder", "Nueva carpeta")
                               : projectCreateKind == 2 ? TR("New Material (.zealmat)", "Nuevo material (.zealmat)")
                               : projectCreateKind == 3 ? TR("New C++ Script", "Nuevo script C++")
+                              : projectCreateKind == 5 ? TR("New Sound Cue (.zealcue)", "Nuevo Sound Cue (.zealcue)")
+                              : projectCreateKind == 6 ? TR("New Animation (.zealanim)", "Nueva animación (.zealanim)")
                                                        : TR("New Starter Scene", "Nueva escena plantilla");
         ImGui::TextUnformatted(heading);
         ImGui::Spacing();
@@ -613,10 +893,37 @@ void Editor::DrawProjectPanel(bool* pOpen) {
         if (submitted || RebelUI::Button(TR("Create", "Crear"), {100.0f, 26.0f}, RebelUI::Kind::Primary)) {
             std::string newKey, err;
             bool ok = false;
+            const std::filesystem::path curDir = s_currentFolderRel.empty()
+                ? (assets.Root() / "Assets")
+                : (assets.Root() / std::filesystem::u8path(s_currentFolderRel));
+            const bool curInAssets = !s_currentFolderRel.empty() &&
+                (s_currentFolderRel == "Assets" || s_currentFolderRel.rfind("Assets/", 0) == 0);
+
             if (projectCreateKind == 1) {
-                ok = AssetOperations::CreateAssetFolder(assets.Root(), projectCreateBuf, err);
+                try {
+                    const std::string clean = SafeName(projectCreateBuf);
+                    const std::filesystem::path folderPath = curDir / clean;
+                    std::filesystem::create_directories(folderPath);
+                    ok = true;
+                } catch (const std::exception& ex) {
+                    err = ex.what();
+                }
             } else if (projectCreateKind == 2) {
-                ok = AssetOperations::CreateMaterialFile(assets.Root(), projectCreateBuf, newKey, err);
+                if (curInAssets) {
+                    try {
+                        std::filesystem::create_directories(curDir);
+                        const std::filesystem::path dst = MakeUniqueFileInDir(curDir, projectCreateBuf, ".zealmat");
+                        MaterialAsset fresh;
+                        fresh.name = dst.stem().string();
+                        fresh.Save(dst);
+                        newKey = NormalizeRelPath(std::filesystem::relative(dst, assets.Root()).generic_string());
+                        ok = true;
+                    } catch (const std::exception& ex) {
+                        err = ex.what();
+                    }
+                } else {
+                    ok = AssetOperations::CreateMaterialFile(assets.Root(), projectCreateBuf, newKey, err);
+                }
             } else if (projectCreateKind == 3) {
                 try {
                     CreateScriptSource(assets.Root(), projectCreateBuf);
@@ -627,6 +934,30 @@ void Editor::DrawProjectPanel(bool* pOpen) {
                 }
             } else if (projectCreateKind == 4) {
                 ok = AssetOperations::CreateTemplateSceneFile(assets.Root(), projectCreateBuf, newKey, err);
+            } else if (projectCreateKind == 5) {
+                try {
+                    const std::filesystem::path targetDir = curInAssets ? curDir : (assets.Root() / "Assets" / "Audio");
+                    std::filesystem::create_directories(targetDir);
+                    const std::filesystem::path dst = MakeUniqueFileInDir(targetDir, projectCreateBuf, ".zealcue");
+                    SoundCueAsset cue;
+                    cue.Save(dst);
+                    newKey = NormalizeRelPath(std::filesystem::relative(dst, assets.Root()).generic_string());
+                    ok = true;
+                } catch (const std::exception& ex) {
+                    err = ex.what();
+                }
+            } else if (projectCreateKind == 6) {
+                try {
+                    const std::filesystem::path targetDir = curInAssets ? curDir : (assets.Root() / "Assets" / "Animations");
+                    std::filesystem::create_directories(targetDir);
+                    const std::filesystem::path dst = MakeUniqueFileInDir(targetDir, projectCreateBuf, ".zealanim");
+                    AnimationDocument doc;
+                    doc.Save(dst);
+                    newKey = NormalizeRelPath(std::filesystem::relative(dst, assets.Root()).generic_string());
+                    ok = true;
+                } catch (const std::exception& ex) {
+                    err = ex.what();
+                }
             }
             if (ok) {
                 needRescan = true;

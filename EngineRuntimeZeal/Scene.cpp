@@ -1613,6 +1613,14 @@ Json EncodeSceneData(const Scene& scene)
             { "background", Vec(scene.lighting.background) },
             { "ambientColor", Vec(scene.lighting.ambientColor) },
             { "ambientIntensity", scene.lighting.ambientIntensity },
+            { "shadowsEnabled", scene.lighting.shadowsEnabled },
+            { "ssaoEnabled", scene.lighting.ssaoEnabled },
+            { "skyboxEnabled", scene.lighting.skyboxEnabled },
+            { "bloomEnabled", scene.lighting.bloomEnabled },
+            { "fxaaEnabled", scene.lighting.fxaaEnabled },
+            { "exposure", scene.lighting.exposure },
+            { "bloomThreshold", scene.lighting.bloomThreshold },
+            { "bloomIntensity", scene.lighting.bloomIntensity },
             { "fog", {
                 { "enabled", scene.lighting.fog.enabled },
                 { "color", Vec(scene.lighting.fog.color) },
@@ -2286,6 +2294,33 @@ Scene Scene::FromJsonString(const std::string& text)
             scene.lighting.fog.sunScatterIntensity = Number(f, "sunScatterIntensity", scene.lighting.fog.sunScatterIntensity, ZealConstants::SceneFog::MinSunScatterIntensity, ZealConstants::SceneFog::MaxSunScatterIntensity);
             scene.lighting.fog.skyFogBlend = Number(f, "skyFogBlend", scene.lighting.fog.skyFogBlend, ZealConstants::SceneFog::MinSkyFogBlend, ZealConstants::SceneFog::MaxSkyFogBlend);
         }
+
+        scene.lighting.shadowsEnabled = l.value("shadowsEnabled", scene.lighting.shadowsEnabled);
+        scene.lighting.ssaoEnabled = l.value("ssaoEnabled", scene.lighting.ssaoEnabled);
+        scene.lighting.skyboxEnabled = l.value("skyboxEnabled", scene.lighting.skyboxEnabled);
+        scene.lighting.bloomEnabled = l.value("bloomEnabled", scene.lighting.bloomEnabled);
+        scene.lighting.fxaaEnabled = l.value("fxaaEnabled", scene.lighting.fxaaEnabled);
+        scene.lighting.exposure = Number(
+            l,
+            "exposure",
+            scene.lighting.exposure,
+            ZealConstants::Editor::SceneSettingsPanel::MinExposure,
+            ZealConstants::Editor::SceneSettingsPanel::MaxExposure
+        );
+        scene.lighting.bloomThreshold = Number(
+            l,
+            "bloomThreshold",
+            scene.lighting.bloomThreshold,
+            ZealConstants::Editor::SceneSettingsPanel::MinBloomThreshold,
+            ZealConstants::Editor::SceneSettingsPanel::MaxBloomThreshold
+        );
+        scene.lighting.bloomIntensity = Number(
+            l,
+            "bloomIntensity",
+            scene.lighting.bloomIntensity,
+            ZealConstants::Editor::SceneSettingsPanel::MinBloomIntensity,
+            ZealConstants::Editor::SceneSettingsPanel::MaxBloomIntensity
+        );
 
         for (int i = 0; i < 3; ++i)
         {

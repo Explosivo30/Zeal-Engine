@@ -6,16 +6,125 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 
 using namespace ZealEditorUtil;
 
 namespace {
 
+bool IsGltfPath(const std::filesystem::path& path) {
+    std::string ext = path.extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".glb" || ext == ".gltf";
+}
+
+class ModifyMaterialAssetCommand final : public IEditCommand {
+public:
+    ModifyMaterialAssetCommand(AssetManager* assetMgr,
+                               std::string key,
+                               MaterialAsset beforeMat,
+                               MaterialAsset afterMat,
+                               std::string actionLabel = "Edit Material")
+        : assets(assetMgr),
+          matKey(std::move(key)),
+          before(std::move(beforeMat)),
+          after(std::move(afterMat)),
+          label(std::move(actionLabel)) {}
+
+    std::string Name() const override { return label; }
+    void Execute(Scene&) override { Apply(after); }
+    void Undo(Scene&) override { Apply(before); }
+
+private:
+    void Apply(const MaterialAsset& mat) const {
+        if (!assets || matKey.empty()) return;
+        try {
+            mat.Save(assets->Path(matKey));
+            assets->ReloadMaterial(matKey);
+        } catch (...) {
+        }
+    }
+
+    AssetManager* assets = nullptr;
+    std::string matKey;
+    MaterialAsset before;
+    MaterialAsset after;
+    std::string label;
+};
+
+struct MaterialUndoTracker {
+    bool active = false;
+    std::string matKey;
+    MaterialAsset beforeState;
+    MaterialAsset latestState;
+};
+
+MaterialUndoTracker s_matUndo;
+
+struct SoundCueEditorCache {
+    std::string key;
+    SoundCueAsset cue;
+    bool loaded = false;
+};
+
+SoundCueEditorCache s_cueCache;
+
+struct SoundCueUndoTracker {
+    bool active = false;
+    std::string cueKey;
+    SoundCueAsset beforeState;
+    SoundCueAsset latestState;
+};
+
+SoundCueUndoTracker s_cueUndo;
+
+class ModifySoundCueAssetCommand final : public IEditCommand {
+public:
+    ModifySoundCueAssetCommand(AssetManager* assetMgr,
+                               std::string key,
+                               SoundCueAsset beforeCue,
+                               SoundCueAsset afterCue,
+                               std::string actionLabel = "Edit Sound Cue")
+        : assets(assetMgr),
+          cueKey(std::move(key)),
+          before(std::move(beforeCue)),
+          after(std::move(afterCue)),
+          label(std::move(actionLabel)) {}
+
+    std::string Name() const override { return label; }
+    void Execute(Scene&) override { Apply(after); }
+    void Undo(Scene&) override { Apply(before); }
+
+private:
+    void Apply(const SoundCueAsset& c) const {
+        if (!assets || cueKey.empty()) return;
+        try {
+            c.Save(assets->Path(cueKey));
+            if (s_cueCache.key == cueKey) {
+                s_cueCache.cue = c;
+                s_cueCache.loaded = true;
+            }
+        } catch (...) {
+        }
+    }
+
+    AssetManager* assets = nullptr;
+    std::string cueKey;
+    SoundCueAsset before;
+    SoundCueAsset after;
+    std::string label;
+};
+
 // Reusable live editor for any .zealmat MaterialAsset (shared by MaterialsInspector & Asset Inspector)
-void DrawMaterialAssetProperties(const std::string& matKey,
+void DrawMaterialAssetProperties(Editor& editor,
+                                 const std::string& matKey,
                                  AssetManager& assets,
                                  const AssetFieldContext& matCtx,
                                  const std::function<void(const std::string&)>& logFn) {
@@ -26,8 +135,38 @@ void DrawMaterialAssetProperties(const std::string& matKey,
     }
     ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
     ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
-    MaterialAsset edited = *loaded;
-    bool changed = false;
+    const MaterialAsset beforeFrame = *loaded;
+    MaterialAsset edited = beforeFrame;
+    bool continuousChanged = false;
+    bool discreteChanged = false;
+
+    auto trackContinuous = [&](bool widgetChanged) {
+        if (ImGui::IsItemActivated()) {
+            s_matUndo.active = true;
+            s_matUndo.matKey = matKey;
+            s_matUndo.beforeState = beforeFrame;
+            s_matUndo.latestState = edited;
+        }
+        if (widgetChanged) {
+            continuousChanged = true;
+            if (!s_matUndo.active || s_matUndo.matKey != matKey) {
+                s_matUndo.active = true;
+                s_matUndo.matKey = matKey;
+                s_matUndo.beforeState = beforeFrame;
+            }
+            s_matUndo.latestState = edited;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            if (s_matUndo.active && s_matUndo.matKey == matKey) {
+                if (!editor.IsPlaying()) {
+                    editor.PushExecutedCommand(std::make_unique<ModifyMaterialAssetCommand>(
+                        &assets, matKey, s_matUndo.beforeState, edited, "Edit Material " + edited.name));
+                    editor.History().BreakMergeChain();
+                }
+                s_matUndo.active = false;
+            }
+        }
+    };
 
     const char* shaders[] = {"StandardPBR", "StylizedToon", "Unlit", "Custom"};
     int shaderIdx = static_cast<int>(edited.shader);
@@ -35,7 +174,7 @@ void DrawMaterialAssetProperties(const std::string& matKey,
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::Combo("##MatShader", &shaderIdx, shaders, 4)) {
         edited.shader = static_cast<MaterialShader>(shaderIdx);
-        changed = true;
+        discreteChanged = true;
     }
 
     const char* queues[] = {"Opaque", "AlphaCutout", "Transparent"};
@@ -44,13 +183,11 @@ void DrawMaterialAssetProperties(const std::string& matKey,
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::Combo("##MatQueue", &queueIdx, queues, 3)) {
         edited.queue = static_cast<RenderQueue>(queueIdx);
-        changed = true;
+        discreteChanged = true;
     }
 
     RebelUI::PropertyLabel(TR("Albedo", "Albedo"));
-    if (ImGui::ColorEdit4("##MatAlbedo", &edited.albedoColor.x, ImGuiColorEditFlags_NoInputs)) {
-        changed = true;
-    }
+    trackContinuous(ImGui::ColorEdit4("##MatAlbedo", &edited.albedoColor.x, ImGuiColorEditFlags_NoInputs));
 
     const std::function<void(const char*, const char*, std::string&)> texField =
         [&](const char* label, const char* id, std::string& texKey) {
@@ -59,36 +196,42 @@ void DrawMaterialAssetProperties(const std::string& matKey,
             texOpts.allowClear = true;
             texOpts.emptyLabel = "(None)";
             if (DrawAssetField(id, AssetKind::Texture, texKey, matCtx, texOpts)) {
-                changed = true;
+                discreteChanged = true;
             }
         };
 
     texField("Albedo Map", "##MatAlbedoMap", edited.albedoMap);
     if (edited.shader != MaterialShader::Unlit) {
         texField("Normal Map", "##MatNormalMap", edited.normalMap);
+        RebelUI::PropertyLabel(TR("Normal Scale", "Escala Normal"));
+        ImGui::SetNextItemWidth(-1.0f);
+        trackContinuous(ImGui::SliderFloat("##MatNormalScale", &edited.normalScale, 0.0f, 4.0f, "%.2f"));
     }
     if (edited.shader == MaterialShader::StandardPBR || edited.shader == MaterialShader::Custom) {
         texField("Metal/Rough", "##MatMRMap", edited.metallicRoughnessMap);
         texField("AO Map", "##MatAOMap", edited.aoMap);
+        RebelUI::PropertyLabel(TR("AO Strength", "Fuerza AO"));
+        ImGui::SetNextItemWidth(-1.0f);
+        trackContinuous(ImGui::SliderFloat("##MatAoStrength", &edited.aoStrength, 0.0f, 2.0f, "%.2f"));
         RebelUI::PropertyLabel(TR("Metallic", "Metálico"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatMetallic", &edited.metallic, ZealConstants::MaterialAsset::MinMetallic, ZealConstants::MaterialAsset::MaxMetallic, "%.2f");
+        trackContinuous(ImGui::SliderFloat("##MatMetallic", &edited.metallic, ZealConstants::MaterialAsset::MinMetallic, ZealConstants::MaterialAsset::MaxMetallic, "%.2f"));
         RebelUI::PropertyLabel(TR("Roughness", "Rugosidad"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatRoughness", &edited.roughness, ZealConstants::MaterialAsset::MinRoughness, ZealConstants::MaterialAsset::MaxRoughness, "%.2f");
+        trackContinuous(ImGui::SliderFloat("##MatRoughness", &edited.roughness, ZealConstants::MaterialAsset::MinRoughness, ZealConstants::MaterialAsset::MaxRoughness, "%.2f"));
     }
     if (edited.shader == MaterialShader::StylizedToon) {
         RebelUI::PropertyLabel(TR("Toon Steps", "Bandas Toon"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderInt("##MatToonSteps", &edited.toonSteps, ZealConstants::MaterialAsset::MinToonSteps, ZealConstants::MaterialAsset::MaxToonSteps);
+        trackContinuous(ImGui::SliderInt("##MatToonSteps", &edited.toonSteps, ZealConstants::MaterialAsset::MinToonSteps, ZealConstants::MaterialAsset::MaxToonSteps));
         RebelUI::PropertyLabel(TR("Smoothness", "Suavizado"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatToonSmooth", &edited.toonSmoothness, ZealConstants::MaterialAsset::MinToonSmoothness, ZealConstants::MaterialAsset::MaxToonSmoothness, "%.3f");
+        trackContinuous(ImGui::SliderFloat("##MatToonSmooth", &edited.toonSmoothness, ZealConstants::MaterialAsset::MinToonSmoothness, ZealConstants::MaterialAsset::MaxToonSmoothness, "%.3f"));
         RebelUI::PropertyLabel(TR("Rim Color", "Color Borde"));
-        changed |= ImGui::ColorEdit3("##MatRimColor", &edited.rimColor.x, ImGuiColorEditFlags_NoInputs);
+        trackContinuous(ImGui::ColorEdit3("##MatRimColor", &edited.rimColor.x, ImGuiColorEditFlags_NoInputs));
         RebelUI::PropertyLabel(TR("Rim Strength", "Fuerza Borde"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatRimStr", &edited.rimStrength, ZealConstants::MaterialAsset::MinRimStrength, ZealConstants::MaterialAsset::MaxRimStrength, "%.2f");
+        trackContinuous(ImGui::SliderFloat("##MatRimStr", &edited.rimStrength, ZealConstants::MaterialAsset::MinRimStrength, ZealConstants::MaterialAsset::MaxRimStrength, "%.2f"));
     }
     if (edited.shader == MaterialShader::Custom) {
         char fragBuf[ZealConstants::Buffers::MaterialsInspector::FragBufCapacity]{};
@@ -97,7 +240,7 @@ void DrawMaterialAssetProperties(const std::string& matKey,
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::InputText("##MatCustomFrag", fragBuf, sizeof(fragBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
             edited.customFragmentShader = fragBuf;
-            changed = true;
+            discreteChanged = true;
         }
         char vertBuf[ZealConstants::Buffers::MaterialsInspector::VertBufCapacity]{};
         Zeal::Platform::CopyString(vertBuf, edited.customVertexShader);
@@ -105,29 +248,44 @@ void DrawMaterialAssetProperties(const std::string& matKey,
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::InputText("##MatCustomVert", vertBuf, sizeof(vertBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
             edited.customVertexShader = vertBuf;
-            changed = true;
+            discreteChanged = true;
         }
     }
 
+    texField("Emissive Map", "##MatEmissiveMap", edited.emissiveMap);
     RebelUI::PropertyLabel(TR("Emissive", "Emisivo"));
-    changed |= ImGui::ColorEdit3("##MatEmissive", &edited.emissiveColor.x, ImGuiColorEditFlags_NoInputs);
+    trackContinuous(ImGui::ColorEdit3("##MatEmissive", &edited.emissiveColor.x, ImGuiColorEditFlags_NoInputs));
     RebelUI::PropertyLabel(TR("Emissive Int.", "Int. Emisiva"));
     ImGui::SetNextItemWidth(-1.0f);
-    changed |= ImGui::DragFloat("##MatEmissiveInt", &edited.emissiveIntensity, ZealConstants::Editor::MaterialsInspector::StepMatEmissiveInt, ZealConstants::Editor::MaterialsInspector::MinMatEmissiveInt, ZealConstants::Editor::MaterialsInspector::MaxMatEmissiveInt, "%.2f");
+    trackContinuous(ImGui::DragFloat("##MatEmissiveInt", &edited.emissiveIntensity, ZealConstants::Editor::MaterialsInspector::StepMatEmissiveInt, ZealConstants::Editor::MaterialsInspector::MinMatEmissiveInt, ZealConstants::Editor::MaterialsInspector::MaxMatEmissiveInt, "%.2f"));
+
+    RebelUI::PropertyLabel(TR("UV Tiling", "Repetición UV"));
+    ImGui::SetNextItemWidth(-1.0f);
+    trackContinuous(ImGui::DragFloat2("##MatUvTiling", &edited.uvTiling.x, 0.05f, -100.0f, 100.0f, "%.2f"));
+
+    RebelUI::PropertyLabel(TR("UV Offset", "Desfase UV"));
+    ImGui::SetNextItemWidth(-1.0f);
+    trackContinuous(ImGui::DragFloat2("##MatUvOffset", &edited.uvOffset.x, 0.02f, -100.0f, 100.0f, "%.2f"));
+
     if (edited.queue == RenderQueue::AlphaCutout) {
         RebelUI::PropertyLabel(TR("Alpha Cutoff", "Corte Alfa"));
         ImGui::SetNextItemWidth(-1.0f);
-        changed |= ImGui::SliderFloat("##MatCutoff", &edited.alphaCutoff, ZealConstants::MaterialAsset::MinAlphaCutoff, ZealConstants::MaterialAsset::MaxAlphaCutoff, "%.2f");
+        trackContinuous(ImGui::SliderFloat("##MatCutoff", &edited.alphaCutoff, ZealConstants::MaterialAsset::MinAlphaCutoff, ZealConstants::MaterialAsset::MaxAlphaCutoff, "%.2f"));
     }
     RebelUI::PropertyLabel(TR("Double Sided", "Doble cara"));
     if (RebelUI::ToggleSwitch("##MatDouble", &edited.doubleSided)) {
-        changed = true;
+        discreteChanged = true;
     }
 
-    if (changed) {
+    if (continuousChanged || discreteChanged) {
         try {
             edited.Save(assets.Path(matKey));
             assets.ReloadMaterial(matKey);
+            if (discreteChanged && !editor.IsPlaying()) {
+                editor.PushExecutedCommand(std::make_unique<ModifyMaterialAssetCommand>(
+                    &assets, matKey, beforeFrame, edited, "Edit Material " + edited.name));
+                editor.History().BreakMergeChain();
+            }
         } catch (const std::exception& e) {
             logFn(e.what());
         }
@@ -146,10 +304,19 @@ void Editor::MaterialsInspector(GameObject& object) {
     }
 
     const GpuMesh* gpuMesh = !object.mesh.empty() ? assets.GetGpuMesh(object.mesh) : nullptr;
+    std::string gltfSourceKey;
+    if (object.skinnedMesh && !object.skinnedMesh->modelAsset.empty()) {
+        gltfSourceKey = object.skinnedMesh->modelAsset;
+    } else if (!object.mesh.empty() && object.mesh.rfind("builtin:", 0) != 0) {
+        try {
+            if (IsGltfPath(assets.Path(object.mesh))) {
+                gltfSourceKey = object.mesh;
+            }
+        } catch (...) {
+        }
+    }
     const SkinnedModelAsset* skinnedAsset =
-        (object.skinnedMesh && !object.skinnedMesh->modelAsset.empty())
-            ? assets.GetSkinnedAsset(object.skinnedMesh->modelAsset)
-            : nullptr;
+        !gltfSourceKey.empty() ? assets.GetSkinnedAsset(gltfSourceKey) : nullptr;
 
     const std::vector<std::string>* slotNames = nullptr;
     if (skinnedAsset && !skinnedAsset->materialNames.empty()) {
@@ -163,12 +330,12 @@ void Editor::MaterialsInspector(GameObject& object) {
         object.materials.resize(slotCount);
     }
 
-    if (skinnedAsset) {
+    if (!gltfSourceKey.empty() && skinnedAsset) {
         if (RebelUI::Button(TR("Extract .zealmat Materials from glTF", "Extraer materiales .zealmat de glTF"),
                             {ImGui::GetContentRegionAvail().x, 24.0f}, RebelUI::Kind::Primary)) {
             try {
-                const std::string beforeJson = Scene::EncodeObjectJson(object);
-                const std::filesystem::path gltfFullPath = assets.Path(object.skinnedMesh->modelAsset);
+                const std::string beforeJson = !playing ? Scene::EncodeObjectJson(object) : std::string();
+                const std::filesystem::path gltfFullPath = assets.Path(gltfSourceKey);
                 const std::filesystem::path outMatDir =
                     assets.Root() / "Assets" / "Materials" / gltfFullPath.stem();
                 const std::vector<std::string> extracted =
@@ -181,14 +348,16 @@ void Editor::MaterialsInspector(GameObject& object) {
                         const std::string guid = assets.GuidFor(extracted[s]);
                         object.materials[s] = guid.empty() ? extracted[s] : guid;
                     }
-                    const std::string afterJson = Scene::EncodeObjectJson(object);
-                    if (afterJson != beforeJson) {
-                        std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
-                        deltas.push_back({object.id, beforeJson, afterJson});
-                        PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(
-                            "Extract glTF Materials", std::move(deltas), 0ULL));
-                        history.BreakMergeChain();
-                        SendObjectToCollab(object.id);
+                    if (!playing) {
+                        const std::string afterJson = Scene::EncodeObjectJson(object);
+                        if (afterJson != beforeJson) {
+                            std::vector<ModifyObjectsCommand::ObjectDelta> deltas;
+                            deltas.push_back({object.id, beforeJson, afterJson});
+                            PushExecutedCommand(std::make_unique<ModifyObjectsCommand>(
+                                "Extract glTF Materials", std::move(deltas), 0ULL));
+                            history.BreakMergeChain();
+                            SendObjectToCollab(object.id);
+                        }
                     }
                     Log("Extracted " + std::to_string(extracted.size()) + " .zealmat material(s) from glTF.");
                     Notify("glTF materials extracted", ToastKind::Success, 2.0f);
@@ -213,7 +382,11 @@ void Editor::MaterialsInspector(GameObject& object) {
         matOpts.emptyLabel = TR("(Default PBR)", "(PBR por defecto)");
         std::string editedMat = object.materials[slot];
         if (DrawAssetField("##MatSlotField", AssetKind::Material, editedMat, matCtx, matOpts)) {
-            AssignMaterialToObject(object.id, slot, editedMat);
+            if (playing) {
+                object.materials[slot] = editedMat;
+            } else {
+                AssignMaterialToObject(object.id, slot, editedMat);
+            }
         }
         if (RebelUI::Button(TR("+ Create New Material (.zealmat)", "+ Crear nuevo material (.zealmat)"),
                             {ImGui::GetContentRegionAvail().x, 22.0f}, RebelUI::Kind::Secondary)) {
@@ -248,14 +421,19 @@ void Editor::MaterialsInspector(GameObject& object) {
                 fresh.Save(assets.Root() / relPath);
                 assets.Scan();
                 const std::string guid = assets.GuidFor(relPath);
-                AssignMaterialToObject(object.id, slot, guid.empty() ? relPath : guid);
+                const std::string token = guid.empty() ? relPath : guid;
+                if (playing) {
+                    object.materials[slot] = token;
+                } else {
+                    AssignMaterialToObject(object.id, slot, token);
+                }
                 Log("Created material: " + relPath);
             } catch (const std::exception& e) {
                 Log(e.what());
             }
         }
 
-        DrawMaterialAssetProperties(object.materials[slot], assets, matCtx,
+        DrawMaterialAssetProperties(*this, object.materials[slot], assets, matCtx,
                                     [this](const std::string& msg) { Log(msg); });
         if (slot + 1 < slotCount) {
             ImGui::Separator();
@@ -296,7 +474,7 @@ void Editor::DrawAssetInspector(const std::string& assetKey) {
 
     if (found->kind == AssetKind::Material) {
         const AssetFieldContext matCtx = MakeAssetFieldContext();
-        DrawMaterialAssetProperties(found->key, assets, matCtx, [this](const std::string& msg) { Log(msg); });
+        DrawMaterialAssetProperties(*this, found->key, assets, matCtx, [this](const std::string& msg) { Log(msg); });
         ImGui::Spacing();
         if (selection.Active() != 0 &&
             RebelUI::Button(TR("Apply to Selected Object", "Aplicar al objeto seleccionado"),
@@ -375,7 +553,7 @@ void Editor::DrawAssetInspector(const std::string& assetKey) {
             Notify("Texture applied", ToastKind::Success, 2.0f);
         }
     } else if (found->kind == AssetKind::Mesh) {
-        if (found->key != "builtin:cube") {
+        if (found->key.rfind("builtin:", 0) != 0) {
             try {
                 int normals = assets.GetNormalsMode(found->key) == NormalsMode::Smooth ? 1 : 0;
                 const char* items = Preferences().language == EditorLanguage::Spanish
@@ -422,6 +600,207 @@ void Editor::DrawAssetInspector(const std::string& assetKey) {
         const float halfW = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
         if (RebelUI::Button(TR("Preview Audio", "Escuchar"), {halfW, 26.0f}, RebelUI::Kind::Primary)) {
             audioEngine.PlayOneShot(found->guid.empty() ? found->key : found->guid, assets, 1.0f, 1.0f, AudioBus::SFX);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (RebelUI::Button(TR("Stop All", "Detener"), {halfW, 26.0f}, RebelUI::Kind::Utility)) {
+            audioEngine.StopAll();
+        }
+    } else if (found->kind == AssetKind::SoundCue) {
+        if (!s_cueCache.loaded || s_cueCache.key != found->key) {
+            try {
+                s_cueCache.cue = SoundCueAsset::Load(assets.Path(found->key));
+                s_cueCache.key = found->key;
+                s_cueCache.loaded = true;
+            } catch (const std::exception& e) {
+                ImGui::TextWrapped("%s", e.what());
+                return;
+            }
+        }
+
+        const SoundCueAsset beforeFrame = s_cueCache.cue;
+        SoundCueAsset& cue = s_cueCache.cue;
+        bool continuousChanged = false;
+        bool discreteChanged = false;
+
+        auto trackCueContinuous = [&](bool widgetChanged) {
+            if (ImGui::IsItemActivated()) {
+                s_cueUndo.active = true;
+                s_cueUndo.cueKey = found->key;
+                s_cueUndo.beforeState = beforeFrame;
+                s_cueUndo.latestState = cue;
+            }
+            if (widgetChanged) {
+                continuousChanged = true;
+                if (!s_cueUndo.active || s_cueUndo.cueKey != found->key) {
+                    s_cueUndo.active = true;
+                    s_cueUndo.cueKey = found->key;
+                    s_cueUndo.beforeState = beforeFrame;
+                }
+                s_cueUndo.latestState = cue;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                if (s_cueUndo.active && s_cueUndo.cueKey == found->key) {
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySoundCueAssetCommand>(
+                            &assets, found->key, s_cueUndo.beforeState, cue, "Edit Sound Cue " + found->label));
+                        history.BreakMergeChain();
+                    }
+                    s_cueUndo.active = false;
+                }
+            }
+        };
+
+        if (ImGui::BeginTable("##SoundCueProps", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 112.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+
+            static const char* kBuses[] = {"Master", "SFX", "Music", "Voice"};
+            int busIdx = std::clamp(static_cast<int>(cue.bus), 0, 3);
+            RebelUI::PropertyLabel(TR("Audio Bus", "Bus de Audio"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##CueBus", &busIdx, kBuses, 4)) {
+                cue.bus = static_cast<AudioBus>(busIdx);
+                discreteChanged = true;
+            }
+
+            char groupBuf[128]{};
+            Zeal::Platform::CopyString(groupBuf, cue.mixerGroup);
+            RebelUI::PropertyLabel(TR("Mixer Group", "Grupo Mixer"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::InputText("##CueMixerGroup", groupBuf, sizeof(groupBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                cue.mixerGroup = groupBuf;
+                discreteChanged = true;
+            }
+
+            RebelUI::PropertyLabel(TR("Priority", "Prioridad"));
+            ImGui::SetNextItemWidth(-1.0f);
+            trackCueContinuous(ImGui::SliderInt("##CuePriority", &cue.priority, 0, 255));
+
+            RebelUI::PropertyLabel(TR("Volume Min", "Volumen Mín"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##CueVolMin", &cue.volumeMin, 0.0f, 2.0f, "%.2f")) {
+                if (cue.volumeMin > cue.volumeMax) cue.volumeMax = cue.volumeMin;
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+
+            RebelUI::PropertyLabel(TR("Volume Max", "Volumen Máx"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##CueVolMax", &cue.volumeMax, 0.0f, 2.0f, "%.2f")) {
+                if (cue.volumeMax < cue.volumeMin) cue.volumeMin = cue.volumeMax;
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+
+            RebelUI::PropertyLabel(TR("Pitch Min", "Tono Mín"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##CuePitchMin", &cue.pitchMin, 0.25f, 3.0f, "%.2f")) {
+                if (cue.pitchMin > cue.pitchMax) cue.pitchMax = cue.pitchMin;
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+
+            RebelUI::PropertyLabel(TR("Pitch Max", "Tono Máx"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##CuePitchMax", &cue.pitchMax, 0.25f, 3.0f, "%.2f")) {
+                if (cue.pitchMax < cue.pitchMin) cue.pitchMin = cue.pitchMax;
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+
+            RebelUI::PropertyLabel(TR("No Repeat Last", "Sin Repetir"));
+            if (RebelUI::ToggleSwitch("##CueNoRepeat", &cue.noRepeatLast)) {
+                discreteChanged = true;
+            }
+
+            RebelUI::PropertyLabel(TR("Cooldown (s)", "Enfriamiento (s)"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##CueCooldown", &cue.cooldownSeconds, 0.02f, 0.0f, 60.0f, "%.2f s")) {
+                cue.cooldownSeconds = std::max(0.0f, cue.cooldownSeconds);
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+
+            int maxConc = std::max(1, static_cast<int>(cue.maxConcurrent));
+            RebelUI::PropertyLabel(TR("Max Concurrent", "Máx Simultáneos"));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##CueMaxConc", &maxConc, 0.2f, 1, 64)) {
+                cue.maxConcurrent = static_cast<std::uint32_t>(std::max(1, maxConc));
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+
+            ImGui::EndTable();
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s (%zu)", TR("Clips", "Clips"), cue.entries.size());
+
+        const AssetFieldContext audioCtx = MakeAssetFieldContext();
+        int removeIdx = -1;
+        for (int i = 0; i < static_cast<int>(cue.entries.size()); ++i) {
+            ImGui::PushID(i);
+            SoundCueEntry& entry = cue.entries[static_cast<std::size_t>(i)];
+
+            AssetFieldOptions clipOpts;
+            clipOpts.allowClear = true;
+            clipOpts.emptyLabel = TR("(Select Audio Clip)", "(Seleccionar clip)");
+            if (DrawAssetField("##CueClipField", AssetKind::Audio, entry.clip, audioCtx, clipOpts)) {
+                discreteChanged = true;
+            }
+
+            const float w = std::max(80.0f, ImGui::GetContentRegionAvail().x - 32.0f);
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::SliderFloat("##CueWeight", &entry.weight, 0.01f, 10.0f, "Weight: %.2f")) {
+                entry.weight = std::max(0.01f, entry.weight);
+                trackCueContinuous(true);
+            } else {
+                trackCueContinuous(false);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::SmallButton("X##CueDel")) {
+                removeIdx = i;
+            }
+            ImGui::Spacing();
+            ImGui::PopID();
+        }
+
+        if (removeIdx >= 0 && static_cast<std::size_t>(removeIdx) < cue.entries.size()) {
+            cue.entries.erase(cue.entries.begin() + removeIdx);
+            discreteChanged = true;
+        }
+
+        if (RebelUI::Button(TR("+ Add Clip", "+ Añadir Clip"), {ImGui::GetContentRegionAvail().x, 24.0f},
+                            RebelUI::Kind::Secondary)) {
+            cue.entries.push_back(SoundCueEntry{"", 1.0f});
+            discreteChanged = true;
+        }
+
+        if (continuousChanged || discreteChanged) {
+            try {
+                cue.Save(assets.Path(found->key));
+                if (discreteChanged && !playing) {
+                    PushExecutedCommand(std::make_unique<ModifySoundCueAssetCommand>(
+                        &assets, found->key, beforeFrame, cue, "Edit Sound Cue " + found->label));
+                    history.BreakMergeChain();
+                }
+            } catch (const std::exception& e) {
+                Log(e.what());
+            }
+        }
+
+        ImGui::Spacing();
+        const float halfW = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
+        if (RebelUI::Button(TR("Play Preview", "Reproducir"), {halfW, 26.0f}, RebelUI::Kind::Primary)) {
+            audioEngine.PlayCue(cue, found->key, assets);
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (RebelUI::Button(TR("Stop All", "Detener"), {halfW, 26.0f}, RebelUI::Kind::Utility)) {

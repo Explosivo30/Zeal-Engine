@@ -38,7 +38,15 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
 
     auto drawCreateMenuItems = [&](uint32_t parentId) {
         if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))) CreateEmptyObject(parentId);
-        if (ImGui::MenuItem(TR("Cube", "Cubo"))) AddMesh("builtin:cube", {0, 0, 0}, parentId);
+        if (ImGui::BeginMenu(TR("3D Primitives", "Primitivas 3D"))) {
+            if (ImGui::MenuItem(TR("Cube", "Cubo"))) AddMesh("builtin:cube", {0, 0, 0}, parentId);
+            if (ImGui::MenuItem(TR("Plane", "Plano"))) AddMesh("builtin:plane", {0, 0, 0}, parentId);
+            if (ImGui::MenuItem(TR("Sphere", "Esfera"))) AddMesh("builtin:sphere", {0, 0, 0}, parentId);
+            if (ImGui::MenuItem(TR("Cylinder", "Cilindro"))) AddMesh("builtin:cylinder", {0, 0, 0}, parentId);
+            if (ImGui::MenuItem(TR("Capsule", "Cápsula"))) AddMesh("builtin:capsule", {0, 0, 0}, parentId);
+            if (ImGui::MenuItem(TR("Ramp", "Rampa"))) AddMesh("builtin:ramp", {0, 0, 0}, parentId);
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem(TR("Camera", "Cámara"))) CreateCameraObject(parentId);
         if (parentId == 0 && ImGui::MenuItem(TR("Player FPS", "Jugador FPS"))) CreatePlayer();
         if (parentId == 0) {

@@ -2159,6 +2159,119 @@ const bool registered = RegisterScript<ContractProbe>("ContractProbe");
 
 
 
+void TestEditorUxAndAuthoringImprovements(const std::filesystem::path& folder) {
+    std::filesystem::create_directories(folder / "Assets" / "Audio");
+    std::filesystem::create_directories(folder / "Assets" / "Models");
+    std::filesystem::create_directories(folder / "Scripts");
+
+    // 1. Builtin blockout primitives (plane, sphere, cylinder, capsule, ramp, cube)
+    AssetManager assets(folder);
+    const std::vector<std::string> primitives = {
+        "builtin:cube", "builtin:plane", "builtin:sphere",
+        "builtin:cylinder", "builtin:capsule", "builtin:ramp"
+    };
+    for (const std::string& key : primitives) {
+        bool foundInScan = false;
+        for (const auto& entry : assets.Entries()) {
+            if (entry.key == key && entry.kind == AssetKind::Mesh) {
+                foundInScan = true;
+                break;
+            }
+        }
+        Require(foundInScan, ("Builtin primitive present in AssetManager::Scan: " + key).c_str());
+        const auto* mesh = assets.GetMeshAsset(key);
+        Require(mesh != nullptr && !mesh->vertices.empty() && !mesh->indices.empty(),
+                ("Non-empty MeshAsset geometry for " + key).c_str());
+        for (const auto& v : mesh->vertices) {
+            Require(std::isfinite(v.position.x) && std::isfinite(v.position.y) && std::isfinite(v.position.z), "Finite vertex position");
+            Require(std::isfinite(v.normal.x) && std::isfinite(v.normal.y) && std::isfinite(v.normal.z), "Finite vertex normal");
+            Require(glm::length(v.normal) > 0.5f, "Normalized vertex normal");
+        }
+    }
+
+    // 2. SceneLighting post-processing persistence (.zealscene roundtrip)
+    Scene scene;
+    scene.lighting.shadowsEnabled = false;
+    scene.lighting.ssaoEnabled = false;
+    scene.lighting.skyboxEnabled = false;
+    scene.lighting.bloomEnabled = false;
+    scene.lighting.fxaaEnabled = false;
+    scene.lighting.exposure = 1.75f;
+    scene.lighting.bloomThreshold = 0.65f;
+    scene.lighting.bloomIntensity = 0.85f;
+    const auto sceneFile = folder / "Assets" / "lighting_pp.zealscene";
+    scene.Save(sceneFile);
+    const Scene loadedScene = Scene::Load(sceneFile);
+    Require(!loadedScene.lighting.shadowsEnabled, "SceneLighting.shadowsEnabled roundtrip");
+    Require(!loadedScene.lighting.ssaoEnabled, "SceneLighting.ssaoEnabled roundtrip");
+    Require(!loadedScene.lighting.skyboxEnabled, "SceneLighting.skyboxEnabled roundtrip");
+    Require(!loadedScene.lighting.bloomEnabled, "SceneLighting.bloomEnabled roundtrip");
+    Require(!loadedScene.lighting.fxaaEnabled, "SceneLighting.fxaaEnabled roundtrip");
+    Require(std::abs(loadedScene.lighting.exposure - 1.75f) < 1e-4f, "SceneLighting.exposure roundtrip");
+    Require(std::abs(loadedScene.lighting.bloomThreshold - 0.65f) < 1e-4f, "SceneLighting.bloomThreshold roundtrip");
+    Require(std::abs(loadedScene.lighting.bloomIntensity - 0.85f) < 1e-4f, "SceneLighting.bloomIntensity roundtrip");
+
+    // 3. MaterialAsset uvTiling & uvOffset roundtrip
+    MaterialAsset mat;
+    mat.name = "TiledFloor";
+    mat.uvTiling = {4.0f, 2.5f};
+    mat.uvOffset = {0.25f, -0.5f};
+    mat.normalScale = 1.4f;
+    mat.aoStrength = 0.7f;
+    mat.emissiveMap = "Assets/Textures/glow.png";
+    const auto matFile = folder / "Assets" / "tiled_floor.zealmat";
+    mat.Save(matFile);
+    const MaterialAsset loadedMat = MaterialAsset::Load(matFile);
+    Require(glm::length(loadedMat.uvTiling - glm::vec2(4.0f, 2.5f)) < 1e-4f, "MaterialAsset.uvTiling roundtrip");
+    Require(glm::length(loadedMat.uvOffset - glm::vec2(0.25f, -0.5f)) < 1e-4f, "MaterialAsset.uvOffset roundtrip");
+    Require(std::abs(loadedMat.normalScale - 1.4f) < 1e-4f, "MaterialAsset.normalScale roundtrip");
+    Require(std::abs(loadedMat.aoStrength - 0.7f) < 1e-4f, "MaterialAsset.aoStrength roundtrip");
+    Require(loadedMat.emissiveMap == "Assets/Textures/glow.png", "MaterialAsset.emissiveMap roundtrip");
+
+    // 4. SoundCue (.zealcue) AssetKind scanning & roundtrip
+    SoundCueAsset cue;
+    cue.bus = AudioBus::SFX;
+    cue.mixerGroup = "Footsteps";
+    cue.priority = 180;
+    cue.volumeMin = 0.75f;
+    cue.volumeMax = 0.95f;
+    cue.pitchMin = 0.9f;
+    cue.pitchMax = 1.12f;
+    cue.cooldownSeconds = 0.15f;
+    cue.maxConcurrent = 3;
+    cue.noRepeatLast = true;
+    cue.entries = {{"Assets/Audio/step1.wav", 1.0f}, {"Assets/Audio/step2.wav", 0.5f}};
+    const auto cueFile = folder / "Assets" / "Audio" / "footsteps.zealcue";
+    cue.Save(cueFile);
+    assets.Scan();
+    bool foundCue = false;
+    for (const auto& entry : assets.Entries()) {
+        if (entry.key == "Assets/Audio/footsteps.zealcue" && entry.kind == AssetKind::SoundCue) {
+            foundCue = true;
+            break;
+        }
+    }
+    Require(foundCue, ".zealcue indexed as AssetKind::SoundCue");
+    const SoundCueAsset loadedCue = SoundCueAsset::Load(cueFile);
+    Require(loadedCue.entries.size() == 2 && loadedCue.mixerGroup == "Footsteps" && loadedCue.maxConcurrent == 3,
+            "SoundCueAsset roundtrip");
+
+    // 5. External import rejects .fbx/.hdr cleanly and keeps .gltf + .bin together
+    const auto extDir = folder / "external_drops";
+    WriteText(extDir / "hero.fbx", "dummy fbx");
+    WriteText(extDir / "sky.hdr", "dummy hdr");
+    WriteText(extDir / "prop.bin", "0123456789abcdef");
+    WriteText(extDir / "prop.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"prop.bin","byteLength":16}]})");
+
+    const auto importRes = AssetOperations::ImportExternalFiles(
+        folder, {extDir / "hero.fbx", extDir / "sky.hdr", extDir / "prop.gltf"});
+    Require(!std::filesystem::exists(folder / "Assets" / "Models" / "hero.fbx"), ".fbx must not be silently copied");
+    Require(!std::filesystem::exists(folder / "Assets" / "Textures" / "sky.hdr"), ".hdr must not be silently copied");
+    Require(importRes.errors.size() >= 2, ".fbx and .hdr produce clear user-facing errors");
+    Require(std::filesystem::exists(folder / "Assets" / "Models" / "prop" / "prop.gltf"), ".gltf imported into subfolder");
+    Require(std::filesystem::exists(folder / "Assets" / "Models" / "prop" / "prop.bin"), ".gltf sibling .bin copied alongside");
+}
+
 int main() {
     const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() /
         ("ZealTests-" + std::to_string(Zeal::Platform::ProcessId()) + "-" +
@@ -2216,7 +2329,8 @@ int main() {
         {"Steam Survival (CrashHandler/zeal.log, Video/Remap, Localization & PlatformServices)", [&] { RunSurvivalTests(tempRoot / "survival"); }},
         {"v1.2 Voronoi Destruction (Support Graph, Atomic Swap, DEC03) & Selective Time Physics (DEC02/PR07)", [&] { RunDestructionTests(tempRoot / "destruction"); }},
         {"v1.3 Multithreaded Cloth (Graph Coloring PBD, Collisions, Tearing, Selective Time & PR06)", [&] { RunClothTests(tempRoot / "cloth"); }},
-        {"Zeal Virtual Camera System (Cinemachine: Blends, Orbital, SphereCast, Lock-On, TargetGroup, Impulses & Dolly)", [&] { RunCameraRigTests(tempRoot / "camerarig"); }}
+        {"Zeal Virtual Camera System (Cinemachine: Blends, Orbital, SphereCast, Lock-On, TargetGroup, Impulses & Dolly)", [&] { RunCameraRigTests(tempRoot / "camerarig"); }},
+        {"Editor UX & Authoring (Primitives, SceneLighting, Material UV, .zealcue & Safe Import)", [&] { TestEditorUxAndAuthoringImprovements(tempRoot / "editor_ux"); }}
     };
 
     int passed = 0;

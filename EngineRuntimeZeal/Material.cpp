@@ -10,6 +10,15 @@
 
 namespace
 {
+    glm::vec2 ReadVec2(const nlohmann::json& j, const char* key, const glm::vec2& fallback)
+    {
+        if (!j.contains(key) || !j[key].is_array() || j[key].size() < 2)
+            return fallback;
+        return glm::vec2(
+            j[key][0].get<float>(),
+            j[key][1].get<float>());
+    }
+
     glm::vec3 ReadVec3(const nlohmann::json& j, const char* key, const glm::vec3& fallback)
     {
         if (!j.contains(key) || !j[key].is_array() || j[key].size() < 3)
@@ -94,6 +103,8 @@ void MaterialAsset::Save(const std::filesystem::path& path) const
         { "emissiveIntensity", emissiveIntensity },
         { "alphaCutoff", alphaCutoff },
         { "doubleSided", doubleSided },
+        { "uvTiling", { uvTiling.x, uvTiling.y } },
+        { "uvOffset", { uvOffset.x, uvOffset.y } },
         { "toonSteps", toonSteps },
         { "toonSmoothness", toonSmoothness },
         { "rimColor", { rimColor.r, rimColor.g, rimColor.b } },
@@ -134,6 +145,8 @@ MaterialAsset MaterialAsset::Load(const std::filesystem::path& path)
     mat.emissiveIntensity = std::max(data.value("emissiveIntensity", 0.0f), 0.0f);
     mat.alphaCutoff = std::clamp(data.value("alphaCutoff", ZealConstants::MaterialAsset::DefaultAlphaCutoff), ZealConstants::MaterialAsset::MinAlphaCutoff, ZealConstants::MaterialAsset::MaxAlphaCutoff);
     mat.doubleSided = data.value("doubleSided", false);
+    mat.uvTiling = ReadVec2(data, "uvTiling", mat.uvTiling);
+    mat.uvOffset = ReadVec2(data, "uvOffset", mat.uvOffset);
     mat.toonSteps = std::clamp(data.value("toonSteps", ZealConstants::MaterialAsset::DefaultToonSteps), ZealConstants::MaterialAsset::MinToonSteps, ZealConstants::MaterialAsset::MaxToonSteps);
     mat.toonSmoothness = std::clamp(data.value("toonSmoothness", ZealConstants::MaterialAsset::DefaultToonSmoothness), ZealConstants::MaterialAsset::MinToonSmoothness, ZealConstants::MaterialAsset::MaxToonSmoothness);
     mat.rimColor = ReadVec3(data, "rimColor", mat.rimColor);

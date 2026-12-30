@@ -334,16 +334,32 @@ void Editor::SceneSettings() {
                 ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 108.0f);
                 ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
 
+                auto applyPipeEdit = [&](const char* label, uint64_t mergeId, const SceneLighting& nextLighting) {
+                    const SceneLighting prev = settings.lighting;
+                    settings.lighting = nextLighting;
+                    renderer.ApplySceneLighting(settings.lighting);
+                    if (!playing) {
+                        PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
+                            label, prev, settings.lighting, std::nullopt, std::nullopt, mergeId));
+                    }
+                };
+
+                SceneLighting editedPipe = settings.lighting;
                 RebelUI::PropertyLabel(TR("Shadows (CSM)", "Sombras (CSM)"));
-                RebelUI::ToggleSwitch("##PipeShadows", &renderer.shadowsEnabled);
+                if (RebelUI::ToggleSwitch("##PipeShadows", &editedPipe.shadowsEnabled))
+                    applyPipeEdit("Toggle Shadows", 0ULL, editedPipe);
                 RebelUI::PropertyLabel("SSAO");
-                RebelUI::ToggleSwitch("##PipeSSAO", &renderer.ssaoEnabled);
+                if (RebelUI::ToggleSwitch("##PipeSSAO", &editedPipe.ssaoEnabled))
+                    applyPipeEdit("Toggle SSAO", 0ULL, editedPipe);
                 RebelUI::PropertyLabel("Skybox");
-                RebelUI::ToggleSwitch("##PipeSky", &renderer.skyboxEnabled);
+                if (RebelUI::ToggleSwitch("##PipeSky", &editedPipe.skyboxEnabled))
+                    applyPipeEdit("Toggle Skybox", 0ULL, editedPipe);
                 RebelUI::PropertyLabel("Bloom (HDR)");
-                RebelUI::ToggleSwitch("##PipeBloom", &renderer.bloomEnabled);
+                if (RebelUI::ToggleSwitch("##PipeBloom", &editedPipe.bloomEnabled))
+                    applyPipeEdit("Toggle Bloom", 0ULL, editedPipe);
                 RebelUI::PropertyLabel("FXAA");
-                RebelUI::ToggleSwitch("##PipeFXAA", &renderer.fxaaEnabled);
+                if (RebelUI::ToggleSwitch("##PipeFXAA", &editedPipe.fxaaEnabled))
+                    applyPipeEdit("Toggle FXAA", 0ULL, editedPipe);
                 RebelUI::PropertyLabel(TR("Impostors", "Impostores"));
                 RebelUI::ToggleSwitch("##PipeImpostors", &renderer.impostorsEnabled);
                 if (renderer.impostorsEnabled) {
@@ -372,14 +388,26 @@ void Editor::SceneSettings() {
 
                 RebelUI::PropertyLabel(TR("Exposure", "Exposición"));
                 ImGui::SetNextItemWidth(-1.0f);
-                ImGui::SliderFloat("##PipeExposure", &renderer.exposure, ZealConstants::Editor::SceneSettingsPanel::MinExposure, ZealConstants::Editor::SceneSettingsPanel::MaxExposure, "%.2f");
-                if (renderer.bloomEnabled) {
+                if (ImGui::SliderFloat("##PipeExposure", &editedPipe.exposure, ZealConstants::Editor::SceneSettingsPanel::MinExposure, ZealConstants::Editor::SceneSettingsPanel::MaxExposure, "%.2f") &&
+                    std::isfinite(editedPipe.exposure)) {
+                    editedPipe.exposure = std::clamp(editedPipe.exposure, ZealConstants::Editor::SceneSettingsPanel::MinExposure, ZealConstants::Editor::SceneSettingsPanel::MaxExposure);
+                    applyPipeEdit("Edit Exposure", CommandHistory::MakeMergeKey(0u, 9201u), editedPipe);
+                }
+                if (settings.lighting.bloomEnabled) {
                     RebelUI::PropertyLabel("Bloom Thresh");
                     ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::SliderFloat("##PipeBloomTh", &renderer.bloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MinBloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MaxBloomThreshold, "%.2f");
+                    if (ImGui::SliderFloat("##PipeBloomTh", &editedPipe.bloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MinBloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MaxBloomThreshold, "%.2f") &&
+                        std::isfinite(editedPipe.bloomThreshold)) {
+                        editedPipe.bloomThreshold = std::clamp(editedPipe.bloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MinBloomThreshold, ZealConstants::Editor::SceneSettingsPanel::MaxBloomThreshold);
+                        applyPipeEdit("Edit Bloom Threshold", CommandHistory::MakeMergeKey(0u, 9202u), editedPipe);
+                    }
                     RebelUI::PropertyLabel("Bloom Int.");
                     ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::SliderFloat("##PipeBloomInt", &renderer.bloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MinBloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MaxBloomIntensity, "%.2f");
+                    if (ImGui::SliderFloat("##PipeBloomInt", &editedPipe.bloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MinBloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MaxBloomIntensity, "%.2f") &&
+                        std::isfinite(editedPipe.bloomIntensity)) {
+                        editedPipe.bloomIntensity = std::clamp(editedPipe.bloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MinBloomIntensity, ZealConstants::Editor::SceneSettingsPanel::MaxBloomIntensity);
+                        applyPipeEdit("Edit Bloom Intensity", CommandHistory::MakeMergeKey(0u, 9203u), editedPipe);
+                    }
                 }
                 ImGui::EndTable();
             }
@@ -546,6 +574,14 @@ void Editor::SceneSettings() {
                                      beforeLighting.ambientColor != settings.lighting.ambientColor ||
                                      beforeLighting.ambientIntensity != settings.lighting.ambientIntensity ||
                                      beforeLighting.fog != settings.lighting.fog ||
+                                     beforeLighting.shadowsEnabled != settings.lighting.shadowsEnabled ||
+                                     beforeLighting.ssaoEnabled != settings.lighting.ssaoEnabled ||
+                                     beforeLighting.skyboxEnabled != settings.lighting.skyboxEnabled ||
+                                     beforeLighting.bloomEnabled != settings.lighting.bloomEnabled ||
+                                     beforeLighting.fxaaEnabled != settings.lighting.fxaaEnabled ||
+                                     beforeLighting.exposure != settings.lighting.exposure ||
+                                     beforeLighting.bloomThreshold != settings.lighting.bloomThreshold ||
+                                     beforeLighting.bloomIntensity != settings.lighting.bloomIntensity ||
                                      beforeDayNight.enabled != settings.dayNight.enabled ||
                                      beforeDayNight.angle != settings.dayNight.angle ||
                                      beforeDayNight.duration != settings.dayNight.duration;

@@ -360,6 +360,14 @@ struct SceneLighting {
     glm::vec3 ambientColor{.93f,.97f,1.f};
     float ambientIntensity = ZealConstants::SceneLighting::DefaultAmbientIntensity;
     SceneFog fog;
+    bool shadowsEnabled = true;
+    bool ssaoEnabled = true;
+    bool skyboxEnabled = true;
+    bool bloomEnabled = true;
+    bool fxaaEnabled = true;
+    float exposure = 1.0f;
+    float bloomThreshold = 1.0f;
+    float bloomIntensity = ZealConstants::Editor::Renderer::DefaultBloomIntensity;
 };
 
 struct DayNightCycle {

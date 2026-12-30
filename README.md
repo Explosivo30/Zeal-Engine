@@ -2,6 +2,8 @@
 An open-source C++ game engine designed with newer developers in mind—built so your game stays yours, with zero hidden fees or royalties.
 Zeal-Engine is licensed under the GNU LGPLv2.1
 
+**Documentation (Manual & C++ Scripting API):** https://explosivo30.github.io/Zeal-Engine/ ([English](https://explosivo30.github.io/Zeal-Engine/#/en/manual/overview) · [Español](https://explosivo30.github.io/Zeal-Engine/#/es/manual/overview) · [Scripting API](https://explosivo30.github.io/Zeal-Engine/#/en/api/index))
+
 ## What this means for you as a developer:
 
 * **Your game is 100% yours:** You can build, distribute, and sell commercial games made with Zeal-Engine while keeping your game's source code completely private and proprietary.
@@ -20,9 +22,9 @@ Zeal-Engine is licensed under the GNU LGPLv2.1
 
 ## Documentation
 
-The official **Manual** and **C++ Scripting API Reference** live in `docs/` as a zero-build static web application (English and Spanish, dark/light themes, full-text search, and SVG architecture diagrams).
+The official **Manual** and **C++ Scripting API Reference** are published online at **https://explosivo30.github.io/Zeal-Engine/** and live in `docs/` as a zero-build static web application (English and Spanish, dark/light themes, full-text search, and SVG architecture diagrams).
 
-* **GitHub Pages:** Automatically deployed from `docs/` via `.github/workflows/docs.yml` (once GitHub Pages is set to *GitHub Actions* in repository Settings → Pages).
+* **Live Site (GitHub Pages):** https://explosivo30.github.io/Zeal-Engine/ (automatically deployed from `docs/` on pushes to `main` via `.github/workflows/docs.yml`).
 * **Any Static Host:** Upload the `docs/` folder directly to Netlify, Cloudflare Pages, Vercel, S3, or any standard web server—all asset paths are relative and require no build step.
 * **Local / Offline Preview (Windows, no Node/Python required):** Windows uses built-in PowerShell via `scripts/ServeDocs.ps1`—no extra tools are needed:
 

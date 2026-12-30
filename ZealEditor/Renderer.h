@@ -87,6 +87,7 @@ public:
     Renderer(const Renderer&)=delete;
     Renderer& operator=(const Renderer&)=delete;
     void Resize(int w,int h);
+    void ApplySceneLighting(const SceneLighting& lighting);
 
     void Draw(const Scene& scene,AssetManager& assets,const EditorCamera& camera,uint32_t selected,bool grid,
               const std::unordered_map<uint32_t, std::vector<glm::mat4>>* skinPalettes = nullptr,

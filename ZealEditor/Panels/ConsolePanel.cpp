@@ -6,12 +6,186 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 using namespace ZealEditorUtil;
+
+namespace {
+
+struct CompilerDiagnostic {
+    std::string file;
+    int line = 0;
+    int col = 0;
+    int severity = 0; // 0 = info/note, 1 = warning, 2 = error
+    std::string message;
+};
+
+std::string TrimString(std::string_view sv) {
+    std::size_t start = 0;
+    while (start < sv.size() && std::isspace(static_cast<unsigned char>(sv[start]))) ++start;
+    std::size_t end = sv.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(sv[end - 1]))) --end;
+    return std::string(sv.substr(start, end - start));
+}
+
+bool StartsWithCaseInsensitive(std::string_view text, std::string_view prefix) {
+    if (text.size() < prefix.size()) return false;
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(text[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ParsePositiveInt(std::string_view sv, int& outValue) {
+    if (sv.empty()) return false;
+    int val = 0;
+    for (char c : sv) {
+        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+        if (val > 100000000) return false;
+        val = val * 10 + (c - '0');
+    }
+    if (val <= 0) return false;
+    outValue = val;
+    return true;
+}
+
+bool ParseDiagnosticSeverity(std::string_view tail, int& outSeverity) {
+    if (StartsWithCaseInsensitive(tail, "fatal error") || StartsWithCaseInsensitive(tail, "error")) {
+        outSeverity = 2;
+        return true;
+    }
+    if (StartsWithCaseInsensitive(tail, "warning")) {
+        outSeverity = 1;
+        return true;
+    }
+    if (StartsWithCaseInsensitive(tail, "note")) {
+        outSeverity = 0;
+        return true;
+    }
+    return false;
+}
+
+bool ParseCompilerDiagnosticLine(std::string_view rawLine, CompilerDiagnostic& outDiag) {
+    const std::string trimmed = TrimString(rawLine);
+    if (trimmed.empty()) return false;
+    const std::string_view line(trimmed);
+
+    // 1. MSVC format: path\to\File.cpp(42,10): error C2065: ...  or  File.cpp(42): warning C4100: ...
+    {
+        std::size_t closePos = line.find("):");
+        while (closePos != std::string_view::npos) {
+            const std::size_t openPos = line.rfind('(', closePos);
+            if (openPos != std::string_view::npos && openPos > 0) {
+                const std::string_view inside = line.substr(openPos + 1, closePos - openPos - 1);
+                int parsedLine = 0;
+                int parsedCol = 0;
+                bool validLoc = false;
+                const std::size_t comma = inside.find(',');
+                if (comma == std::string_view::npos) {
+                    validLoc = ParsePositiveInt(inside, parsedLine);
+                } else {
+                    validLoc = ParsePositiveInt(inside.substr(0, comma), parsedLine) &&
+                               ParsePositiveInt(inside.substr(comma + 1), parsedCol);
+                }
+                if (validLoc) {
+                    const std::string tail = TrimString(line.substr(closePos + 2));
+                    int sev = 0;
+                    if (ParseDiagnosticSeverity(tail, sev)) {
+                        std::string file = TrimString(line.substr(0, openPos));
+                        if (!file.empty() && file.find('.') != std::string::npos) {
+                            outDiag.file = std::move(file);
+                            outDiag.line = parsedLine;
+                            outDiag.col = parsedCol;
+                            outDiag.severity = sev;
+                            outDiag.message = tail;
+                            return true;
+                        }
+                    }
+                }
+            }
+            closePos = line.find("):", closePos + 2);
+        }
+    }
+
+    // 2. GCC/Clang format: path/to/File.cpp:42:10: error: ...  or  File.cpp:42: warning: ...
+    {
+        std::size_t searchPos = (line.size() >= 2 && std::isalpha(static_cast<unsigned char>(line[0])) && line[1] == ':')
+                                    ? 2
+                                    : 0;
+        while (searchPos < line.size()) {
+            const std::size_t c1 = line.find(':', searchPos);
+            if (c1 == std::string_view::npos || c1 == 0) break;
+            const std::size_t c2 = line.find(':', c1 + 1);
+            if (c2 == std::string_view::npos) break;
+
+            int parsedLine = 0;
+            if (ParsePositiveInt(line.substr(c1 + 1, c2 - c1 - 1), parsedLine)) {
+                int parsedCol = 0;
+                std::size_t msgStart = c2 + 1;
+                const std::size_t c3 = line.find(':', c2 + 1);
+                if (c3 != std::string_view::npos && ParsePositiveInt(line.substr(c2 + 1, c3 - c2 - 1), parsedCol)) {
+                    msgStart = c3 + 1;
+                }
+                const std::string tail = TrimString(line.substr(msgStart));
+                int sev = 0;
+                if (ParseDiagnosticSeverity(tail, sev)) {
+                    std::string file = TrimString(line.substr(0, c1));
+                    if (!file.empty() && file.find('.') != std::string::npos) {
+                        outDiag.file = std::move(file);
+                        outDiag.line = parsedLine;
+                        outDiag.col = parsedCol;
+                        outDiag.severity = sev;
+                        outDiag.message = tail;
+                        return true;
+                    }
+                }
+            }
+            searchPos = c1 + 1;
+        }
+    }
+
+    return false;
+}
+
+std::vector<CompilerDiagnostic> ExtractDiagnostics(const std::string& text) {
+    std::vector<CompilerDiagnostic> result;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::size_t len = end - start;
+        if (len > 0 && text[start + len - 1] == '\r') --len;
+        CompilerDiagnostic diag{};
+        if (ParseCompilerDiagnosticLine(std::string_view(text).substr(start, len), diag)) {
+            result.push_back(std::move(diag));
+        }
+        start = (end < text.size()) ? (end + 1) : text.size();
+    }
+    return result;
+}
+
+bool OpenExternalFileAtLine(const std::filesystem::path& file, const std::filesystem::path& app, int line) {
+    return Zeal::Platform::OpenFileWithApplication(file, app, line);
+}
+
+std::string NormalizeSlashesLower(std::string s) {
+    for (char& c : s) {
+        if (c == '\\') c = '/';
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+} // namespace
 
 void Editor::DrawConsolePanel(bool* pOpen) {
     using namespace ZealUI;
@@ -127,13 +301,55 @@ void Editor::DrawConsolePanel(bool* pOpen) {
         pushEntry(1, am);
     }
 
+    // Open a parsed compiler diagnostic at its exact file + line
+    auto openDiagnosticLocation = [&](const CompilerDiagnostic& diag) -> bool {
+        const std::string normDiag = NormalizeSlashesLower(diag.file);
+        const std::string diagFileName = NormalizeSlashesLower(std::filesystem::path(diag.file).filename().string());
+
+        // 1. Prefer matching a registered Script asset so Editor::OpenScript handles it
+        std::string bestKey;
+        for (const AssetEntry& e : assets.Entries()) {
+            if (e.kind != AssetKind::Script) continue;
+            const std::string normKey = NormalizeSlashesLower(e.key);
+            if (normDiag == normKey ||
+                (normDiag.size() > normKey.size() &&
+                 normDiag.compare(normDiag.size() - normKey.size(), normKey.size(), normKey) == 0)) {
+                bestKey = e.key;
+                break;
+            }
+            if (bestKey.empty() && !diagFileName.empty()) {
+                const std::string entryFile = NormalizeSlashesLower(std::filesystem::path(e.key).filename().string());
+                if (entryFile == diagFileName) {
+                    bestKey = e.key;
+                }
+            }
+        }
+        if (!bestKey.empty()) {
+            OpenScript(bestKey, diag.line);
+            return true;
+        }
+
+        // 2. Fallback: open header or external source file directly if it exists on disk
+        std::filesystem::path candidate(diag.file);
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(candidate, ec)) {
+            candidate = assets.Root() / candidate;
+        }
+        if (std::filesystem::is_regular_file(candidate, ec)) {
+            const std::filesystem::path appPref =
+                prefs.externalCodeEditor.empty() ? std::filesystem::path{} : std::filesystem::u8path(prefs.externalCodeEditor);
+            return OpenExternalFileAtLine(candidate, appPref, diag.line);
+        }
+        return false;
+    };
+
     // Try locating a script mentioned in a log message when double-clicked
     auto tryOpenMentionedScript = [&](const std::string& text) {
         for (const AssetEntry& e : assets.Entries()) {
             if (e.kind != AssetKind::Script) continue;
             const std::string fileName = std::filesystem::path(e.key).filename().string();
             if (Contains(text, fileName.c_str()) || Contains(text, e.label.c_str())) {
-                OpenScript(e.key);
+                OpenScript(e.key, 0);
                 return true;
             }
         }
@@ -171,12 +387,83 @@ void Editor::DrawConsolePanel(bool* pOpen) {
             ImGui::Dummy({cw, bh});
         }
 
-        ImGui::SameLine(0.0f, 8.0f);
-        ImGui::TextWrapped("%s", row.body.c_str());
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
-            if (!tryOpenMentionedScript(row.body)) {
-                ImGui::SetClipboardText(row.body.c_str());
-                Notify(TR("Log copied to clipboard", "Log copiado al portapapeles"), ToastKind::Info, 1.8f);
+        const std::vector<CompilerDiagnostic> diags = ExtractDiagnostics(row.body);
+        if (!diags.empty()) {
+            std::size_t errCnt = 0, warnCnt = 0;
+            for (const CompilerDiagnostic& d : diags) {
+                if (d.severity == 2) ++errCnt;
+                else if (d.severity == 1) ++warnCnt;
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (diags.size() == 1 && row.body.find('\n') == std::string::npos) {
+                const CompilerDiagnostic& d = diags.front();
+                const std::string shortFile = std::filesystem::path(d.file).filename().string();
+                const std::string loc = d.col > 0
+                                            ? (shortFile + "(" + std::to_string(d.line) + "," + std::to_string(d.col) + ")")
+                                            : (shortFile + "(" + std::to_string(d.line) + ")");
+                const std::string lineText = loc + ": " + d.message;
+                if (ImGui::Selectable(lineText.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(0)) {
+                    if (!openDiagnosticLocation(d)) {
+                        ImGui::SetClipboardText(row.body.c_str());
+                        Notify(TR("Log copied to clipboard", "Log copiado al portapapeles"), ToastKind::Info, 1.8f);
+                    }
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s:%d\n%s", d.file.c_str(), d.line,
+                                      TR("Double-click to open at line", "Doble clic para abrir en la línea"));
+                }
+            } else {
+                std::string summary = std::string(TR("Compiler output: ", "Salida del compilador: ")) +
+                                      std::to_string(errCnt) + " " + TR("error(s)", "error(es)") + ", " +
+                                      std::to_string(warnCnt) + " " + TR("warning(s)", "aviso(s)");
+                ImGui::TextColored(errCnt > 0 ? errorRed : pal.warnAmber, "%s", summary.c_str());
+
+                ImGui::Indent(16.0f);
+                for (std::size_t di = 0; di < diags.size(); ++di) {
+                    const CompilerDiagnostic& d = diags[di];
+                    ImGui::PushID(static_cast<int>(di));
+                    const ImVec4 dCol = d.severity == 2 ? errorRed : (d.severity == 1 ? pal.warnAmber : pal.textSecondary);
+                    const std::string shortFile = std::filesystem::path(d.file).filename().string();
+                    const std::string loc = d.col > 0
+                                                ? (shortFile + "(" + std::to_string(d.line) + "," + std::to_string(d.col) + ")")
+                                                : (shortFile + "(" + std::to_string(d.line) + ")");
+                    const std::string diagLine = loc + ": " + d.message;
+                    ImGui::PushStyleColor(ImGuiCol_Text, dCol);
+                    if (ImGui::Selectable(diagLine.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                        ImGui::IsMouseDoubleClicked(0)) {
+                        if (!openDiagnosticLocation(d)) {
+                            ImGui::SetClipboardText(diagLine.c_str());
+                            Notify(TR("Diagnostic copied to clipboard", "Diagnóstico copiado al portapapeles"),
+                                   ToastKind::Info, 1.8f);
+                        }
+                    }
+                    ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s:%d\n%s", d.file.c_str(), d.line,
+                                          TR("Double-click to open at line", "Doble clic para abrir en la línea"));
+                    }
+                    ImGui::PopID();
+                }
+
+                if (ImGui::TreeNode(TR("Raw compiler output", "Salida cruda del compilador"))) {
+                    ImGui::TextWrapped("%s", row.body.c_str());
+                    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                        ImGui::SetClipboardText(row.body.c_str());
+                        Notify(TR("Log copied to clipboard", "Log copiado al portapapeles"), ToastKind::Info, 1.8f);
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::Unindent(16.0f);
+            }
+        } else {
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextWrapped("%s", row.body.c_str());
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                if (!tryOpenMentionedScript(row.body)) {
+                    ImGui::SetClipboardText(row.body.c_str());
+                    Notify(TR("Log copied to clipboard", "Log copiado al portapapeles"), ToastKind::Info, 1.8f);
+                }
             }
         }
 

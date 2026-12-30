@@ -87,8 +87,9 @@ ENGINE_API void HideConsoleWindow();
 ENGINE_API bool AttachParentConsoleIfAvailable();
 ENGINE_API void ShowErrorDialog(const std::string& title, const std::string& message);
 ENGINE_API bool OpenUrl(const std::string& url);
-ENGINE_API bool OpenFileWithApplication(const std::filesystem::path& file,
-                                        const std::filesystem::path& application = {});
+ENGINE_API bool OpenFileWithApplication(const std::filesystem::path& filePath,
+                                        const std::filesystem::path& applicationPath = {},
+                                        int line = 0);
 ENGINE_API bool RevealInFileManager(const std::filesystem::path& path);
 ENGINE_API bool OpenFolderInFileManager(const std::filesystem::path& folder);
 ENGINE_API bool LaunchDetachedProcess(const std::filesystem::path& executable,

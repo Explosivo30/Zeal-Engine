@@ -448,26 +448,77 @@ bool OpenUrl(const std::string& url) {
 #endif
 }
 
-bool OpenFileWithApplication(const std::filesystem::path& file,
-                             const std::filesystem::path& application) {
+bool OpenFileWithApplication(const std::filesystem::path& filePath,
+                             const std::filesystem::path& applicationPath,
+                             int line) {
+    auto lowerExeName = [](const std::filesystem::path& app) -> std::string {
+        std::string name = app.filename().string();
+        for (char& ch : name) {
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+        }
+        return name;
+    };
+
 #if defined(_WIN32)
-    if (!application.empty()) {
-        const std::wstring argument = L"\"" + file.wstring() + L"\"";
+    if (!applicationPath.empty()) {
+        std::wstring argument = L"\"" + filePath.wstring() + L"\"";
+        if (line > 0) {
+            const std::string exe = lowerExeName(applicationPath);
+            const std::wstring lineW = std::to_wstring(line);
+            if (exe.find("code") != std::string::npos ||
+                exe.find("cursor") != std::string::npos ||
+                exe.find("vscodium") != std::string::npos ||
+                exe.find("windsurf") != std::string::npos) {
+                argument = L"-g \"" + filePath.wstring() + L":" + lineW + L"\"";
+            } else if (exe.find("subl") != std::string::npos) {
+                argument = L"\"" + filePath.wstring() + L":" + lineW + L"\"";
+            } else if (exe.find("notepad++") != std::string::npos) {
+                argument = L"-n" + lineW + L" \"" + filePath.wstring() + L"\"";
+            } else if (exe.find("rider") != std::string::npos || exe.find("clion") != std::string::npos) {
+                argument = L"--line " + lineW + L" \"" + filePath.wstring() + L"\"";
+            } else if (exe.find("vim") != std::string::npos) {
+                argument = L"+" + lineW + L" \"" + filePath.wstring() + L"\"";
+            }
+        }
         return reinterpret_cast<INT_PTR>(
-            ShellExecuteW(nullptr, L"open", application.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) > 32;
+            ShellExecuteW(nullptr, L"open", applicationPath.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) > 32;
     }
     const auto result = reinterpret_cast<INT_PTR>(
-        ShellExecuteW(nullptr, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        ShellExecuteW(nullptr, L"open", filePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
     if (result == SE_ERR_NOASSOC) {
-        OPENASINFO options{file.c_str(), nullptr, OAIF_EXEC};
+        OPENASINFO options{filePath.c_str(), nullptr, OAIF_EXEC};
         if (SUCCEEDED(SHOpenWithDialog(nullptr, &options))) return true;
     }
     return result > 32;
 #else
-    if (!application.empty()) {
-        return SpawnDetached({application.string(), file.string()});
+    if (!applicationPath.empty()) {
+        if (line > 0) {
+            const std::string exe = lowerExeName(applicationPath);
+            const std::string lineStr = std::to_string(line);
+            if (exe.find("code") != std::string::npos ||
+                exe.find("cursor") != std::string::npos ||
+                exe.find("vscodium") != std::string::npos ||
+                exe.find("windsurf") != std::string::npos) {
+                return SpawnDetached({applicationPath.string(), "-g", filePath.string() + ":" + lineStr});
+            }
+            if (exe.find("subl") != std::string::npos) {
+                return SpawnDetached({applicationPath.string(), filePath.string() + ":" + lineStr});
+            }
+            if (exe.find("notepad++") != std::string::npos) {
+                return SpawnDetached({applicationPath.string(), "-n" + lineStr, filePath.string()});
+            }
+            if (exe.find("rider") != std::string::npos || exe.find("clion") != std::string::npos) {
+                return SpawnDetached({applicationPath.string(), "--line", lineStr, filePath.string()});
+            }
+            if (exe.find("vim") != std::string::npos) {
+                return SpawnDetached({applicationPath.string(), "+" + lineStr, filePath.string()});
+            }
+        }
+        return SpawnDetached({applicationPath.string(), filePath.string()});
     }
-    return SpawnDetached({"xdg-open", file.string()});
+    return SpawnDetached({"xdg-open", filePath.string()});
 #endif
 }
 

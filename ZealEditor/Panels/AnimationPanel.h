@@ -197,7 +197,7 @@ class AnimationPanel final : public EditorPanel
 
     void SetSceneReference(bool enabled)
     {
-        sceneView = enabled;
+        sceneView = enabled && (actorId != 0);
         palettes.clear();
 
         if (preview)
@@ -227,6 +227,7 @@ class AnimationPanel final : public EditorPanel
 
   private:
     uint32_t actorId = 0;
+    uint32_t previewActorId = 0;
     uint32_t pendingId = 0;
     ImGuiID viewportId = 0;
 
@@ -378,12 +379,35 @@ class AnimationPanel final : public EditorPanel
 
         for (GameObject& obj : isolated.objects)
         {
-            if (obj.id != actorId)
+            if (actorId == 0 || obj.id != actorId)
             {
                 obj.mesh.clear();
                 obj.skinnedMesh.reset();
                 obj.decal.reset();
             }
+        }
+
+        if (actorId != 0)
+        {
+            previewActorId = actorId;
+        }
+        else if (!document.model.empty())
+        {
+            sceneView = false;
+            GameObject previewObj;
+            previewObj.name = std::filesystem::path(editor.assets.ResolveKey(document.model)).stem().string();
+            if (previewObj.name.empty())
+            {
+                previewObj.name = "Preview";
+            }
+            previewObj.mesh.clear();
+            previewObj.skinnedMesh.emplace();
+            previewObj.skinnedMesh->modelAsset = document.model;
+            previewActorId = isolated.Add(std::move(previewObj));
+        }
+        else
+        {
+            previewActorId = 0;
         }
     }
 };

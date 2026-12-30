@@ -47,6 +47,8 @@ struct MaterialAsset
     float emissiveIntensity = 0.0f;
     float alphaCutoff = ZealConstants::MaterialAsset::DefaultAlphaCutoff;
     bool doubleSided = false;
+    glm::vec2 uvTiling{ 1.0f, 1.0f };
+    glm::vec2 uvOffset{ 0.0f, 0.0f };
 
     // StylizedToon properties
     int toonSteps = ZealConstants::MaterialAsset::DefaultToonSteps;

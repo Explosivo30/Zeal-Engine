@@ -145,6 +145,7 @@ public:
     void DrawViewportPanel(float dt);
     void DrawHistoryPanel(bool* pOpen);
     void OpenAnimation(uint32_t objectId, const std::string& reference = {});
+    void OpenScript(const std::string& key, int line = 0);
     void DrawProfilerPanel(bool* pOpen);
     EditorProfiler& Profiler() { return profiler; }
     const EditorProfiler& Profiler() const { return profiler; }
@@ -399,7 +400,6 @@ private:
     void SceneChangeDialog();
     glm::vec3 PlacementPoint(const ImVec2& mouse) const;
     void AddPrefab(const std::string& key,const glm::vec3& point);
-    void OpenScript(const std::string& key);
 };
 void ApplyEditorTheme();
 void ConfigureEditorFonts();

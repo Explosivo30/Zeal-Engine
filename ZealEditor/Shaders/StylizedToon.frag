@@ -19,6 +19,8 @@ uniform sampler2D uEmissiveMap;
 
 uniform vec4 uAlbedoColor;
 uniform vec3 uEmissiveColor;
+uniform vec2 uUvTiling = vec2(1.0);
+uniform vec2 uUvOffset = vec2(0.0);
 uniform float uEmissiveIntensity;
 uniform float uNormalScale;
 uniform float uAlphaCutoff;
@@ -40,14 +42,15 @@ layout(location=1) out uint pickingId;
 void main() {
     ZealApplyLodDither(vLodFade);
 
-    vec4 albedoSample = texture(uAlbedoMap, vUV);
+    vec2 uv = vUV * uUvTiling + uUvOffset;
+    vec4 albedoSample = texture(uAlbedoMap, uv);
     float alpha = albedoSample.a * vTint.a;
     if (uAlphaCutoff > 0.0 && alpha < uAlphaCutoff) discard;
     vec3 albedo = albedoSample.rgb * SRGBToLinear(vTint.rgb);
 
     vec3 N = normalize(vNormal);
     if (uHasNormalMap != 0) {
-        vec3 mapN = ZealDecodeNormal(uNormalMap, vUV, uNormalMapIsBC5, uNormalScale);
+        vec3 mapN = ZealDecodeNormal(uNormalMap, uv, uNormalMapIsBC5, uNormalScale);
         N = normalize(vTBN * mapN);
     }
     if (!gl_FrontFacing) N = -N;
@@ -85,7 +88,7 @@ void main() {
     vec2 screenUV = gl_FragCoord.xy / max(uCamera.viewportAndJitter.xy, vec2(1.0));
     float ssao = texture(uSsaoMap, screenUV).r;
     vec3 ambient = ZealEvaluationAmbient(N, albedo, ssao, uAmbientSky, uAmbientGround);
-    vec3 emissive = texture(uEmissiveMap, vUV).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
+    vec3 emissive = texture(uEmissiveMap, uv).rgb * SRGBToLinear(uEmissiveColor) * uEmissiveIntensity;
 
     vec3 finalRgb = ZealApplyAtmosphericFog(direct + ambient + rimLight + emissive, vWorldPos, uCamera.positionAndNear.xyz);
     if (uClusterHeatmap != 0) {
