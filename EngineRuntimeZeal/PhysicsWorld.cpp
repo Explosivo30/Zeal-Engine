@@ -435,12 +435,19 @@ bool LoadCollisionMeshData(const std::filesystem::path& meshPath,
 }
 
 // Builds the matching Jolt Shape for Box, Sphere, Capsule, ConvexHull, or Static Mesh.
+// When preloadedMesh / preloadedHull are provided, assetManager is not touched so this
+// function is safe to invoke concurrently across worker threads.
 JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     const glm::vec3& worldScale,
     const std::filesystem::path& assetRoot,
     AssetManager* assetManager,
     BodyType& inOutBodyType,
-    glm::vec3& outMeshBoundsCenter)
+    glm::vec3& outMeshBoundsCenter,
+    const MeshAsset* preloadedMesh = nullptr,
+    const std::vector<glm::vec3>* preloadedHull = nullptr,
+    const bool hasPreloadedBounds = false,
+    const glm::vec3 preloadedBoundsMin = glm::vec3(-0.5f),
+    const glm::vec3 preloadedBoundsMax = glm::vec3(0.5f))
 {
     outMeshBoundsCenter = glm::vec3(0.0f);
     const bool hasCol = object.collider.has_value() && object.collider->enabled;
@@ -471,50 +478,77 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     glm::vec3 meshMin(-0.5f);
     glm::vec3 meshMax(0.5f);
     bool loadedRuntimeMesh = false;
-    if (assetManager != nullptr && !object.mesh.empty() && object.mesh != "builtin:cube")
+    const bool wantsRuntimeMesh = !object.mesh.empty() && object.mesh != "builtin:cube";
+    if (wantsRuntimeMesh)
     {
-        if (const std::vector<glm::vec3>* hull = (type == ColliderType::ConvexHull)
-                ? assetManager->FractureHull(object.mesh)
-                : nullptr;
-            hull != nullptr && hull->size() >= 4)
+        const std::vector<glm::vec3>* hull = preloadedHull;
+        if (hull == nullptr && assetManager != nullptr && type == ColliderType::ConvexHull)
+        {
+            hull = assetManager->FractureHull(object.mesh);
+        }
+        if (hull != nullptr && hull->size() >= 4)
         {
             meshPositions = *hull;
-            if (const RuntimeSubMeshSlice* slice = assetManager->ResolveRuntimeChunkSlice(object.mesh))
+            if (hasPreloadedBounds)
             {
-                meshMin = slice->boundsMin;
-                meshMax = slice->boundsMax;
+                meshMin = preloadedBoundsMin;
+                meshMax = preloadedBoundsMax;
             }
-            else if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh))
+            else if (assetManager != nullptr)
             {
-                meshMin = runtimeMesh->boundsMin;
-                meshMax = runtimeMesh->boundsMax;
+                if (const RuntimeSubMeshSlice* slice = assetManager->ResolveRuntimeChunkSlice(object.mesh))
+                {
+                    meshMin = slice->boundsMin;
+                    meshMax = slice->boundsMax;
+                }
+                else if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh))
+                {
+                    meshMin = runtimeMesh->boundsMin;
+                    meshMax = runtimeMesh->boundsMax;
+                }
             }
             loadedRuntimeMesh = true;
         }
-        else if (const MeshAsset* runtimeMesh = assetManager->GetMeshAsset(object.mesh);
-                 runtimeMesh != nullptr && !runtimeMesh->vertices.empty())
+        else
         {
-            if (!runtimeMesh->indices.empty())
+            const MeshAsset* runtimeMesh = preloadedMesh;
+            if (runtimeMesh == nullptr && assetManager != nullptr)
             {
-                meshPositions.reserve(runtimeMesh->indices.size());
-                for (std::uint32_t idx : runtimeMesh->indices)
+                runtimeMesh = assetManager->GetMeshAsset(object.mesh);
+            }
+            if (runtimeMesh != nullptr && !runtimeMesh->vertices.empty())
+            {
+                meshMin = runtimeMesh->boundsMin;
+                meshMax = runtimeMesh->boundsMax;
+                if (type == ColliderType::Box)
                 {
-                    if (idx < runtimeMesh->vertices.size())
+                    // Box colliders only need the mesh AABB; skip copying all triangle vertices.
+                    loadedRuntimeMesh = true;
+                }
+                else
+                {
+                    if (!runtimeMesh->indices.empty())
                     {
-                        meshPositions.push_back(runtimeMesh->vertices[idx].position);
+                        meshPositions.reserve(runtimeMesh->indices.size());
+                        for (std::uint32_t idx : runtimeMesh->indices)
+                        {
+                            if (idx < runtimeMesh->vertices.size())
+                            {
+                                meshPositions.push_back(runtimeMesh->vertices[idx].position);
+                            }
+                        }
                     }
+                    else
+                    {
+                        meshPositions.reserve(runtimeMesh->vertices.size());
+                        for (const MeshVertex& v : runtimeMesh->vertices)
+                        {
+                            meshPositions.push_back(v.position);
+                        }
+                    }
+                    loadedRuntimeMesh = !meshPositions.empty();
                 }
             }
-            else
-            {
-                for (const MeshVertex& v : runtimeMesh->vertices)
-                {
-                    meshPositions.push_back(v.position);
-                }
-            }
-            meshMin = runtimeMesh->boundsMin;
-            meshMax = runtimeMesh->boundsMax;
-            loadedRuntimeMesh = !meshPositions.empty();
         }
     }
 
@@ -568,6 +602,11 @@ JPH::RefConst<JPH::Shape> CreateShapeForObject(const GameObject& object,
     if (hasCol && !object.collider->useMeshBounds)
     {
         boxSize = object.collider->size;
+    }
+    else if (loadedRuntimeMesh)
+    {
+        boxSize = glm::max(meshMax - meshMin, glm::vec3(0.02f));
+        outMeshBoundsCenter = (meshMin + meshMax) * 0.5f;
     }
     else if (hasCustomMeshFile)
     {
@@ -1375,7 +1414,10 @@ struct PhysicsWorld::Impl
     bool PrepareBodyForObject(const Scene& scene,
                               const GameObject& object,
                               BodyEntry& outEntry,
-                              JPH::EActivation& outActivation)
+                              JPH::EActivation& outActivation,
+                              const JPH::RefConst<JPH::Shape>& prebuiltShape = nullptr,
+                              const glm::vec3& prebuiltBoundsCenter = glm::vec3(0.0f),
+                              const BodyType* prebuiltBodyType = nullptr)
     {
         if (!scene.IsVisible(object.id))
         {
@@ -1404,6 +1446,10 @@ struct PhysicsWorld::Impl
         {
             rb.bodyType = BodyType::Static;
         }
+        if (prebuiltBodyType != nullptr)
+        {
+            rb.bodyType = *prebuiltBodyType;
+        }
 
         const glm::mat4 world = scene.WorldMatrix(object.id);
         const glm::vec3 worldPos(world[3]);
@@ -1423,9 +1469,12 @@ struct PhysicsWorld::Impl
         }
         const glm::quat worldRot = glm::normalize(glm::quat_cast(rotMat));
 
-        glm::vec3 meshBoundsCenter(0.0f);
-        const JPH::RefConst<JPH::Shape> shape =
-            CreateShapeForObject(object, worldScale, assetRoot, assetManager, rb.bodyType, meshBoundsCenter);
+        glm::vec3 meshBoundsCenter = prebuiltBoundsCenter;
+        JPH::RefConst<JPH::Shape> shape = prebuiltShape;
+        if (shape == nullptr)
+        {
+            shape = CreateShapeForObject(object, worldScale, assetRoot, assetManager, rb.bodyType, meshBoundsCenter);
+        }
         if (shape == nullptr)
         {
             Debug::LogWarning(("PhysicsWorld: invalid shape for " + object.name).c_str());
@@ -1534,25 +1583,142 @@ struct PhysicsWorld::Impl
         staticBatch.reserve(targets.size());
         movingBatch.reserve(targets.size());
 
-        for (const GameObject* obj : targets)
+        // Pre-build Jolt collision shapes (especially MeshShape BVHs) in parallel across Zeal::JobSystem.
+        // Read-only MeshAsset/FractureHull pointers are resolved on the main thread first so AssetManager
+        // is never accessed concurrently.
+        struct ShapeWorkItem
         {
-            if (!obj) continue;
-            BodyEntry entry;
-            JPH::EActivation activation = JPH::EActivation::DontActivate;
-            if (!PrepareBodyForObject(scene, *obj, entry, activation))
+            const GameObject* obj = nullptr;
+            glm::vec3 worldScale{ 1.0f };
+            BodyType bodyType = BodyType::Static;
+            const MeshAsset* preloadedMesh = nullptr;
+            const std::vector<glm::vec3>* preloadedHull = nullptr;
+            bool hasPreloadedBounds = false;
+            glm::vec3 boundsMin{ -0.5f };
+            glm::vec3 boundsMax{ 0.5f };
+            JPH::RefConst<JPH::Shape> shape;
+            glm::vec3 meshBoundsCenter{ 0.0f };
+        };
+
+        std::vector<ShapeWorkItem> workItems;
+        if (!jobSystem.IsSingleThreaded() && targets.size() >= 8)
+        {
+            workItems.reserve(targets.size());
+            for (const GameObject* obj : targets)
             {
-                continue;
+                if (!obj || !scene.IsVisible(obj->id)) continue;
+                if (obj->characterController.has_value() && obj->characterController->enabled) continue;
+                const bool hasRb = obj->rigidBody.has_value() && obj->rigidBody->enabled;
+                const bool hasCol = obj->collider.has_value() && obj->collider->enabled;
+                if (!hasRb && !hasCol) continue;
+
+                ShapeWorkItem item;
+                item.obj = obj;
+                item.bodyType = hasRb ? obj->rigidBody->bodyType : BodyType::Static;
+                const glm::mat4 world = scene.WorldMatrix(obj->id);
+                item.worldScale = glm::vec3(
+                    std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[0]))),
+                    std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[1]))),
+                    std::max(ZealConstants::Physics::MinWorldScale, glm::length(glm::vec3(world[2])))
+                );
+
+                const ColliderType colType = hasCol ? obj->collider->type : ColliderType::Box;
+                if (assetManager != nullptr && !obj->mesh.empty() && obj->mesh != "builtin:cube" &&
+                    colType != ColliderType::Sphere && colType != ColliderType::Capsule)
+                {
+                    if (colType == ColliderType::ConvexHull)
+                    {
+                        item.preloadedHull = assetManager->FractureHull(obj->mesh);
+                        if (item.preloadedHull != nullptr && item.preloadedHull->size() >= 4)
+                        {
+                            if (const RuntimeSubMeshSlice* slice = assetManager->ResolveRuntimeChunkSlice(obj->mesh))
+                            {
+                                item.hasPreloadedBounds = true;
+                                item.boundsMin = slice->boundsMin;
+                                item.boundsMax = slice->boundsMax;
+                            }
+                            else if (const MeshAsset* rm = assetManager->GetMeshAsset(obj->mesh))
+                            {
+                                item.hasPreloadedBounds = true;
+                                item.boundsMin = rm->boundsMin;
+                                item.boundsMax = rm->boundsMax;
+                            }
+                        }
+                    }
+                    if (item.preloadedHull == nullptr)
+                    {
+                        item.preloadedMesh = assetManager->GetMeshAsset(obj->mesh);
+                    }
+                }
+                workItems.push_back(std::move(item));
             }
-            if (activation == JPH::EActivation::Activate)
+
+            if (workItems.size() >= 2)
             {
-                movingBatch.push_back(entry.bodyId);
+                Zeal::JobSystem::ParallelFor(workItems.size(), 1, [&](std::size_t idx, std::size_t)
+                {
+                    ShapeWorkItem& item = workItems[idx];
+                    item.shape = CreateShapeForObject(
+                        *item.obj,
+                        item.worldScale,
+                        assetRoot,
+                        nullptr,
+                        item.bodyType,
+                        item.meshBoundsCenter,
+                        item.preloadedMesh,
+                        item.preloadedHull,
+                        item.hasPreloadedBounds,
+                        item.boundsMin,
+                        item.boundsMax);
+                });
             }
-            else
+        }
+
+        if (!workItems.empty())
+        {
+            for (const ShapeWorkItem& item : workItems)
             {
-                staticBatch.push_back(entry.bodyId);
+                BodyEntry entry;
+                JPH::EActivation activation = JPH::EActivation::DontActivate;
+                if (!PrepareBodyForObject(scene, *item.obj, entry, activation,
+                                          item.shape, item.meshBoundsCenter, &item.bodyType))
+                {
+                    continue;
+                }
+                if (activation == JPH::EActivation::Activate)
+                {
+                    movingBatch.push_back(entry.bodyId);
+                }
+                else
+                {
+                    staticBatch.push_back(entry.bodyId);
+                }
+                bodies[entry.objectId] = entry;
+                bodyIdToObjectId[entry.bodyId.GetIndexAndSequenceNumber()] = entry.objectId;
             }
-            bodies[entry.objectId] = entry;
-            bodyIdToObjectId[entry.bodyId.GetIndexAndSequenceNumber()] = entry.objectId;
+        }
+        else
+        {
+            for (const GameObject* obj : targets)
+            {
+                if (!obj) continue;
+                BodyEntry entry;
+                JPH::EActivation activation = JPH::EActivation::DontActivate;
+                if (!PrepareBodyForObject(scene, *obj, entry, activation))
+                {
+                    continue;
+                }
+                if (activation == JPH::EActivation::Activate)
+                {
+                    movingBatch.push_back(entry.bodyId);
+                }
+                else
+                {
+                    staticBatch.push_back(entry.bodyId);
+                }
+                bodies[entry.objectId] = entry;
+                bodyIdToObjectId[entry.bodyId.GetIndexAndSequenceNumber()] = entry.objectId;
+            }
         }
 
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();

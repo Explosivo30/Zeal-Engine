@@ -35,9 +35,11 @@ struct RuntimeSubMeshSlice {
     glm::vec3 boundsMax{ 0.5f };
 };
 
+struct PreparedAssetBatch;
+
 class AssetManager {
 public:
-    ENGINE_API explicit AssetManager(std::filesystem::path root);
+    ENGINE_API explicit AssetManager(std::filesystem::path root, bool scanImmediately = true);
     ENGINE_API ~AssetManager();
     AssetManager(const AssetManager&) = delete;
     AssetManager& operator=(const AssetManager&) = delete;
@@ -74,6 +76,26 @@ public:
     ENGINE_API bool IsLoading() const;
     ENGINE_API float LoadingProgress() const;
     ENGINE_API std::string LoadingAsset() const;
+
+    // Parallel background CPU decode + main-thread time-sliced GPU upload pipeline.
+    ENGINE_API std::shared_ptr<PreparedAssetBatch> CreatePreparedBatch(
+        const std::vector<std::string>& meshKeys,
+        const std::vector<std::string>& skinnedMeshKeys,
+        const std::vector<std::string>& materialKeys,
+        const std::vector<std::pair<std::string, bool>>& textureKeys) const;
+    ENGINE_API static void DecodePreparedBatch(
+        PreparedAssetBatch& batch,
+        std::atomic<std::size_t>* completedCounter = nullptr,
+        std::atomic<std::size_t>* totalCounter = nullptr,
+        const std::atomic<bool>* cancel = nullptr);
+    // Commits decoded CPU assets and time-sliced GPU uploads on the main thread.
+    // Returns true when the entire batch has been committed.
+    ENGINE_API bool CommitPreparedBatchSlice(
+        PreparedAssetBatch& batch,
+        double maxBudgetMs,
+        std::size_t* outCommitted = nullptr,
+        std::size_t* outTotal = nullptr);
+    ENGINE_API static std::size_t PreparedBatchTotalItems(const PreparedAssetBatch& batch) noexcept;
     ENGINE_API NormalsMode GetNormalsMode(const std::string& mesh);
     ENGINE_API void SetNormalsMode(const std::string& mesh,NormalsMode mode);
     ENGINE_API std::string MatchingTexture(const std::string& mesh) const;

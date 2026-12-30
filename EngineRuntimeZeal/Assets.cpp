@@ -1,4 +1,6 @@
 #include "Assets.h"
+#include "JobSystem.h"
+#include "LoadProfiler.h"
 #include "Platform.h"
 #include <stb_image.h>
 #include <json.hpp>
@@ -10,6 +12,7 @@
 #include <future>
 #include <deque>
 #include <chrono>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 
@@ -228,13 +231,15 @@ void AssetManager::PumpLoading() {
         });
     }
 }
-AssetManager::AssetManager(std::filesystem::path base) : root(std::move(base)) {
+AssetManager::AssetManager(std::filesystem::path base, bool scanImmediately) : root(std::move(base)) {
     if (glGenVertexArrays != nullptr && glGenTextures != nullptr) {
         meshes.emplace("builtin:cube", std::make_unique<Model>(Cube()));
         const unsigned char white[] = {255, 255, 255, 255};
         textures.emplace("", UploadTexture(1, 1, white, false));
     }
-    Scan();
+    if (scanImmediately) {
+        Scan();
+    }
 }
 AssetManager::~AssetManager() {
     CancelLoading();
@@ -339,6 +344,7 @@ const MeshAsset* AssetManager::GetMeshAsset(const std::string& key)
             }
             else
             {
+                const Zeal::ScopedLoadTimer meshTimer(Zeal::LoadMetricCategory::Meshes, 1);
                 const std::filesystem::path fullPath = Path(resolved);
                 const std::string ext = Lower(fullPath.extension().string());
                 if (ext == ".glb" || ext == ".gltf")
@@ -382,6 +388,7 @@ const GpuMesh* AssetManager::GetGpuMesh(const std::string& key)
 
     try
     {
+        const Zeal::ScopedLoadTimer uploadTimer(Zeal::LoadMetricCategory::GpuUpload, 1);
         std::unique_ptr<GpuMesh> gpu = std::make_unique<GpuMesh>();
         const bool isDynamic = (dynamicRuntimeMeshes.count(resolved) > 0);
         gpu->Upload(*asset, isDynamic);
@@ -490,6 +497,7 @@ const SkinnedModelAsset* AssetManager::GetSkinnedAsset(const std::string& key) {
     if (found != skinnedAssets.end()) return found->second.get();
     if (!failedSkinned.count(resolved)) {
         try {
+            const Zeal::ScopedLoadTimer animTimer(Zeal::LoadMetricCategory::Animations, 1);
             std::unique_ptr<SkinnedModelAsset> asset = std::make_unique<SkinnedModelAsset>(LoadGltfSkinnedAsset(Path(resolved)));
             const SkinnedModelAsset* ptr = asset.get();
             skinnedAssets.emplace(resolved, std::move(asset));
@@ -719,11 +727,19 @@ GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
     if (found != textures.end()) return found->second;
     if (!failedTextures.count(cacheKey)) {
         try {
+            const auto decodeStart = std::chrono::steady_clock::now();
             const std::filesystem::path fullPath = Path(resolved);
             if (Lower(fullPath.extension().string()) == ".ktx2") {
                 const std::optional<Ktx2Texture> ktx = LoadKtx2(fullPath);
                 if (!ktx) throw std::runtime_error("Could not load KTX2 texture: " + resolved);
+                const auto uploadStart = std::chrono::steady_clock::now();
+                Zeal::LoadProfiler::RecordPhase(
+                    Zeal::LoadMetricCategory::Textures,
+                    std::chrono::duration<double, std::milli>(uploadStart - decodeStart).count(), 1);
                 const GLuint id = UploadCompressedKtx2(*ktx, sRGB);
+                Zeal::LoadProfiler::RecordPhase(
+                    Zeal::LoadMetricCategory::GpuUpload,
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart).count(), 1);
                 Ktx2HeaderInfo info;
                 info.format = ktx->format;
                 info.sRGB = ktx->sRGB;
@@ -739,7 +755,14 @@ GLuint AssetManager::GetTexture(const std::string& key,bool sRGB) {
             const std::string path = fullPath.string();
             unsigned char* pixels=stbi_load(path.c_str(),&w,&h,&channels,STBI_rgb_alpha);
             if (!pixels) throw std::runtime_error("Could not load texture: "+resolved);
+            const auto uploadStart = std::chrono::steady_clock::now();
+            Zeal::LoadProfiler::RecordPhase(
+                Zeal::LoadMetricCategory::Textures,
+                std::chrono::duration<double, std::milli>(uploadStart - decodeStart).count(), 1);
             const GLuint id=UploadTexture(w,h,pixels,sRGB); stbi_image_free(pixels);
+            Zeal::LoadProfiler::RecordPhase(
+                Zeal::LoadMetricCategory::GpuUpload,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart).count(), 1);
             textures.emplace(cacheKey,id); return id;
         } catch (const std::exception& e) { failedTextures.insert(cacheKey); messages.push_back(e.what()); }
     }
@@ -844,4 +867,431 @@ std::string AssetManager::ResolveKey(const std::string& keyOrGuid) const
 std::string AssetManager::GuidFor(const std::string& key) const
 {
     return registry.FindGuid(key);
+}
+
+struct PreparedAssetBatch {
+    struct MaterialTask {
+        std::string key;
+        std::filesystem::path fullPath;
+        std::unique_ptr<MaterialAsset> decoded;
+        std::string error;
+    };
+    struct MeshTask {
+        std::string key;
+        std::filesystem::path fullPath;
+        NormalsMode normalsMode = NormalsMode::Preserve;
+        std::unique_ptr<MeshAsset> decoded;
+        std::string error;
+    };
+    struct SkinnedTask {
+        std::string key;
+        std::filesystem::path fullPath;
+        std::unique_ptr<SkinnedModelAsset> decoded;
+        std::string error;
+    };
+    struct TextureTask {
+        std::string key;
+        std::string cacheKey;
+        std::filesystem::path fullPath;
+        bool sRGB = true;
+        bool isKtx2 = false;
+        std::optional<Ktx2Texture> ktx2;
+        std::unique_ptr<unsigned char, decltype(&stbi_image_free)> pixels{ nullptr, stbi_image_free };
+        int width = 0;
+        int height = 0;
+        std::string error;
+    };
+
+    std::filesystem::path projectRoot;
+    std::unordered_set<std::string> alreadyCachedTextures;
+    std::unordered_set<std::string> alreadyFailedTextures;
+
+    std::vector<MaterialTask> materials;
+    std::vector<MeshTask> meshes;
+    std::vector<SkinnedTask> skinned;
+    std::vector<TextureTask> textures;
+
+    std::size_t commitMatCursor = 0;
+    std::size_t commitMeshCursor = 0;
+    std::size_t commitSkinnedCursor = 0;
+    std::size_t commitTexCursor = 0;
+};
+
+std::shared_ptr<PreparedAssetBatch> AssetManager::CreatePreparedBatch(
+    const std::vector<std::string>& meshKeys,
+    const std::vector<std::string>& skinnedMeshKeys,
+    const std::vector<std::string>& materialKeys,
+    const std::vector<std::pair<std::string, bool>>& textureKeys) const
+{
+    auto batch = std::make_shared<PreparedAssetBatch>();
+    batch->projectRoot = root;
+
+    for (const auto& kv : textures) batch->alreadyCachedTextures.insert(kv.first);
+    for (const auto& fk : failedTextures) batch->alreadyFailedTextures.insert(fk);
+
+    auto resolveSafePath = [this](const std::string& rawKey, std::string& outResolved, std::filesystem::path& outFull) -> bool {
+        if (rawKey.empty() || rawKey == "builtin:cube" || rawKey == "builtin:cloth_plane" ||
+            rawKey.rfind("runtime:", 0) == 0) {
+            return false;
+        }
+        outResolved = ResolveKey(rawKey);
+        if (outResolved.empty()) return false;
+        try {
+            outFull = Path(outResolved);
+            return std::filesystem::is_regular_file(outFull);
+        } catch (...) {
+            return false;
+        }
+    };
+
+    // 1. Materials
+    {
+        std::unordered_set<std::string> seen;
+        for (const std::string& k : materialKeys) {
+            std::string resolved;
+            std::filesystem::path full;
+            if (!resolveSafePath(k, resolved, full)) continue;
+            if (materials.count(resolved) || failedMaterials.count(resolved) || !seen.insert(resolved).second) continue;
+            PreparedAssetBatch::MaterialTask task;
+            task.key = std::move(resolved);
+            task.fullPath = std::move(full);
+            batch->materials.push_back(std::move(task));
+        }
+    }
+
+    // 2. Static meshes
+    {
+        std::unordered_set<std::string> seen;
+        for (const std::string& k : meshKeys) {
+            std::string resolved;
+            std::filesystem::path full;
+            if (!resolveSafePath(k, resolved, full)) continue;
+            if ((meshAssets.count(resolved) && gpuMeshes.count(resolved)) ||
+                failedGpuMeshes.count(resolved) || !seen.insert(resolved).second) {
+                continue;
+            }
+            PreparedAssetBatch::MeshTask task;
+            task.key = resolved;
+            task.fullPath = std::move(full);
+            const auto modeIt = normalsModes.find(resolved);
+            task.normalsMode = (modeIt != normalsModes.end()) ? modeIt->second : NormalsMode::Preserve;
+            batch->meshes.push_back(std::move(task));
+        }
+    }
+
+    // 3. Skinned meshes
+    {
+        std::unordered_set<std::string> seen;
+        for (const std::string& k : skinnedMeshKeys) {
+            std::string resolved;
+            std::filesystem::path full;
+            if (!resolveSafePath(k, resolved, full)) continue;
+            if ((skinnedAssets.count(resolved) && skinnedModels.count(resolved)) ||
+                failedSkinned.count(resolved) || !seen.insert(resolved).second) {
+                continue;
+            }
+            PreparedAssetBatch::SkinnedTask task;
+            task.key = std::move(resolved);
+            task.fullPath = std::move(full);
+            batch->skinned.push_back(std::move(task));
+        }
+    }
+
+    // 4. Textures (deduplicated by srgb:/raw: cache key)
+    {
+        std::unordered_set<std::string> seen;
+        for (const auto& [k, sRGB] : textureKeys) {
+            std::string resolved;
+            std::filesystem::path full;
+            if (!resolveSafePath(k, resolved, full)) continue;
+            const std::string cacheKey = std::string(sRGB ? "srgb:" : "raw:") + resolved;
+            if (textures.count(cacheKey) || failedTextures.count(cacheKey) || !seen.insert(cacheKey).second) continue;
+            PreparedAssetBatch::TextureTask task;
+            task.key = std::move(resolved);
+            task.cacheKey = cacheKey;
+            task.fullPath = std::move(full);
+            task.sRGB = sRGB;
+            task.isKtx2 = (Lower(task.fullPath.extension().string()) == ".ktx2");
+            batch->textures.push_back(std::move(task));
+        }
+    }
+
+    return batch;
+}
+
+std::size_t AssetManager::PreparedBatchTotalItems(const PreparedAssetBatch& batch) noexcept
+{
+    return batch.materials.size() + batch.meshes.size() + batch.skinned.size() + batch.textures.size();
+}
+
+void AssetManager::DecodePreparedBatch(
+    PreparedAssetBatch& batch,
+    std::atomic<std::size_t>* completedCounter,
+    std::atomic<std::size_t>* totalCounter,
+    const std::atomic<bool>* cancel)
+{
+    auto updateTotal = [&]() {
+        if (totalCounter) {
+            totalCounter->store(PreparedBatchTotalItems(batch), std::memory_order_release);
+        }
+    };
+    updateTotal();
+
+    // Stage A: Decode materials in parallel and discover any material texture dependencies.
+    if (!batch.materials.empty()) {
+        Zeal::JobSystem::ParallelFor(batch.materials.size(), 1, [&](std::size_t idx, std::size_t) {
+            if (cancel && cancel->load(std::memory_order_acquire)) return;
+            auto& task = batch.materials[idx];
+            try {
+                task.decoded = std::make_unique<MaterialAsset>(MaterialAsset::Load(task.fullPath));
+            } catch (const std::exception& e) {
+                task.error = e.what();
+            }
+            if (completedCounter) completedCounter->fetch_add(1, std::memory_order_release);
+        });
+
+        // Append newly discovered material textures (deduplicated against existing tasks and cache).
+        std::unordered_set<std::string> existingCacheKeys = batch.alreadyCachedTextures;
+        for (const auto& fk : batch.alreadyFailedTextures) existingCacheKeys.insert(fk);
+        for (const auto& t : batch.textures) existingCacheKeys.insert(t.cacheKey);
+
+        auto tryAddMatTex = [&](const std::string& texKey, bool sRGB) {
+            if (texKey.empty()) return;
+            const std::string cacheKey = std::string(sRGB ? "srgb:" : "raw:") + texKey;
+            if (!existingCacheKeys.insert(cacheKey).second) return;
+            const std::filesystem::path rel = std::filesystem::u8path(texKey);
+            if (rel.is_absolute() || rel.has_root_name()) return;
+            const std::filesystem::path full = batch.projectRoot / rel;
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(full, ec)) return;
+            PreparedAssetBatch::TextureTask task;
+            task.key = texKey;
+            task.cacheKey = cacheKey;
+            task.fullPath = full;
+            task.sRGB = sRGB;
+            task.isKtx2 = (Lower(full.extension().string()) == ".ktx2");
+            batch.textures.push_back(std::move(task));
+        };
+
+        for (const auto& matTask : batch.materials) {
+            if (!matTask.decoded) continue;
+            const MaterialAsset& m = *matTask.decoded;
+            tryAddMatTex(m.albedoMap, true);
+            tryAddMatTex(m.normalMap, false);
+            tryAddMatTex(m.metallicRoughnessMap, false);
+            tryAddMatTex(m.aoMap, false);
+            tryAddMatTex(m.emissiveMap, true);
+        }
+        updateTotal();
+    }
+
+    if (cancel && cancel->load(std::memory_order_acquire)) return;
+
+    // Stage B: Decode static meshes + generate LODs, skinned meshes, and textures in parallel across JobSystem workers.
+    const std::size_t meshCount = batch.meshes.size();
+    const std::size_t skinnedCount = batch.skinned.size();
+    const std::size_t texCount = batch.textures.size();
+    const std::size_t combinedCount = meshCount + skinnedCount + texCount;
+
+    if (combinedCount > 0) {
+        Zeal::JobSystem::ParallelFor(combinedCount, 1, [&](std::size_t idx, std::size_t) {
+            if (cancel && cancel->load(std::memory_order_acquire)) return;
+
+            if (idx < meshCount) {
+                auto& task = batch.meshes[idx];
+                const auto t0 = std::chrono::steady_clock::now();
+                try {
+                    const std::string ext = Lower(task.fullPath.extension().string());
+                    MeshAsset loaded;
+                    if (ext == ".glb" || ext == ".gltf") {
+                        loaded = LoadGltfMeshAsset(task.fullPath);
+                    } else {
+                        loaded = BuildMeshAssetFromVertices(
+                            ReadOBJ(task.fullPath, task.normalsMode, cancel),
+                            task.fullPath.stem().string());
+                    }
+                    auto ptr = std::make_unique<MeshAsset>(std::move(loaded));
+                    GenerateMeshLods(*ptr);
+                    task.decoded = std::move(ptr);
+                } catch (const std::exception& e) {
+                    task.error = e.what();
+                }
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                Zeal::LoadProfiler::RecordPhase(Zeal::LoadMetricCategory::Meshes, ms, 1);
+            } else if (idx < meshCount + skinnedCount) {
+                auto& task = batch.skinned[idx - meshCount];
+                const auto t0 = std::chrono::steady_clock::now();
+                try {
+                    task.decoded = std::make_unique<SkinnedModelAsset>(LoadGltfSkinnedAsset(task.fullPath));
+                } catch (const std::exception& e) {
+                    task.error = e.what();
+                }
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                Zeal::LoadProfiler::RecordPhase(Zeal::LoadMetricCategory::Animations, ms, 1);
+            } else {
+                auto& task = batch.textures[idx - meshCount - skinnedCount];
+                const auto t0 = std::chrono::steady_clock::now();
+                try {
+                    if (task.isKtx2) {
+                        task.ktx2 = LoadKtx2(task.fullPath);
+                        if (!task.ktx2) task.error = "Could not load KTX2 texture: " + task.key;
+                    } else {
+                        int ch = 0;
+                        task.pixels.reset(stbi_load(task.fullPath.string().c_str(),
+                                                    &task.width, &task.height, &ch, STBI_rgb_alpha));
+                        if (!task.pixels) task.error = "Could not load texture: " + task.key;
+                    }
+                } catch (const std::exception& e) {
+                    task.error = e.what();
+                }
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                Zeal::LoadProfiler::RecordPhase(Zeal::LoadMetricCategory::Textures, ms, 1);
+            }
+
+            if (completedCounter) completedCounter->fetch_add(1, std::memory_order_release);
+        });
+    }
+}
+
+bool AssetManager::CommitPreparedBatchSlice(
+    PreparedAssetBatch& batch,
+    double maxBudgetMs,
+    std::size_t* outCommitted,
+    std::size_t* outTotal)
+{
+    const bool hasGl = (glGenVertexArrays != nullptr && glGenTextures != nullptr);
+    const auto sliceStart = std::chrono::steady_clock::now();
+    std::size_t itemsThisSlice = 0;
+
+    auto budgetExceeded = [&]() -> bool {
+        if (itemsThisSlice == 0 || maxBudgetMs <= 0.0) return false;
+        const double elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - sliceStart).count();
+        return elapsed >= maxBudgetMs;
+    };
+
+    // 1. Commit materials (CPU-only, negligible cost)
+    while (batch.commitMatCursor < batch.materials.size() && !budgetExceeded()) {
+        auto& task = batch.materials[batch.commitMatCursor++];
+        if (task.decoded) {
+            if (!materials.count(task.key)) {
+                materials.emplace(task.key, std::move(task.decoded));
+            }
+        } else if (!task.error.empty()) {
+            failedMaterials.insert(task.key);
+            messages.push_back(task.error);
+        }
+        ++itemsThisSlice;
+    }
+
+    // 2. Commit static meshes + GPU upload
+    while (batch.commitMeshCursor < batch.meshes.size() && !budgetExceeded()) {
+        auto& task = batch.meshes[batch.commitMeshCursor++];
+        if (task.decoded) {
+            const MeshAsset* assetPtr = nullptr;
+            auto it = meshAssets.find(task.key);
+            if (it == meshAssets.end()) {
+                assetPtr = task.decoded.get();
+                meshAssets.emplace(task.key, std::move(task.decoded));
+            } else {
+                assetPtr = it->second.get();
+                task.decoded.reset();
+            }
+            if (hasGl && assetPtr && !gpuMeshes.count(task.key)) {
+                try {
+                    const Zeal::ScopedLoadTimer gpuTimer(Zeal::LoadMetricCategory::GpuUpload, 1);
+                    auto gpu = std::make_unique<GpuMesh>();
+                    gpu->Upload(*assetPtr, false);
+                    gpuMeshes.emplace(task.key, std::move(gpu));
+                } catch (const std::exception& e) {
+                    failedGpuMeshes.insert(task.key);
+                    messages.push_back(e.what());
+                }
+            }
+        } else if (!task.error.empty()) {
+            failedGpuMeshes.insert(task.key);
+            messages.push_back(task.error);
+        }
+        ++itemsThisSlice;
+    }
+
+    // 3. Commit skinned meshes + GPU upload
+    while (batch.commitSkinnedCursor < batch.skinned.size() && !budgetExceeded()) {
+        auto& task = batch.skinned[batch.commitSkinnedCursor++];
+        if (task.decoded) {
+            const SkinnedModelAsset* assetPtr = nullptr;
+            auto it = skinnedAssets.find(task.key);
+            if (it == skinnedAssets.end()) {
+                assetPtr = task.decoded.get();
+                skinnedAssets.emplace(task.key, std::move(task.decoded));
+            } else {
+                assetPtr = it->second.get();
+                task.decoded.reset();
+            }
+            if (hasGl && assetPtr && !assetPtr->vertices.empty() && !skinnedModels.count(task.key)) {
+                try {
+                    const Zeal::ScopedLoadTimer gpuTimer(Zeal::LoadMetricCategory::GpuUpload, 1);
+                    auto model = std::make_unique<Model>(assetPtr->vertices, assetPtr->indices, assetPtr->submeshes);
+                    if (!assetPtr->deltas.empty()) {
+                        GLint64 maxBytes = 0;
+                        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &maxBytes);
+                        const size_t bytes = assetPtr->deltas.size() * sizeof(MorphDelta);
+                        if (bytes <= static_cast<size_t>(maxBytes)) {
+                            model->shapeDeltas.Create(bytes, assetPtr->deltas.data());
+                        }
+                    }
+                    skinnedModels.emplace(task.key, std::move(model));
+                } catch (const std::exception& e) {
+                    failedSkinned.insert(task.key);
+                    messages.push_back(e.what());
+                }
+            }
+        } else if (!task.error.empty()) {
+            failedSkinned.insert(task.key);
+            messages.push_back(task.error);
+        }
+        ++itemsThisSlice;
+    }
+
+    // 4. Commit textures + GPU upload (free CPU buffers immediately after upload)
+    while (batch.commitTexCursor < batch.textures.size() && !budgetExceeded()) {
+        auto& task = batch.textures[batch.commitTexCursor++];
+        if (hasGl) {
+            if (!textures.count(task.cacheKey)) {
+                if (task.isKtx2 && task.ktx2) {
+                    const Zeal::ScopedLoadTimer gpuTimer(Zeal::LoadMetricCategory::GpuUpload, 1);
+                    const GLuint id = UploadCompressedKtx2(*task.ktx2, task.sRGB);
+                    Ktx2HeaderInfo info;
+                    info.format = task.ktx2->format;
+                    info.sRGB = task.ktx2->sRGB;
+                    info.width = task.ktx2->width;
+                    info.height = task.ktx2->height;
+                    info.mipCount = static_cast<int>(task.ktx2->mips.size());
+                    info.vramBytes = task.ktx2->TotalByteSize();
+                    textureInfo[task.key] = info;
+                    textures.emplace(task.cacheKey, id);
+                } else if (task.pixels && task.width > 0 && task.height > 0) {
+                    const Zeal::ScopedLoadTimer gpuTimer(Zeal::LoadMetricCategory::GpuUpload, 1);
+                    const GLuint id = UploadTexture(task.width, task.height, task.pixels.get(), task.sRGB);
+                    textures.emplace(task.cacheKey, id);
+                } else if (!task.error.empty()) {
+                    failedTextures.insert(task.cacheKey);
+                    messages.push_back(task.error);
+                }
+            }
+        } else if (!task.error.empty()) {
+            failedTextures.insert(task.cacheKey);
+            messages.push_back(task.error);
+        }
+        task.pixels.reset();
+        task.ktx2.reset();
+        ++itemsThisSlice;
+    }
+
+    const std::size_t committed =
+        batch.commitMatCursor + batch.commitMeshCursor + batch.commitSkinnedCursor + batch.commitTexCursor;
+    const std::size_t total = PreparedBatchTotalItems(batch);
+    if (outCommitted) *outCommitted = committed;
+    if (outTotal) *outTotal = total;
+    return committed >= total;
 }

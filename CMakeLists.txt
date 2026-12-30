@@ -242,6 +242,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Input.cpp
     EngineRuntimeZeal/JobSystem.cpp
     EngineRuntimeZeal/LightProbes.cpp
+    EngineRuntimeZeal/LoadProfiler.cpp
     EngineRuntimeZeal/Localization.cpp
     EngineRuntimeZeal/Material.cpp
     EngineRuntimeZeal/Mesh.cpp
@@ -260,6 +261,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/SceneManager.cpp
     EngineRuntimeZeal/ScriptFields.cpp
     EngineRuntimeZeal/ScriptRunner.cpp
+    EngineRuntimeZeal/SplashScreen.cpp
     EngineRuntimeZeal/Stb.cpp
     EngineRuntimeZeal/TextureCompression.cpp
     EngineRuntimeZeal/Transform.cpp
@@ -293,6 +295,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/InputState.h
     EngineRuntimeZeal/JobSystem.h
     EngineRuntimeZeal/LightProbes.h
+    EngineRuntimeZeal/LoadProfiler.h
     EngineRuntimeZeal/Localization.h
     EngineRuntimeZeal/Material.h
     EngineRuntimeZeal/Mesh.h
@@ -316,6 +319,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/SceneManager.h
     EngineRuntimeZeal/ScriptFields.h
     EngineRuntimeZeal/ScriptRunner.h
+    EngineRuntimeZeal/SplashScreen.h
     EngineRuntimeZeal/TextureCompression.h
     EngineRuntimeZeal/Transform.h
     EngineRuntimeZeal/UIComponents.h
@@ -360,7 +364,7 @@ if(WIN32)
         NOMINMAX
         WIN32_LEAN_AND_MEAN
     )
-    target_link_libraries(EngineRuntimeZeal PRIVATE Shell32 Comdlg32 Ole32 User32)
+    target_link_libraries(EngineRuntimeZeal PRIVATE Shell32 Comdlg32 Ole32 User32 Psapi)
 else()
     target_link_libraries(EngineRuntimeZeal PRIVATE ${CMAKE_DL_LIBS} m)
 endif()
@@ -817,11 +821,17 @@ if(WIN32)
         WIN32_LEAN_AND_MEAN
         _CONSOLE
     )
-    target_link_libraries(ZealTests PRIVATE Ws2_32 Shell32)
+    target_link_libraries(ZealTests PRIVATE Ws2_32 Shell32 User32 Gdi32)
     add_custom_command(TARGET ZealTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/glew32.dll"
             "$<TARGET_FILE_DIR:ZealTests>/glew32.dll"
+    )
+    add_custom_command(TARGET ZealTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Shaders"
+            "$<TARGET_FILE_DIR:ZealTests>/Shaders"
+        COMMENT "Copying shaders for ZealTests..."
     )
 else()
     target_link_libraries(ZealTests PRIVATE ${CMAKE_DL_LIBS})

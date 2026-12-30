@@ -1,16 +1,30 @@
 #include "../EngineRuntimeZeal/ClusteredLighting.h"
+#include "../EngineRuntimeZeal/CameraView.h"
+#include "../EngineRuntimeZeal/Platform.h"
+#include "../EngineRuntimeZeal/RHI.h"
 #include "../EngineRuntimeZeal/TextureCompression.h"
 #include "../EngineRuntimeZeal/Animation.h"
 #include "../EngineRuntimeZeal/Material.h"
 #include "../EngineRuntimeZeal/Assets.h"
 #include "../EngineRuntimeZeal/Scene.h"
 
+#include <GL/glew.h>
 #include <gtc/matrix_transform.hpp>
+#include <gtc/type_ptr.hpp>
 
+#ifdef _WIN32
+#include <Windows.h>
+#endif
+
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <numeric>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -331,6 +345,468 @@ void TestMultiMaterialSkinnedGltfAndZealmat(const std::filesystem::path& tempRoo
             "SkinnedMeshRendererComponent multi-material slots round-trip in Scene JSON");
 }
 
+// ============================================================================
+// SSAO Regression Tests (CPU Precision Math + Real GPU OpenGL Shader Execution)
+// ============================================================================
+
+glm::vec3 ReconstructViewPosEyeSpace(const glm::mat4& p, glm::vec2 uv, float depth) {
+    const glm::vec3 ndc = glm::vec3(uv, depth) * 2.0f - 1.0f;
+    const float p00 = (std::fabs(p[0].x) > 1e-8f) ? p[0].x : 1.0f;
+    const float p11 = (std::fabs(p[1].y) > 1e-8f) ? p[1].y : 1.0f;
+    if (std::fabs(p[3].w) > 0.5f) {
+        const float p22 = (std::fabs(p[2].z) > 1e-8f) ? p[2].z : -1.0f;
+        return glm::vec3(
+            (ndc.x - p[3].x) / p00,
+            (ndc.y - p[3].y) / p11,
+            (ndc.z - p[3].z) / p22);
+    }
+    const float rawDenom = p[2].w * ndc.z - p[2].z;
+    const float denom = (std::fabs(rawDenom) > 1e-8f) ? rawDenom : (rawDenom < 0.0f ? -1e-8f : 1e-8f);
+    const float z = p[3].z / denom;
+    const float x = ((ndc.x * p[2].w - p[2].x) * z) / p00;
+    const float y = ((ndc.y * p[2].w - p[2].y) * z) / p11;
+    return glm::vec3(x, y, z);
+}
+
+void TestSsaoViewPosReconstructionPrecision() {
+    // Verify perspective (standard & jittered) and orthographic reconstruction across origin and large coordinates
+    const std::vector<glm::vec3> testViewPoints = {
+        { 0.0f, 0.0f, -2.0f },
+        { 1.5f, -0.8f, -5.0f },
+        { -4.2f, 2.1f, -25.0f },
+        { 12.0f, -6.5f, -80.0f }
+    };
+
+    auto verifyProjection = [&](const glm::mat4& proj, const char* label) {
+        for (const glm::vec3& vp : testViewPoints) {
+            const glm::vec4 clip = proj * glm::vec4(vp, 1.0f);
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            const glm::vec2 uv = glm::vec2(ndc.x, ndc.y) * 0.5f + 0.5f;
+            const float depth = ndc.z * 0.5f + 0.5f;
+            const glm::vec3 rec = ReconstructViewPosEyeSpace(proj, uv, depth);
+            const float err = glm::length(rec - vp);
+            Require(err < 1e-3f, label);
+        }
+    };
+
+    const glm::mat4 persp = glm::perspective(glm::radians(55.0f), 16.0f / 9.0f, 0.05f, 2000.0f);
+    verifyProjection(persp, "Eye-space perspective reconstruction accurate");
+
+    glm::mat4 jitteredPersp = persp;
+    jitteredPersp[2].x = 0.004f;
+    jitteredPersp[2].y = -0.003f;
+    verifyProjection(jitteredPersp, "Eye-space jittered perspective reconstruction accurate");
+
+    const glm::mat4 ortho = glm::ortho(-20.0f, 20.0f, -12.0f, 12.0f, 0.1f, 200.0f);
+    verifyProjection(ortho, "Eye-space orthographic reconstruction accurate");
+
+    const glm::mat4 asymOrtho = glm::ortho(-8.0f, 24.0f, -5.0f, 15.0f, 0.5f, 150.0f);
+    verifyProjection(asymOrtho, "Eye-space asymmetric orthographic reconstruction accurate");
+
+    // Demonstrate that eye-space reconstruction is completely invariant to large world coordinates (10,000+ units)
+    const glm::vec3 farPos(8500.0f, 120.0f, -9200.0f);
+    const CameraView farCam = CameraView::FromPerspective(farPos, glm::normalize(glm::vec3(0.4f, -0.25f, -0.88f)),
+                                                          55.0f, 16.0f / 9.0f, 0.05f, 2000.0f, { 1280.0f, 720.0f });
+    const glm::vec3 sampleViewPos(1.2f, -0.6f, -12.0f);
+    const glm::vec4 clip = farCam.projection * glm::vec4(sampleViewPos, 1.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    const glm::vec3 eyeRec = ReconstructViewPosEyeSpace(farCam.projection,
+                                                        glm::vec2(ndc.x, ndc.y) * 0.5f + 0.5f,
+                                                        ndc.z * 0.5f + 0.5f);
+    Require(glm::length(eyeRec - sampleViewPos) < 1e-3f,
+            "Eye-space reconstruction has zero precision loss at 10,000+ world coordinates");
+}
+
+#ifdef _WIN32
+struct HeadlessGlContext {
+    HWND hwnd = nullptr;
+    HDC hdc = nullptr;
+    HGLRC hglrc = nullptr;
+    bool valid = false;
+
+    HeadlessGlContext() {
+        WNDCLASSA wc{};
+        wc.lpfnWndProc = DefWindowProcA;
+        wc.hInstance = GetModuleHandleA(nullptr);
+        wc.lpszClassName = "ZealSsaoTestGlClass";
+        RegisterClassA(&wc);
+
+        hwnd = CreateWindowA(wc.lpszClassName, "ZealSsaoTest", WS_OVERLAPPEDWINDOW,
+                             0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
+        if (!hwnd) return;
+        hdc = GetDC(hwnd);
+        if (!hdc) return;
+
+        PIXELFORMATDESCRIPTOR pfd{};
+        pfd.nSize = sizeof(pfd);
+        pfd.nVersion = 1;
+        pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+        pfd.iPixelType = PFD_TYPE_RGBA;
+        pfd.cColorBits = 32;
+        pfd.cDepthBits = 24;
+        const int pf = ChoosePixelFormat(hdc, &pfd);
+        if (!pf || !SetPixelFormat(hdc, pf, &pfd)) return;
+
+        hglrc = wglCreateContext(hdc);
+        if (!hglrc || !wglMakeCurrent(hdc, hglrc)) return;
+
+        glewExperimental = GL_TRUE;
+        if (glewInit() != GLEW_OK) return;
+        glGetError(); // Clear benign GLEW init flag
+        valid = true;
+    }
+
+    ~HeadlessGlContext() {
+        if (hglrc) {
+            wglMakeCurrent(nullptr, nullptr);
+            wglDeleteContext(hglrc);
+        }
+        if (hdc && hwnd) ReleaseDC(hwnd, hdc);
+        if (hwnd) DestroyWindow(hwnd);
+    }
+};
+
+std::filesystem::path LocateShadersDir() {
+    const std::filesystem::path exeDir = Zeal::Platform::ExecutableDirectory();
+    if (std::filesystem::is_directory(exeDir / "Shaders"))
+        return exeDir / "Shaders";
+    std::filesystem::path cur = std::filesystem::current_path();
+    for (int i = 0; i < 6; ++i) {
+        if (std::filesystem::is_directory(cur / "ZealEditor" / "Shaders"))
+            return cur / "ZealEditor" / "Shaders";
+        if (!cur.has_parent_path() || cur == cur.parent_path()) break;
+        cur = cur.parent_path();
+    }
+    return {};
+}
+
+struct SsaoRegionMetrics {
+    float mean = 1.0f;
+    float minVal = 1.0f;
+    float maxVal = 1.0f;
+    float adjDiffStd = 0.0f;
+    int count = 0;
+};
+
+SsaoRegionMetrics MeasureRegion(const std::vector<float>& img, int w, int h,
+                                int x0, int y0, int x1, int y1) {
+    SsaoRegionMetrics m;
+    double sum = 0.0;
+    std::vector<double> diffs;
+    for (int y = std::max(0, y0); y < std::min(h, y1); ++y) {
+        for (int x = std::max(0, x0); x < std::min(w, x1); ++x) {
+            const float v = img[static_cast<std::size_t>(y) * w + x];
+            sum += v;
+            m.minVal = std::min(m.minVal, v);
+            m.maxVal = std::max(m.maxVal, v);
+            ++m.count;
+            if (x + 1 < std::min(w, x1)) {
+                diffs.push_back(static_cast<double>(img[static_cast<std::size_t>(y) * w + (x + 1)] - v));
+            }
+        }
+    }
+    if (m.count > 0) m.mean = static_cast<float>(sum / static_cast<double>(m.count));
+    if (diffs.size() > 1) {
+        double meanD = 0.0;
+        for (double d : diffs) meanD += d;
+        meanD /= static_cast<double>(diffs.size());
+        double var = 0.0;
+        for (double d : diffs) var += (d - meanD) * (d - meanD);
+        m.adjDiffStd = static_cast<float>(std::sqrt(var / static_cast<double>(diffs.size())));
+    }
+    return m;
+}
+
+void TestSsaoGpuShaders() {
+    HeadlessGlContext glCtx;
+    if (!glCtx.valid) {
+        std::cout << "[SSAO Test] OpenGL context unavailable on this host; skipping GPU shader pass.\n";
+        return;
+    }
+
+    const std::filesystem::path shadersDir = LocateShadersDir();
+    Require(!shadersDir.empty() && std::filesystem::exists(shadersDir / "SSAO.frag"),
+            "LocateShadersDir finds ZealEditor/Shaders/SSAO.frag");
+
+    Zeal::RHI::ShaderProgram ssaoShader;
+    Zeal::RHI::ShaderProgram ssaoBlurShader;
+    ssaoShader.Load(shadersDir / "Fullscreen.vert", shadersDir / "SSAO.frag");
+    Require(ssaoShader.Valid(), "SSAO.frag compiles and links cleanly");
+    ssaoBlurShader.Load(shadersDir / "Fullscreen.vert", shadersDir / "SSAOBlur.frag");
+    Require(ssaoBlurShader.Valid(), "SSAOBlur.frag compiles and links cleanly");
+
+    // Match Renderer.cpp's stratified 16-sample hemisphere kernel and 4x4 noise texture
+    std::array<glm::vec3, 16> kernel{};
+    constexpr float kGoldenAngle = 2.39996323f;
+    for (std::size_t i = 0; i < kernel.size(); ++i) {
+        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(kernel.size());
+        const float phi = static_cast<float>(i) * kGoldenAngle;
+        const float cosTheta = 0.18f + 0.80f * (1.0f - u);
+        const float sinTheta = std::sqrt(std::max(0.0f, 1.0f - cosTheta * cosTheta));
+        const glm::vec3 dir(std::cos(phi) * sinTheta, std::sin(phi) * sinTheta, cosTheta);
+        const float scale = 0.12f + 0.88f * (u * u);
+        kernel[i] = dir * scale;
+    }
+
+    std::mt19937 rng(1337u);
+    std::uniform_real_distribution<float> dist01(0.0f, 1.0f);
+    std::array<glm::vec4, 16> noisePixels{};
+    for (std::size_t i = 0; i < noisePixels.size(); ++i) {
+        const glm::vec3 rot = glm::normalize(glm::vec3(dist01(rng) * 2.0f - 1.0f, dist01(rng) * 2.0f - 1.0f, 0.0f));
+        noisePixels[i] = glm::vec4(rot * 0.5f + 0.5f, 1.0f);
+    }
+    Zeal::RHI::Texture2D noiseTex;
+    noiseTex.Create(4, 4, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::Repeat);
+    noiseTex.Upload(noisePixels.data(), false);
+
+    Zeal::RHI::GpuBuffer cameraUbo;
+    cameraUbo.Create(sizeof(CameraUniformData), nullptr, Zeal::RHI::BufferUsage::Dynamic);
+    cameraUbo.BindBase(Zeal::RHI::BufferBindTarget::Uniform, 0);
+
+    GLuint fullscreenVao = 0;
+    glCreateVertexArrays(1, &fullscreenVao);
+
+    // Helper: raycast synthetic scene (flat plane OR 90-degree concave corner) into Depth32F + ViewNormal RGBA16F,
+    // execute SSAO.frag + SSAOBlur.frag on GPU, and return blurred AO float image.
+    auto runSsaoCase = [&](const CameraView& cam, int w, int h,
+                           bool withCornerWall, float wallZWorld, float planeYWorld,
+                           float radius, float bias, float power,
+                           std::vector<float>& outRaw, std::vector<float>& outBlur) {
+        std::vector<float> depthBuf(static_cast<std::size_t>(w * h), 1.0f);
+        std::vector<glm::vec4> normalBuf(static_cast<std::size_t>(w * h), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
+
+        const glm::mat4 invView = glm::inverse(cam.view);
+        const glm::mat3 viewRot(cam.view);
+        const bool isOrtho = std::fabs(cam.projection[3].w) > 0.5f;
+
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const glm::vec2 uv((static_cast<float>(x) + 0.5f) / static_cast<float>(w),
+                                   (static_cast<float>(y) + 0.5f) / static_cast<float>(h));
+                // Build camera ray in view space using exact eye-space reconstruction
+                const glm::vec3 pNear = ReconstructViewPosEyeSpace(cam.projection, uv, 0.0f);
+                const glm::vec3 pFar = ReconstructViewPosEyeSpace(cam.projection, uv, 1.0f);
+                const glm::vec3 rayOrigView = isOrtho ? pNear : glm::vec3(0.0f);
+                const glm::vec3 rayDirView = glm::normalize(pFar - pNear);
+
+                // Transform ray to world space (double precision to generate ground-truth geometry at 10,000+ units)
+                const glm::dmat4 dInvView(invView);
+                const glm::dvec3 ro = glm::dvec3(dInvView * glm::dvec4(rayOrigView, 1.0));
+                const glm::dvec3 rd = glm::normalize(glm::dvec3(dInvView * glm::dvec4(rayDirView, 0.0)));
+
+                double bestT = 1e30;
+                glm::vec3 bestWorldN(0.0f, 1.0f, 0.0f);
+
+                // Ground plane y = planeYWorld
+                if (std::fabs(rd.y) > 1e-8) {
+                    const double t = (static_cast<double>(planeYWorld) - ro.y) / rd.y;
+                    if (t > 0.05 && t < bestT) {
+                        const glm::dvec3 hit = ro + rd * t;
+                        if (!withCornerWall || hit.z >= static_cast<double>(wallZWorld)) {
+                            bestT = t;
+                            bestWorldN = glm::vec3(0.0f, 1.0f, 0.0f);
+                        }
+                    }
+                }
+
+                // Vertical wall z = wallZWorld (normal +Z) forming a 90-degree concave corner with the ground
+                if (withCornerWall && std::fabs(rd.z) > 1e-8) {
+                    const double t = (static_cast<double>(wallZWorld) - ro.z) / rd.z;
+                    if (t > 0.05 && t < bestT) {
+                        const glm::dvec3 hit = ro + rd * t;
+                        if (hit.y >= static_cast<double>(planeYWorld)) {
+                            bestT = t;
+                            bestWorldN = glm::vec3(0.0f, 0.0f, 1.0f);
+                        }
+                    }
+                }
+
+                if (bestT < 1e20) {
+                    const glm::dvec3 hitWorld = ro + rd * bestT;
+                    const glm::dmat4 dView(cam.view);
+                    const glm::vec3 hitView = glm::vec3(dView * glm::dvec4(hitWorld, 1.0));
+                    const glm::vec4 clip = cam.projection * glm::vec4(hitView, 1.0f);
+                    const float ndcZ = clip.z / clip.w;
+                    const float hwDepth = ndcZ * 0.5f + 0.5f;
+                    if (hwDepth >= 0.0f && hwDepth < 0.9999f) {
+                        const std::size_t idx = static_cast<std::size_t>(y) * w + x;
+                        depthBuf[idx] = hwDepth;
+                        const glm::vec3 viewN = glm::normalize(viewRot * bestWorldN);
+                        normalBuf[idx] = glm::vec4(viewN, 1.0f);
+                    }
+                }
+            }
+        }
+
+        Zeal::RHI::Texture2D depthTex;
+        depthTex.Create(w, h, Zeal::RHI::TextureFormat::Depth32F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+        depthTex.Upload(depthBuf.data(), false);
+
+        Zeal::RHI::Texture2D normalTex;
+        normalTex.Create(w, h, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+        normalTex.Upload(normalBuf.data(), false);
+
+        Zeal::RHI::Texture2D rawTex;
+        rawTex.Create(w, h, Zeal::RHI::TextureFormat::R8, false, Zeal::RHI::TextureFilter::Linear, Zeal::RHI::TextureWrap::ClampToEdge);
+        Zeal::RHI::Framebuffer rawFbo;
+        rawFbo.Create();
+        rawFbo.AttachColor(0, rawTex);
+        rawFbo.SetDrawBuffers(1);
+
+        Zeal::RHI::Texture2D blurTex;
+        blurTex.Create(w, h, Zeal::RHI::TextureFormat::R8, false, Zeal::RHI::TextureFilter::Linear, Zeal::RHI::TextureWrap::ClampToEdge);
+        Zeal::RHI::Framebuffer blurFbo;
+        blurFbo.Create();
+        blurFbo.AttachColor(0, blurTex);
+        blurFbo.SetDrawBuffers(1);
+
+        const CameraUniformData ubo = CameraUniformData::FromView(cam, 0.0f);
+        cameraUbo.Update(0, sizeof(CameraUniformData), &ubo);
+
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glBindVertexArray(fullscreenVao);
+
+        rawFbo.Bind();
+        glViewport(0, 0, w, h);
+        ssaoShader.Bind();
+        ssaoShader.SetInt("uDepthTex", 0);
+        ssaoShader.SetInt("uNormalTex", 1);
+        ssaoShader.SetInt("uNoiseTex", 2);
+        ssaoShader.SetFloat("uRadius", radius);
+        ssaoShader.SetFloat("uBias", bias);
+        ssaoShader.SetFloat("uPower", power);
+        const int samplesLoc = ssaoShader.UniformLocation("uSamples");
+        Require(samplesLoc >= 0, "uSamples uniform found in SSAO.frag");
+        glProgramUniform3fv(ssaoShader.Handle(), samplesLoc, static_cast<GLsizei>(kernel.size()), glm::value_ptr(kernel[0]));
+        depthTex.BindUnit(0);
+        normalTex.BindUnit(1);
+        noiseTex.BindUnit(2);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        blurFbo.Bind();
+        glViewport(0, 0, w, h);
+        ssaoBlurShader.Bind();
+        ssaoBlurShader.SetInt("uSsaoInput", 0);
+        ssaoBlurShader.SetInt("uDepthTex", 1);
+        ssaoBlurShader.SetInt("uNormalTex", 2);
+        rawTex.BindUnit(0);
+        depthTex.BindUnit(1);
+        normalTex.BindUnit(2);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glFinish();
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindVertexArray(0);
+
+        outRaw.resize(static_cast<std::size_t>(w * h));
+        outBlur.resize(static_cast<std::size_t>(w * h));
+        glGetTextureImage(rawTex.Handle(), 0, GL_RED, GL_FLOAT, static_cast<GLsizei>(outRaw.size() * sizeof(float)), outRaw.data());
+        glGetTextureImage(blurTex.Handle(), 0, GL_RED, GL_FLOAT, static_cast<GLsizei>(outBlur.size() * sizeof(float)), outBlur.data());
+    };
+
+    const float radius = 0.65f;
+    const float bias = 0.025f;
+    const float power = 1.4f;
+
+    // 1. Flat terrain far from origin across multiple positions, rotations, distances, and resolutions
+    struct FlatCase {
+        glm::vec3 pos;
+        glm::vec3 fwd;
+        int w;
+        int h;
+        const char* label;
+    };
+    const std::vector<FlatCase> flatCases = {
+        { { 728.0f, 23.4f, -3175.0f },  glm::normalize(glm::vec3(0.95f, -0.18f, -0.25f)), 640, 360, "far-origin yaw~92 grazing" },
+        { { 620.0f, 18.0f, -3175.0f },  glm::normalize(glm::vec3(-0.26f, -0.12f, -0.96f)), 640, 360, "far-origin yaw~165 low pitch" },
+        { { 8500.0f, 12.0f, -9200.0f }, glm::normalize(glm::vec3(0.55f, -0.22f, -0.80f)), 320, 180, "10km-origin low-res" },
+        { { 8500.0f, 45.0f, -9200.0f }, glm::normalize(glm::vec3(-0.60f, -0.35f, 0.72f)), 960, 540, "10km-origin high-res" },
+    };
+
+    for (const FlatCase& tc : flatCases) {
+        const CameraView cam = CameraView::FromPerspective(tc.pos, tc.fwd, 55.0f,
+                                                           static_cast<float>(tc.w) / static_cast<float>(tc.h),
+                                                           0.05f, 2000.0f, { static_cast<float>(tc.w), static_cast<float>(tc.h) });
+        std::vector<float> raw, blur;
+        runSsaoCase(cam, tc.w, tc.h, false, 0.0f, 0.0f, radius, bias, power, raw, blur);
+        // Measure lower half (ground plane)
+        const SsaoRegionMetrics rawM = MeasureRegion(raw, tc.w, tc.h, tc.w / 8, tc.h / 16, tc.w * 7 / 8, tc.h / 3);
+        const SsaoRegionMetrics blurM = MeasureRegion(blur, tc.w, tc.h, tc.w / 8, tc.h / 16, tc.w * 7 / 8, tc.h / 3);
+        std::cout << "[SSAO Flat " << tc.label << "] rawMean=" << rawM.mean << " blurMean=" << blurM.mean
+                  << " blurMin=" << blurM.minVal << " blurNoiseStd=" << blurM.adjDiffStd << "\n";
+        Require(blurM.mean >= 0.99f, "Flat surface far from origin has no self-occlusion darkening");
+        Require(blurM.minVal >= 0.95f, "Flat surface far from origin has no black dots");
+        Require(blurM.adjDiffStd < 0.005f, "Flat surface far from origin has near-zero spatial noise");
+    }
+
+    // 2. Perspective with TAA jitter on flat plane far from origin
+    {
+        CameraView jitterCam = CameraView::FromPerspective({ 728.0f, 10.0f, -3175.0f },
+                                                           glm::normalize(glm::vec3(0.0f, -0.25f, -1.0f)),
+                                                           55.0f, 16.0f / 9.0f, 0.05f, 2000.0f, { 640.0f, 360.0f });
+        jitterCam.projection[2].x = 0.002f;
+        jitterCam.projection[2].y = -0.002f;
+        jitterCam.viewProjection = jitterCam.projection * jitterCam.view;
+        std::vector<float> raw, blur;
+        runSsaoCase(jitterCam, 640, 360, false, 0.0f, 0.0f, radius, bias, power, raw, blur);
+        const SsaoRegionMetrics blurM = MeasureRegion(blur, 640, 360, 80, 20, 560, 120);
+        Require(blurM.mean >= 0.99f && blurM.adjDiffStd < 0.005f,
+                "Jittered perspective flat surface remains artifact-free");
+    }
+
+    // 3. Concave 90-degree corner far from origin (verifies strong contact shadows are preserved!)
+    {
+        const glm::vec3 camPos(8500.0f, 1.5f, -9200.0f);
+        const float wallZ = -9204.0f; // 4m in front of camera
+        const CameraView cornerCam = CameraView::FromPerspective(camPos, glm::normalize(glm::vec3(0.0f, -0.35f, -1.0f)),
+                                                                 55.0f, 16.0f / 9.0f, 0.05f, 2000.0f, { 640.0f, 360.0f });
+        std::vector<float> raw, blur;
+        runSsaoCase(cornerCam, 640, 360, true, wallZ, 0.0f, radius, bias, power, raw, blur);
+
+        // Entire middle band contains the horizontal 90-degree floor-wall crease
+        const SsaoRegionMetrics fullCenter = MeasureRegion(blur, 640, 360, 160, 40, 480, 320);
+        // Bottom foreground floor (far from wall) should stay unoccluded
+        const SsaoRegionMetrics openFloor = MeasureRegion(blur, 640, 360, 160, 8, 480, 40);
+        std::cout << "[SSAO Corner 10km] creaseMinAO=" << fullCenter.minVal
+                  << " openFloorMeanAO=" << openFloor.mean << "\n";
+        Require(fullCenter.minVal <= 0.65f, "Concave 90-degree corner retains strong contact shadow (AO <= 0.65)");
+        Require(openFloor.mean >= 0.98f, "Open floor away from corner stays bright (AO >= 0.98)");
+    }
+
+    // 4. Orthographic projection: flat plane + concave 90-degree corner far from origin
+    {
+        CameraView orthoFlat;
+        orthoFlat.position = glm::vec3(5000.0f, 4.0f, -6000.0f);
+        orthoFlat.forward = glm::normalize(glm::vec3(0.0f, -0.5f, -0.866f));
+        orthoFlat.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        orthoFlat.nearPlane = 0.1f;
+        orthoFlat.farPlane = 100.0f;
+        orthoFlat.viewportSize = { 512.0f, 512.0f };
+        orthoFlat.view = glm::lookAt(orthoFlat.position, orthoFlat.position + orthoFlat.forward, orthoFlat.up);
+        orthoFlat.projection = glm::ortho(-4.0f, 4.0f, -4.0f, 4.0f, 0.1f, 100.0f);
+        orthoFlat.viewProjection = orthoFlat.projection * orthoFlat.view;
+
+        std::vector<float> rawFlat, blurFlat;
+        runSsaoCase(orthoFlat, 512, 512, false, 0.0f, 0.0f, radius, bias, power, rawFlat, blurFlat);
+        const SsaoRegionMetrics orthoFlatM = MeasureRegion(blurFlat, 512, 512, 64, 64, 448, 448);
+        std::cout << "[SSAO Ortho Flat] blurMean=" << orthoFlatM.mean
+                  << " blurMin=" << orthoFlatM.minVal << " blurNoiseStd=" << orthoFlatM.adjDiffStd << "\n";
+        Require(orthoFlatM.mean >= 0.99f && orthoFlatM.minVal >= 0.95f && orthoFlatM.adjDiffStd < 0.005f,
+                "Orthographic flat plane produces valid, artifact-free AO");
+
+        std::vector<float> rawCorner, blurCorner;
+        runSsaoCase(orthoFlat, 512, 512, true, -6006.928f, 0.0f, radius, bias, power, rawCorner, blurCorner);
+        const SsaoRegionMetrics orthoCornerM = MeasureRegion(blurCorner, 512, 512, 64, 64, 448, 448);
+        std::cout << "[SSAO Ortho Corner] creaseMinAO=" << orthoCornerM.minVal << "\n";
+        Require(orthoCornerM.minVal <= 0.65f, "Orthographic concave corner retains strong contact shadow");
+    }
+
+    glDeleteVertexArrays(1, &fullscreenVao);
+}
+#endif
+
 } // namespace
 
 void RunRenderV2Tests(const std::filesystem::path& tempRoot) {
@@ -339,4 +815,8 @@ void RunRenderV2Tests(const std::filesystem::path& tempRoot) {
     TestBCnAndKtx2Pipeline(tempRoot);
     TestAtmosphericFogSerialization(tempRoot);
     TestMultiMaterialSkinnedGltfAndZealmat(tempRoot);
+    TestSsaoViewPosReconstructionPrecision();
+#ifdef _WIN32
+    TestSsaoGpuShaders();
+#endif
 }

@@ -14,9 +14,11 @@
 #include "../EngineRuntimeZeal/Destruction.h"
 #include "../EngineRuntimeZeal/PhysicsWorld.h"
 #include "../EngineRuntimeZeal/PlatformServices.h"
+#include "../EngineRuntimeZeal/LoadProfiler.h"
 #include "../EngineRuntimeZeal/SaveSystem.h"
 #include "../EngineRuntimeZeal/Scene.h"
 #include "../EngineRuntimeZeal/ScriptRunner.h"
+#include "../EngineRuntimeZeal/SplashScreen.h"
 #include "../EngineRuntimeZeal/UISystem.h"
 #include "../EngineRuntimeZeal/ZealBoot.h"
 
@@ -57,6 +59,8 @@ public:
 private:
     void ResolvePathsAndManifests();
     void InitWindowAndOpenGL();
+    void InitSplashScreen();
+    void RenderSplashFrame(float progress, bool isIndeterminate, const char* phaseName);
     void LoadOptionalGameModule();
     void LoadInitialScene();
     void SetupActiveScene();
@@ -100,8 +104,13 @@ private:
 
     std::unique_ptr<AssetManager> assets;
     std::unique_ptr<Renderer> renderer;
+    std::unique_ptr<Zeal::SplashScreenRenderer> splashRenderer;
     std::unique_ptr<SaveStore> saveStore;
     std::unique_ptr<PlayerController> playerController;
+
+    bool windowShown = false;
+    double splashStartTime = 0.0;
+    float splashFadeOutRemaining = 0.0f;
 
     Scene scene;
     EditorCamera camera;

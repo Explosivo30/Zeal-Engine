@@ -11,9 +11,12 @@
 #include "../EngineRuntimeZeal/ZealTime.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -80,6 +83,7 @@ PlayerApp::PlayerApp(PlayerLaunchOptions launchOptions)
 PlayerApp::~PlayerApp() {
     TearDownRuntimeBindings();
     playerController.reset();
+    splashRenderer.reset();
     renderer.reset();
     assets.reset();
     inputReader.Detach();
@@ -133,7 +137,8 @@ void PlayerApp::InitWindowAndOpenGL() {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
     glfwWindowHint(GLFW_RESIZABLE, bootConfig.resizable ? GLFW_TRUE : GLFW_FALSE);
-    glfwWindowHint(GLFW_VISIBLE, options.smokeTest ? GLFW_FALSE : GLFW_TRUE);
+    // Always create the window hidden so OS never presents a blank white frame before OpenGL draws.
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
     windowedWidth = std::max(ZealConstants::Display::MinBootWidth, bootConfig.windowWidth);
     windowedHeight = std::max(ZealConstants::Display::MinBootHeight, bootConfig.windowHeight);
@@ -193,6 +198,51 @@ void PlayerApp::InitWindowAndOpenGL() {
     inputReader.Attach(window);
 }
 
+void PlayerApp::InitSplashScreen() {
+    if (options.smokeTest || !window) {
+        return;
+    }
+    splashRenderer = std::make_unique<Zeal::SplashScreenRenderer>();
+    if (bootConfig.splash.enabled) {
+        splashRenderer->Initialize(shaderHostRoot / "Shaders", gameRoot, bootConfig.splash);
+        splashStartTime = glfwGetTime();
+        RenderSplashFrame(0.0f, true, "Initializing engine...");
+        glfwShowWindow(window);
+        windowShown = true;
+        Zeal::LoadProfiler::MarkFirstVisibleFrame();
+    } else {
+        // Clear backbuffer to background color while hidden so first shown frame is never white.
+        int fbW = 0, fbH = 0;
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, std::max(1, fbW), std::max(1, fbH));
+        glClearColor(bootConfig.splash.backgroundColor[0],
+                     bootConfig.splash.backgroundColor[1],
+                     bootConfig.splash.backgroundColor[2], 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glfwSwapBuffers(window);
+    }
+}
+
+void PlayerApp::RenderSplashFrame(float progress, bool isIndeterminate, const char* phaseName) {
+    if (!window) return;
+    glfwPollEvents();
+    if (options.smokeTest || !bootConfig.splash.enabled || !splashRenderer || !splashRenderer->IsInitialized()) {
+        return;
+    }
+    int fbW = 0, fbH = 0;
+    glfwGetFramebufferSize(window, &fbW, &fbH);
+    if (fbW <= 0 || fbH <= 0) return;
+
+    const float elapsed = static_cast<float>(std::max(0.0, glfwGetTime() - splashStartTime));
+    float fadeAlpha = 0.0f;
+    if (bootConfig.splash.fadeInDuration > 0.001f) {
+        fadeAlpha = std::clamp(1.0f - (elapsed / bootConfig.splash.fadeInDuration), 0.0f, 1.0f);
+    }
+    splashRenderer->Render(fbW, fbH, elapsed, progress, isIndeterminate, phaseName, fadeAlpha);
+    glfwSwapBuffers(window);
+}
+
 void PlayerApp::LoadOptionalGameModule() {
     if (bootConfig.gameModule.empty()) {
         return;
@@ -218,10 +268,47 @@ void PlayerApp::LoadInitialScene() {
         throw std::runtime_error("Startup scene not found: " + scenePath.u8string());
     }
 
-    scene = Scene::Load(scenePath);
-    SceneManager::Bind(&scene, assets->Root(), &PlayerApp::OnSceneLoaded, this);
-    SceneManager::SetActiveSceneName(scenePath.stem().u8string().c_str());
-    SetupActiveScene();
+    SceneManager::Bind(&scene, assets->Root(), &PlayerApp::OnSceneLoaded, this, assets.get());
+    AsyncSceneLoadOperation op = SceneManager::LoadSceneAsync(scenePath.u8string().c_str());
+    if (op.HasFailed()) {
+        throw std::runtime_error(op.GetError());
+    }
+
+    const bool useSplash = !options.smokeTest && bootConfig.splash.enabled;
+    if (useSplash) {
+        op.SetAllowSceneActivation(false);
+    }
+
+    while (!op.IsDone() && !glfwWindowShouldClose(window)) {
+        SceneManager::Pump(8.0);
+        if (useSplash && op.IsReadyToActivate()) {
+            const float elapsed = static_cast<float>(std::max(0.0, glfwGetTime() - splashStartTime));
+            if (elapsed >= bootConfig.splash.minDisplayDuration) {
+                op.SetAllowSceneActivation(true);
+                RenderSplashFrame(0.96f, true, "Initializing scene...");
+                SceneManager::Pump(16.0);
+                continue;
+            }
+        }
+        const float overallProgress = 0.18f + 0.80f * std::clamp(op.GetProgress(), 0.0f, 1.0f);
+        RenderSplashFrame(overallProgress, op.IsIndeterminate(), op.GetPhaseName());
+        if (!useSplash) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    if (glfwWindowShouldClose(window)) {
+        SceneManager::Unbind();
+        return;
+    }
+    if (op.HasFailed()) {
+        throw std::runtime_error(op.GetError());
+    }
+
+    if (useSplash) {
+        RenderSplashFrame(1.0f, false, "Ready");
+        splashFadeOutRemaining = std::max(0.0f, bootConfig.splash.fadeOutDuration);
+    }
 }
 
 void PlayerApp::SetupActiveScene() {
@@ -282,10 +369,13 @@ void PlayerApp::SetupActiveScene() {
     NavMesh::Bind(&navMeshWorld, &scene);
 
     physicsAccumulator = 0.0f;
-    physicsWorld.SetAssetManager(assets.get());
-    physicsWorld.BindScene(&scene);
-    physicsWorld.BuildFromScene(scene, assets->Root());
-    Physics::SetActiveWorld(&physicsWorld);
+    {
+        const Zeal::ScopedLoadTimer physicsTimer(Zeal::LoadMetricCategory::PhysicsInit, 1);
+        physicsWorld.SetAssetManager(assets.get());
+        physicsWorld.BindScene(&scene);
+        physicsWorld.BuildFromScene(scene, assets->Root());
+        Physics::SetActiveWorld(&physicsWorld);
+    }
     destructionWorld.Clear(assets.get());
     destructionWorld.BindPhysics(&physicsWorld);
     destructionWorld.PrepareScene(scene, *assets);
@@ -300,27 +390,30 @@ void PlayerApp::SetupActiveScene() {
 
     Animator::PrepareScene(scene, *assets, animators, skinPalettes);
 
-    for (const GameObject& object : scene.objects) {
-        if (retainedScriptIds.find(object.id) != retainedScriptIds.end()) {
-            continue;
-        }
-        for (const std::string& scriptName : object.scripts) {
-            const std::map<std::string, ScriptFactory>& types = liveScripts.Types();
-            const std::map<std::string, ScriptFactory>::const_iterator it = types.find(scriptName);
-            if (it == types.end()) {
-                if (options.strictScripts) {
-                    throw std::runtime_error("Unregistered script in scene '" +
-                                             std::string(SceneManager::GetActiveSceneName()) + "': " + scriptName);
-                }
-                Debug::LogWarning(("Script not found in GameModule: " + scriptName).c_str());
+    {
+        const Zeal::ScopedLoadTimer scriptTimer(Zeal::LoadMetricCategory::ScriptInit, 1);
+        for (const GameObject& object : scene.objects) {
+            if (retainedScriptIds.find(object.id) != retainedScriptIds.end()) {
                 continue;
             }
-            std::unique_ptr<Component> instance = it->second(ScriptGameObject(scene, object.id));
-            const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(scriptName);
-            const ScriptFieldMap* storedFields = (fieldIt != object.scriptFields.end()) ? &fieldIt->second : nullptr;
-            ScriptFieldApplier applier(storedFields);
-            instance->SerializeFields(applier);
-            scriptRunner.Add(std::move(instance));
+            for (const std::string& scriptName : object.scripts) {
+                const std::map<std::string, ScriptFactory>& types = liveScripts.Types();
+                const std::map<std::string, ScriptFactory>::const_iterator it = types.find(scriptName);
+                if (it == types.end()) {
+                    if (options.strictScripts) {
+                        throw std::runtime_error("Unregistered script in scene '" +
+                                                 std::string(SceneManager::GetActiveSceneName()) + "': " + scriptName);
+                    }
+                    Debug::LogWarning(("Script not found in GameModule: " + scriptName).c_str());
+                    continue;
+                }
+                std::unique_ptr<Component> instance = it->second(ScriptGameObject(scene, object.id));
+                const std::map<std::string, ScriptFieldMap>::const_iterator fieldIt = object.scriptFields.find(scriptName);
+                const ScriptFieldMap* storedFields = (fieldIt != object.scriptFields.end()) ? &fieldIt->second : nullptr;
+                ScriptFieldApplier applier(storedFields);
+                instance->SerializeFields(applier);
+                scriptRunner.Add(std::move(instance));
+            }
         }
     }
 
@@ -917,76 +1010,113 @@ void PlayerApp::TickSimulation(float dt) {
 }
 
 int PlayerApp::Run() {
+    Zeal::LoadProfiler::BeginSession("Startup");
     Debug::SetLogHandler(PlayerDebugLogHandler, nullptr);
-    ResolvePathsAndManifests();
 
-    const fs::path userDataDir = Zeal::Platform::UserDataDirectory(
-        appMeta.appName.empty() ? std::string("ZealGame") : appMeta.appName);
+    {
+        const Zeal::ScopedLoadTimer initTimer(Zeal::LoadMetricCategory::EngineInit, 1);
+        ResolvePathsAndManifests();
 
-    CrashHandlerConfig crashCfg;
-    crashCfg.appName = appMeta.appName.empty() ? std::string("ZealGame") : appMeta.appName;
-    crashCfg.appVersion = appMeta.version.empty() ? std::string("1.0.0") : appMeta.version;
-    crashCfg.logDirectory = userDataDir;
-    crashCfg.installSignalHandlers = !options.smokeTest;
-    CrashHandler::Initialize(crashCfg);
+        const fs::path userDataDir = Zeal::Platform::UserDataDirectory(
+            appMeta.appName.empty() ? std::string("ZealGame") : appMeta.appName);
 
-    PlatformInitConfig platCfg;
-    platCfg.appName = crashCfg.appName;
-    if (appMeta.steamAppId > 0) {
-        platCfg.appId = std::to_string(appMeta.steamAppId);
-    }
-    platCfg.localDataDir = userDataDir;
-    platCfg.pluginDirectory = gameRoot;
-    platCfg.allowExternalPlugin = !options.smokeTest;
-    platformHost.Initialize(platCfg);
+        CrashHandlerConfig crashCfg;
+        crashCfg.appName = appMeta.appName.empty() ? std::string("ZealGame") : appMeta.appName;
+        crashCfg.appVersion = appMeta.version.empty() ? std::string("1.0.0") : appMeta.version;
+        crashCfg.logDirectory = userDataDir;
+        crashCfg.installSignalHandlers = !options.smokeTest;
+        CrashHandler::Initialize(crashCfg);
 
-    localizationTable.LoadDirectory(gameRoot / "Assets" / "Localization");
-    if (platformHost.Services() != nullptr) {
-        localizationTable.SetLanguage(platformHost.Services()->GetUserLanguage());
-    }
-
-    InitWindowAndOpenGL();
-    currentWindowMode = isFullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
-    glfwGetWindowPos(window, &windowedX, &windowedY);
-    glfwGetWindowSize(window, &lastAppliedWidth, &lastAppliedHeight);
-    lastAppliedVsync = bootConfig.vsync;
-
-    if (!audioEngine.Initialize(options.smokeTest)) {
-        Debug::LogWarning("Audio device unavailable; falling back to headless audio mode.");
-        if (!audioEngine.Initialize(true)) {
-            Debug::LogWarning("Headless audio initialization also failed; continuing without audio.");
+        PlatformInitConfig platCfg;
+        platCfg.appName = crashCfg.appName;
+        if (appMeta.steamAppId > 0) {
+            platCfg.appId = std::to_string(appMeta.steamAppId);
         }
-    }
+        platCfg.localDataDir = userDataDir;
+        platCfg.pluginDirectory = gameRoot;
+        platCfg.allowExternalPlugin = !options.smokeTest;
+        platformHost.Initialize(platCfg);
 
-    assets = std::make_unique<AssetManager>(gameRoot);
-    renderer = std::make_unique<Renderer>(shaderHostRoot);
-    saveStore = std::make_unique<SaveStore>(userDataDir);
-
-    Loc::Bind(&localizationTable);
-    PlatformServices::Bind(platformHost.Services());
-    const bool hasSavedSettings = fs::is_regular_file(saveStore->SettingsFilePath());
-    SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
-    if (hasSavedSettings) {
-        SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
-    } else {
-        SaveSystem::SetVideoHandler(nullptr, &PlayerApp::OnQueryResolutions, this);
-        SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
-        GameSettings initialSettings = SaveSystem::ActiveSettings();
-        initialSettings.windowWidth = std::max(ZealConstants::Display::MinWidth, bootConfig.windowWidth);
-        initialSettings.windowHeight = std::max(ZealConstants::Display::MinHeight, bootConfig.windowHeight);
-        initialSettings.fullscreen = bootConfig.fullscreen;
-        initialSettings.windowMode = bootConfig.fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
-        initialSettings.vsync = bootConfig.vsync;
-        if (platformHost.Services() != nullptr && !platformHost.Services()->GetUserLanguage().empty()) {
-            initialSettings.language = platformHost.Services()->GetUserLanguage();
+        localizationTable.LoadDirectory(gameRoot / "Assets" / "Localization");
+        if (platformHost.Services() != nullptr) {
+            localizationTable.SetLanguage(platformHost.Services()->GetUserLanguage());
         }
-        SaveSystem::ApplySettings(initialSettings);
+
+        InitWindowAndOpenGL();
+        currentWindowMode = isFullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+        glfwGetWindowPos(window, &windowedX, &windowedY);
+        glfwGetWindowSize(window, &lastAppliedWidth, &lastAppliedHeight);
+        lastAppliedVsync = bootConfig.vsync;
+
+        // Show splash screen immediately after GL context creation (zero white window).
+        InitSplashScreen();
+
+        {
+            const Zeal::ScopedLoadTimer audioTimer(Zeal::LoadMetricCategory::Audio, 1);
+            if (!audioEngine.Initialize(options.smokeTest)) {
+                Debug::LogWarning("Audio device unavailable; falling back to headless audio mode.");
+                if (!audioEngine.Initialize(true)) {
+                    Debug::LogWarning("Headless audio initialization also failed; continuing without audio.");
+                }
+            }
+        }
+
+        // Scan project assets off the main thread while keeping the splash screen responsive.
+        assets = std::make_unique<AssetManager>(gameRoot, false);
+        auto scanFuture = std::async(std::launch::async, [this]() { assets->Scan(); });
+        while (scanFuture.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready &&
+               !glfwWindowShouldClose(window)) {
+            RenderSplashFrame(0.05f, true, "Indexing assets...");
+            if (options.smokeTest || !bootConfig.splash.enabled) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        scanFuture.get();
+        if (glfwWindowShouldClose(window)) {
+            return 0;
+        }
+
+        RenderSplashFrame(0.10f, true, "Compiling shaders...");
+        {
+            const Zeal::ScopedLoadTimer shaderTimer(Zeal::LoadMetricCategory::Shaders, 1);
+            renderer = std::make_unique<Renderer>(shaderHostRoot);
+        }
+        RenderSplashFrame(0.14f, true, "Preparing runtime...");
+
+        saveStore = std::make_unique<SaveStore>(userDataDir);
+
+        Loc::Bind(&localizationTable);
+        PlatformServices::Bind(platformHost.Services());
+        const bool hasSavedSettings = fs::is_regular_file(saveStore->SettingsFilePath());
         SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
+        if (hasSavedSettings) {
+            SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
+        } else {
+            SaveSystem::SetVideoHandler(nullptr, &PlayerApp::OnQueryResolutions, this);
+            SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
+            GameSettings initialSettings = SaveSystem::ActiveSettings();
+            initialSettings.windowWidth = std::max(ZealConstants::Display::MinWidth, bootConfig.windowWidth);
+            initialSettings.windowHeight = std::max(ZealConstants::Display::MinHeight, bootConfig.windowHeight);
+            initialSettings.fullscreen = bootConfig.fullscreen;
+            initialSettings.windowMode = bootConfig.fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+            initialSettings.vsync = bootConfig.vsync;
+            if (platformHost.Services() != nullptr && !platformHost.Services()->GetUserLanguage().empty()) {
+                initialSettings.language = platformHost.Services()->GetUserLanguage();
+            }
+            SaveSystem::ApplySettings(initialSettings);
+            SaveSystem::SetVideoHandler(&PlayerApp::OnApplyVideoSettings, &PlayerApp::OnQueryResolutions, this);
+        }
     }
 
     Time::Reset();
+    RenderSplashFrame(0.16f, true, "Loading game module...");
     LoadOptionalGameModule();
     LoadInitialScene();
+    if (glfwWindowShouldClose(window)) {
+        return 0;
+    }
+
+    Zeal::LoadProfiler::EndSession(true, true);
 
     double lastTime = glfwGetTime();
     int renderedFrames = 0;
@@ -1084,7 +1214,23 @@ int PlayerApp::Run() {
         renderer->Draw(scene, *assets, camera, 0, false, &skinPalettes, &particleBatches);
         renderer->DrawGameUI(uiSystem.DrawList(), *assets);
         renderer->PresentToBackbuffer(fbW, fbH);
+
+        if (splashFadeOutRemaining > 0.0f && splashRenderer && splashRenderer->IsInitialized()) {
+            const float denom = std::max(0.001f, bootConfig.splash.fadeOutDuration);
+            const float alpha = std::clamp(splashFadeOutRemaining / denom, 0.0f, 1.0f);
+            splashRenderer->RenderFadeOverlay(fbW, fbH, alpha);
+            splashFadeOutRemaining = std::max(0.0f, splashFadeOutRemaining - Time::UnscaledDeltaTime());
+            if (splashFadeOutRemaining <= 0.0f) {
+                splashRenderer->Shutdown();
+            }
+        }
+
         glfwSwapBuffers(window);
+        if (!windowShown && !options.smokeTest) {
+            glfwShowWindow(window);
+            windowShown = true;
+            Zeal::LoadProfiler::MarkFirstVisibleFrame();
+        }
         ++renderedFrames;
         if (options.smokeTest && renderedFrames > warmupFrames) {
             animationSamples.push_back(animationCpuMs);

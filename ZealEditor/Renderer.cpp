@@ -241,18 +241,22 @@ Renderer::Renderer(const std::filesystem::path& root) {
     decalShader.Load(shadersRoot / "Decal.vert", shadersRoot / "Decal.frag");
     glCreateVertexArrays(1, &fullscreenVao);
 
-    // Deterministic 16-sample hemisphere kernel concentrated closer to the origin
-    std::mt19937 rng(1337u);
-    std::uniform_real_distribution<float> dist01(0.0f, 1.0f);
+    // Deterministic 16-sample stratified hemisphere kernel (golden-angle azimuth + elevated Z
+    // to avoid grazing tangent-plane self-occlusion while concentrating samples near the origin)
+    constexpr float kGoldenAngle = 2.39996323f;
     for (std::size_t i = 0; i < ssaoKernel.size(); ++i) {
-        glm::vec3 sample(dist01(rng) * 2.0f - 1.0f, dist01(rng) * 2.0f - 1.0f, dist01(rng));
-        sample = glm::normalize(sample) * dist01(rng);
-        const float t = static_cast<float>(i) / static_cast<float>(ssaoKernel.size());
-        const float scale = 0.1f + 0.9f * (t * t);
-        ssaoKernel[i] = sample * scale;
+        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(ssaoKernel.size());
+        const float phi = static_cast<float>(i) * kGoldenAngle;
+        const float cosTheta = 0.18f + 0.80f * (1.0f - u);
+        const float sinTheta = std::sqrt(std::max(0.0f, 1.0f - cosTheta * cosTheta));
+        const glm::vec3 dir(std::cos(phi) * sinTheta, std::sin(phi) * sinTheta, cosTheta);
+        const float scale = 0.12f + 0.88f * (u * u);
+        ssaoKernel[i] = dir * scale;
     }
 
     // 4x4 random XY rotation vectors encoded in [0, 1] for SSAO hemisphere rotation
+    std::mt19937 rng(1337u);
+    std::uniform_real_distribution<float> dist01(0.0f, 1.0f);
     std::array<glm::vec4, 16> noisePixels{};
     for (std::size_t i = 0; i < noisePixels.size(); ++i) {
         const glm::vec3 rot = glm::normalize(glm::vec3(dist01(rng) * 2.0f - 1.0f, dist01(rng) * 2.0f - 1.0f, 0.0f));
@@ -454,7 +458,7 @@ void Renderer::Resize(int w,int h) {
     glBindTexture(GL_TEXTURE_2D,ids); glTexImage2D(GL_TEXTURE_2D,0,GL_R32UI,w,h,0,GL_RED_INTEGER,GL_UNSIGNED_INT,nullptr);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,ids,0);
-    glBindRenderbuffer(GL_RENDERBUFFER,depth); glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,w,h);
+    glBindRenderbuffer(GL_RENDERBUFFER,depth); glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT32F,w,h);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);
     const GLenum buffers[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1}; glDrawBuffers(2,buffers);
     const bool complete=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
@@ -464,7 +468,7 @@ void Renderer::Resize(int w,int h) {
     height=h;
 
     prepassNormalTex.Create(w, h, Zeal::RHI::TextureFormat::RGBA16F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
-    prepassDepthTex.Create(w, h, Zeal::RHI::TextureFormat::Depth24, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
+    prepassDepthTex.Create(w, h, Zeal::RHI::TextureFormat::Depth32F, false, Zeal::RHI::TextureFilter::Nearest, Zeal::RHI::TextureWrap::ClampToEdge);
     prepassFbo.Create();
     prepassFbo.AttachColor(0, prepassNormalTex);
     prepassFbo.AttachDepth(prepassDepthTex);
@@ -1394,8 +1398,10 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         ssaoBlurShader.Bind();
         ssaoBlurShader.SetInt("uSsaoInput", 0);
         ssaoBlurShader.SetInt("uDepthTex", 1);
+        ssaoBlurShader.SetInt("uNormalTex", 2);
         ssaoRawTex.BindUnit(0);
         prepassDepthTex.BindUnit(1);
+        prepassNormalTex.BindUnit(2);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
         glBindVertexArray(0);

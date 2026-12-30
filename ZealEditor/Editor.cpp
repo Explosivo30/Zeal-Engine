@@ -3010,7 +3010,7 @@ void Editor::EnterPlay() {
     scriptInput.Reset();
     localizationTable.Clear();
     localizationTable.LoadDirectory(assets.Root() / "Assets" / "Localization");
-    SceneManager::Bind(&playScene, assets.Root(), &Editor::OnPlaySceneLoaded, this);
+    SceneManager::Bind(&playScene, assets.Root(), &Editor::OnPlaySceneLoaded, this, &assets);
     SceneManager::SetActiveSceneName(scenePath.stem().string().c_str());
     SetupPlaySceneObjects();
 

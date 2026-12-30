@@ -454,7 +454,31 @@ BuildPackageResult GamePackager::Package(
         }
 
         packagedApp.Save(outDir / "game.zapp");
-        spec.ToBootManifest(packagedGameModule).Save(outDir / "game.zboot");
+        Zeal::ZealBoot packagedBoot = spec.ToBootManifest(packagedGameModule);
+
+        // Ensure referenced splash screen images are bundled in the exported build.
+        auto bundleSplashImage = [&](std::string& field, const char* fallbackStem, const char* label) {
+            if (field.empty()) return;
+            const fs::path src = ResolveIconSourcePath(projectRoot, field);
+            if (src.empty()) {
+                result.warnings.push_back(std::string("Configured splash ") + label + " was not found: " + field);
+                return;
+            }
+            const fs::path rawRel = fs::u8path(field);
+            const bool alreadyInsideOut =
+                !rawRel.is_absolute() &&
+                (fs::is_regular_file(outDir / rawRel) || fs::is_regular_file(outDir / "Assets" / rawRel));
+            if (!alreadyInsideOut) {
+                const std::string ext = src.extension().u8string();
+                const std::string bundledRel = std::string("Assets/Splash/") + fallbackStem + (ext.empty() ? ".png" : ext);
+                CopyFileOverwrite(src, outDir / fs::u8path(bundledRel));
+                field = bundledRel;
+            }
+        };
+        bundleSplashImage(packagedBoot.splash.backgroundImage, "SplashBackground", "background image");
+        bundleSplashImage(packagedBoot.splash.logoImage, "SplashLogo", "logo image");
+
+        packagedBoot.Save(outDir / "game.zboot");
 
         if (spec.platform == Zeal::BuildPlatform::LinuxX64) {
             const fs::path launchScript = outDir / "launch.sh";

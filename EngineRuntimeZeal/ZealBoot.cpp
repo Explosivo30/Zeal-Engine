@@ -57,7 +57,122 @@ ZealApp DeserializeApp(const nlohmann::json& j) {
     return app;
 }
 
+template <std::size_t N>
+nlohmann::json SerializeFloatArray(const std::array<float, N>& arr) {
+    nlohmann::json out = nlohmann::json::array();
+    for (float v : arr) out.push_back(v);
+    return out;
+}
+
+template <std::size_t N>
+std::array<float, N> DeserializeFloatArray(const nlohmann::json& j, const char* key, const std::array<float, N>& fallback) {
+    std::array<float, N> out = fallback;
+    if (!j.contains(key) || !j[key].is_array()) return out;
+    const auto& arr = j[key];
+    for (std::size_t i = 0; i < N && i < arr.size(); ++i) {
+        if (arr[i].is_number()) {
+            out[i] = arr[i].get<float>();
+        }
+    }
+    return out;
+}
+
+nlohmann::json SerializeSplash(const SplashScreenConfig& splash) {
+    return nlohmann::json{
+        {"enabled", splash.enabled},
+        {"backgroundImage", splash.backgroundImage},
+        {"backgroundScaleMode", SplashScaleModeId(splash.backgroundScaleMode)},
+        {"backgroundColor", SerializeFloatArray(splash.backgroundColor)},
+        {"logoImage", splash.logoImage},
+        {"logoPosition", SerializeFloatArray(splash.logoPosition)},
+        {"logoSize", SerializeFloatArray(splash.logoSize)},
+        {"logoScaleMode", SplashScaleModeId(splash.logoScaleMode)},
+        {"loadingText", splash.loadingText},
+        {"showPhaseText", splash.showPhaseText},
+        {"textSize", splash.textSize},
+        {"textColor", SerializeFloatArray(splash.textColor)},
+        {"showSpinner", splash.showSpinner},
+        {"spinnerStyle", SplashSpinnerStyleId(splash.spinnerStyle)},
+        {"spinnerColor", SerializeFloatArray(splash.spinnerColor)},
+        {"showProgressBar", splash.showProgressBar},
+        {"progressBarPosition", SerializeFloatArray(splash.progressBarPosition)},
+        {"progressBarSize", SerializeFloatArray(splash.progressBarSize)},
+        {"progressTrackColor", SerializeFloatArray(splash.progressTrackColor)},
+        {"progressFillColor", SerializeFloatArray(splash.progressFillColor)},
+        {"fadeInDuration", std::max(0.0f, splash.fadeInDuration)},
+        {"fadeOutDuration", std::max(0.0f, splash.fadeOutDuration)},
+        {"minDisplayDuration", std::max(0.0f, splash.minDisplayDuration)}
+    };
+}
+
+SplashScreenConfig DeserializeSplash(const nlohmann::json& j) {
+    SplashScreenConfig s;
+    if (!j.is_object()) return s;
+    s.enabled = j.value("enabled", s.enabled);
+    s.backgroundImage = j.value("backgroundImage", s.backgroundImage);
+    s.backgroundScaleMode = SplashScaleModeFromId(j.value("backgroundScaleMode", std::string(SplashScaleModeId(s.backgroundScaleMode))));
+    s.backgroundColor = DeserializeFloatArray(j, "backgroundColor", s.backgroundColor);
+    s.logoImage = j.value("logoImage", s.logoImage);
+    s.logoPosition = DeserializeFloatArray(j, "logoPosition", s.logoPosition);
+    s.logoSize = DeserializeFloatArray(j, "logoSize", s.logoSize);
+    s.logoScaleMode = SplashScaleModeFromId(j.value("logoScaleMode", std::string(SplashScaleModeId(s.logoScaleMode))));
+    s.loadingText = j.value("loadingText", s.loadingText);
+    s.showPhaseText = j.value("showPhaseText", s.showPhaseText);
+    s.textSize = std::clamp(j.value("textSize", s.textSize), 10.0f, 96.0f);
+    s.textColor = DeserializeFloatArray(j, "textColor", s.textColor);
+    s.showSpinner = j.value("showSpinner", s.showSpinner);
+    s.spinnerStyle = SplashSpinnerStyleFromId(j.value("spinnerStyle", std::string(SplashSpinnerStyleId(s.spinnerStyle))));
+    s.spinnerColor = DeserializeFloatArray(j, "spinnerColor", s.spinnerColor);
+    s.showProgressBar = j.value("showProgressBar", s.showProgressBar);
+    s.progressBarPosition = DeserializeFloatArray(j, "progressBarPosition", s.progressBarPosition);
+    s.progressBarSize = DeserializeFloatArray(j, "progressBarSize", s.progressBarSize);
+    s.progressTrackColor = DeserializeFloatArray(j, "progressTrackColor", s.progressTrackColor);
+    s.progressFillColor = DeserializeFloatArray(j, "progressFillColor", s.progressFillColor);
+    s.fadeInDuration = std::clamp(j.value("fadeInDuration", s.fadeInDuration), 0.0f, 10.0f);
+    s.fadeOutDuration = std::clamp(j.value("fadeOutDuration", s.fadeOutDuration), 0.0f, 10.0f);
+    s.minDisplayDuration = std::clamp(j.value("minDisplayDuration", s.minDisplayDuration), 0.0f, 30.0f);
+    return s;
+}
+
 } // namespace
+
+const char* SplashScaleModeId(SplashScaleMode mode) noexcept {
+    switch (mode) {
+    case SplashScaleMode::Contain: return "contain";
+    case SplashScaleMode::Cover:   return "cover";
+    case SplashScaleMode::Stretch: return "stretch";
+    case SplashScaleMode::Native:  return "native";
+    }
+    return "contain";
+}
+
+SplashScaleMode SplashScaleModeFromId(const std::string& id) noexcept {
+    std::string lower = id;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower == "cover") return SplashScaleMode::Cover;
+    if (lower == "stretch") return SplashScaleMode::Stretch;
+    if (lower == "native") return SplashScaleMode::Native;
+    return SplashScaleMode::Contain;
+}
+
+const char* SplashSpinnerStyleId(SplashSpinnerStyle style) noexcept {
+    switch (style) {
+    case SplashSpinnerStyle::Ring:  return "ring";
+    case SplashSpinnerStyle::Dots:  return "dots";
+    case SplashSpinnerStyle::Pulse: return "pulse";
+    }
+    return "ring";
+}
+
+SplashSpinnerStyle SplashSpinnerStyleFromId(const std::string& id) noexcept {
+    std::string lower = id;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower == "dots") return SplashSpinnerStyle::Dots;
+    if (lower == "pulse") return SplashSpinnerStyle::Pulse;
+    return SplashSpinnerStyle::Ring;
+}
 
 BuildPlatform CurrentHostPlatform() noexcept {
 #if defined(_WIN32)
@@ -142,7 +257,8 @@ void ZealBoot::Save(const std::filesystem::path& path) const {
             {"fullscreen", fullscreen},
             {"vsync", vsync},
             {"resizable", resizable}
-        }}
+        }},
+        {"splash", SerializeSplash(splash)}
     };
     Zeal::Platform::WriteFileAtomic(path, j.dump(2) + "\n");
 }
@@ -162,6 +278,9 @@ ZealBoot ZealBoot::Load(const std::filesystem::path& path) {
         boot.vsync = w.value("vsync", boot.vsync);
         boot.resizable = w.value("resizable", boot.resizable);
     }
+    if (j.contains("splash") && j["splash"].is_object()) {
+        boot.splash = DeserializeSplash(j["splash"]);
+    }
     return boot;
 }
 
@@ -176,6 +295,7 @@ ZealBoot BuildSpec::ToBootManifest(const std::string& packagedGameModule) const 
     boot.fullscreen = fullscreen;
     boot.vsync = vsync;
     boot.resizable = resizable;
+    boot.splash = splash;
     return boot;
 }
 
@@ -194,7 +314,8 @@ void BuildSpec::Save(const std::filesystem::path& path) const {
             {"resizable", resizable}
         }},
         {"compileScripts", compileScripts},
-        {"openOutputFolder", openOutputFolder}
+        {"openOutputFolder", openOutputFolder},
+        {"splash", SerializeSplash(splash)}
     };
     Zeal::Platform::WriteFileAtomic(path, j.dump(2) + "\n");
 }
@@ -219,6 +340,9 @@ BuildSpec BuildSpec::Load(const std::filesystem::path& path) {
     }
     spec.compileScripts = j.value("compileScripts", spec.compileScripts);
     spec.openOutputFolder = j.value("openOutputFolder", spec.openOutputFolder);
+    if (j.contains("splash") && j["splash"].is_object()) {
+        spec.splash = DeserializeSplash(j["splash"]);
+    }
     return spec;
 }
 

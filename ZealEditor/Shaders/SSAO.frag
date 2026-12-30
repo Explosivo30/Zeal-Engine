@@ -14,25 +14,78 @@ uniform float uPower;
 
 layout(location=0) out float outAO;
 
-// Reconstructs view-space position from screen UV and non-linear hardware depth [0, 1]
+bool IsOrthographic(mat4 p) {
+    return abs(p[3].w) > 0.5;
+}
+
+// Reconstructs view-space position directly from screen UV and hardware depth [0, 1]
+// using only the projection matrix (stays in eye space to avoid catastrophic cancellation
+// from world-space invViewProjection round-trips at large world coordinates).
+// Supports both Perspective (including off-axis / TAA jitter / reversed-Z) and Orthographic projections.
 vec3 ReconstructViewPos(vec2 uv, float depth) {
-    vec4 clip = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    vec4 world = uCamera.invViewProjection * clip;
-    world /= world.w;
-    return (uCamera.view * world).xyz;
+    vec3 ndc = vec3(uv, depth) * 2.0 - 1.0;
+    mat4 p = uCamera.projection;
+    float p00 = (abs(p[0].x) > 1e-8) ? p[0].x : 1.0;
+    float p11 = (abs(p[1].y) > 1e-8) ? p[1].y : 1.0;
+
+    if (IsOrthographic(p)) {
+        float p22 = (abs(p[2].z) > 1e-8) ? p[2].z : -1.0;
+        return vec3(
+            (ndc.x - p[3].x) / p00,
+            (ndc.y - p[3].y) / p11,
+            (ndc.z - p[3].z) / p22
+        );
+    }
+
+    float rawDenom = p[2].w * ndc.z - p[2].z;
+    float denom = (abs(rawDenom) > 1e-8) ? rawDenom : (rawDenom < 0.0 ? -1e-8 : 1e-8);
+    float z = p[3].z / denom;
+    float x = ((ndc.x * p[2].w - p[2].x) * z) / p00;
+    float y = ((ndc.y * p[2].w - p[2].y) * z) / p11;
+    return vec3(x, y, z);
 }
 
 void main() {
-    float depth = texture(uDepthTex, vUV).r;
+    vec2 dims = max(vec2(textureSize(uDepthTex, 0)), vec2(1.0));
+    vec2 centerUV = (floor(vUV * dims) + 0.5) / dims;
+
+    float depth = texture(uDepthTex, centerUV).r;
     if (depth >= 0.9999) {
         outAO = 1.0; // Sky / background receives no occlusion
         return;
     }
 
-    vec3 fragPos = ReconstructViewPos(vUV, depth);
-    vec3 normal = normalize(texture(uNormalTex, vUV).xyz);
-    vec2 noiseScale = uCamera.viewportAndJitter.xy / 4.0;
-    vec3 randomVec = normalize(texture(uNoiseTex, vUV * noiseScale).xyz * 2.0 - 1.0);
+    vec3 rawNormal = texture(uNormalTex, centerUV).xyz;
+    float normalLenSq = dot(rawNormal, rawNormal);
+    if (normalLenSq < 1e-6) {
+        outAO = 1.0;
+        return;
+    }
+    vec3 normal = rawNormal * inversesqrt(normalLenSq);
+
+    vec3 fragPos = ReconstructViewPos(centerUV, depth);
+    mat4 proj = uCamera.projection;
+    bool isOrtho = IsOrthographic(proj);
+
+    // Fade AO smoothly as the projected sampling hemisphere shrinks to a few pixels,
+    // eliminating sub-pixel depth aliasing and speckled darkening at far distances.
+    float pixelRadius = 0.5 * dims.y * abs(proj[1].y) * uRadius;
+    if (!isOrtho) {
+        pixelRadius /= max(abs(fragPos.z), 0.001);
+    }
+    float visibility = smoothstep(2.5, 9.0, pixelRadius);
+    if (visibility <= 0.0) {
+        outAO = 1.0;
+        return;
+    }
+
+    // Distance-aware bias suppresses depth-quantization self-occlusion on distant flat surfaces
+    // while keeping tight uBias for crisp near-field contact shadows.
+    float distBias = isOrtho ? 0.0 : (abs(fragPos.z) * 0.0012);
+    float effectiveBias = max(uBias, distBias);
+
+    vec2 noiseScale = dims / 4.0;
+    vec3 randomVec = normalize(texture(uNoiseTex, centerUV * noiseScale).xyz * 2.0 - 1.0);
 
     // Build oriented TBN hemisphere around the view-space normal (safe against collinear noise)
     vec3 rawT = randomVec - normal * dot(randomVec, normal);
@@ -49,18 +102,35 @@ void main() {
     float occlusion = 0.0;
     for (int i = 0; i < 16; ++i) {
         vec3 samplePos = fragPos + (TBN * uSamples[i]) * uRadius;
-        vec4 offset = uCamera.projection * vec4(samplePos, 1.0);
+        vec4 offset = proj * vec4(samplePos, 1.0);
+        if (!isOrtho && offset.w <= 1e-5)
+            continue;
         offset.xyz /= offset.w;
         vec2 sampleUV = offset.xy * 0.5 + 0.5;
         if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0)
             continue;
 
+        // Snap to texel center so depth fetch and ray reconstruction use the exact same pixel center
+        sampleUV = (floor(sampleUV * dims) + 0.5) / dims;
         float sampleDepth = texture(uDepthTex, sampleUV).r;
-        float geomZ = ReconstructViewPos(sampleUV, sampleDepth).z;
-        float rangeCheck = smoothstep(0.0, 1.0, uRadius / max(abs(fragPos.z - geomZ), 0.0001));
-        occlusion += (geomZ >= samplePos.z + uBias ? 1.0 : 0.0) * rangeCheck;
+        if (sampleDepth >= 0.99999)
+            continue;
+
+        vec3 geom = ReconstructViewPos(sampleUV, sampleDepth);
+        vec3 delta = geom - fragPos;
+
+        // Normal-plane check: occluder must rise above the tangent plane by more than effectiveBias
+        if (dot(normal, delta) <= effectiveBias)
+            continue;
+
+        if (geom.z >= samplePos.z + effectiveBias) {
+            float dist = length(delta);
+            float zRange = smoothstep(0.0, 1.0, uRadius / max(abs(delta.z), 0.0001));
+            float distFade = 1.0 - smoothstep(uRadius, uRadius * 1.8, dist);
+            occlusion += zRange * distFade;
+        }
     }
 
     float ao = 1.0 - (occlusion / 16.0);
-    outAO = pow(clamp(ao, 0.0, 1.0), uPower);
+    outAO = mix(1.0, pow(clamp(ao, 0.0, 1.0), uPower), visibility);
 }
