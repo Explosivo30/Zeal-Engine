@@ -500,10 +500,14 @@ void Editor::DrawViewportPanel(float dt) {
         ImGui::EndDragDropTarget();
     }
 
-    // Sleek Floating Top-Left Gizmo & View Toolbar Pill (matching mockup!)
+    // Sleek Floating Top-Left Gizmo & View Toolbar Pill + Floating CSG Toolbar
+    if (playing) {
+        CancelCsgViewportGestures();
+    }
+
     bool hudHovered = false;
     if (!playing) {
-        const float hudWidth = snap ? 260.0f : 206.0f;
+        const float hudWidth = (snap ? 260.0f : 206.0f) + 56.0f;
         const float hudHeight = 36.0f;
         const ImVec2 hudPos{sceneOrigin.x + 12.0f, sceneOrigin.y + 12.0f};
         ImGui::SetCursorScreenPos(hudPos);
@@ -568,10 +572,109 @@ void Editor::DrawViewportPanel(float dt) {
                 PushExecutedCommand(std::make_unique<ModifySceneSettingsCommand>(
                     "Toggle Grid", std::nullopt, std::nullopt, beforeView, scene.view, 0ULL));
             }
+
+            // Vertical divider + CSG mode toggle
+            ImGui::SameLine(0.0f, 6.0f);
+            {
+                const ImVec2 sp = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddLine({sp.x, sp.y + 3.0f}, {sp.x, sp.y + 23.0f},
+                                                    ImGui::GetColorU32(pal.borderStrong));
+                ImGui::Dummy({1.0f, 26.0f});
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (RebelUI::Button("CSG##HudCsgToggle", {40.0f, 26.0f},
+                                csgState.enabled ? RebelUI::Kind::Primary : RebelUI::Kind::Utility,
+                                csgState.enabled)) {
+                csgState.enabled = !csgState.enabled;
+                if (!csgState.enabled) {
+                    CancelCsgViewportGestures();
+                    csgState.tool = CsgToolMode::None;
+                }
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", TR("Toggle CSG Blockout Toolbar", "Alternar barra CSG"));
+            }
         }
         ImGui::EndChild();
         ImGui::PopStyleVar(3);
         ImGui::PopStyleColor(2);
+
+        DrawCsgViewportToolbar({sceneOrigin.x, sceneOrigin.y}, {sceneSize.x, sceneSize.y},
+                               viewportFocused, windowHovered, navigating, hudHovered);
+
+        if (IsInCollabSession()) {
+            auto& prefs = Preferences();
+            const std::size_t peerCount = CollabPeers().size();
+            const std::string liveLabel = "Collab (" + std::to_string(peerCount) + ")";
+            const char* lblPointers = TR("Pointers", "Punteros");
+            const char* lblCameras = TR("Cameras", "Cámaras");
+            const char* lblNames = TR("Names", "Nombres");
+            const char* lblColors = TR("Colors", "Colores");
+
+            const float liveW = ImGui::CalcTextSize(liveLabel.c_str()).x;
+            const float btnPtrW = ImGui::CalcTextSize(lblPointers).x + 14.0f;
+            const float btnCamW = ImGui::CalcTextSize(lblCameras).x + 14.0f;
+            const float btnNamW = ImGui::CalcTextSize(lblNames).x + 14.0f;
+            const float btnColW = ImGui::CalcTextSize(lblColors).x + 14.0f;
+            const float collabHudH = 30.0f;
+            const float collabHudW = 16.0f + 14.0f + liveW + 13.0f + btnPtrW + btnCamW + btnNamW + btnColW + 12.0f;
+            const ImVec2 collabHudPos{sceneOrigin.x + 12.0f, sceneOrigin.y + sceneSize.y - 42.0f};
+
+            ImGui::SetCursorScreenPos(collabHudPos);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, {pal.bgToolbar.x, pal.bgToolbar.y, pal.bgToolbar.z, 0.90f});
+            ImGui::PushStyleColor(ImGuiCol_Border, pal.borderStrong);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {8.0f, 4.0f});
+
+            if (ImGui::BeginChild("##ViewportCollabOverlay", {collabHudW, collabHudH}, ImGuiChildFlags_Borders,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+                    hudHovered = true;
+
+                const ImVec2 dotBase = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddCircleFilled(
+                    {dotBase.x + 4.5f, dotBase.y + 10.5f}, 4.0f,
+                    ImGui::GetColorU32(pal.playGreen), 12);
+                ImGui::Dummy({10.0f, 20.0f});
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(pal.textPrimary, "%s", liveLabel.c_str());
+
+                ImGui::SameLine(0.0f, 6.0f);
+                {
+                    const ImVec2 sp = ImGui::GetCursorScreenPos();
+                    ImGui::GetWindowDrawList()->AddLine({sp.x, sp.y + 2.0f}, {sp.x, sp.y + 19.0f},
+                                                        ImGui::GetColorU32(pal.borderStrong));
+                    ImGui::Dummy({1.0f, 20.0f});
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+
+                auto collabToggleBtn = [&](const char* label, const char* idSuffix, float w, bool& prefFlag,
+                                           bool* mirrorFlag) {
+                    const std::string btnLabel = std::string(label) + idSuffix;
+                    if (RebelUI::Button(btnLabel.c_str(), {w, 21.0f},
+                                        prefFlag ? RebelUI::Kind::Primary : RebelUI::Kind::Utility, prefFlag)) {
+                        prefFlag = !prefFlag;
+                        if (mirrorFlag) {
+                            *mirrorFlag = prefFlag;
+                        }
+                        prefs.Save();
+                    }
+                };
+
+                collabToggleBtn(lblPointers, "##VCollabPtr", btnPtrW, prefs.collabShowPointers, &showCollabPointers);
+                ImGui::SameLine(0.0f, 4.0f);
+                collabToggleBtn(lblCameras, "##VCollabCam", btnCamW, prefs.collabShowCameras, &showCollabCameras);
+                ImGui::SameLine(0.0f, 4.0f);
+                collabToggleBtn(lblNames, "##VCollabNam", btnNamW, prefs.collabShowNames, &showCollabNames);
+                ImGui::SameLine(0.0f, 4.0f);
+                collabToggleBtn(lblColors, "##VCollabCol", btnColW, prefs.collabUsePeerColors, nullptr);
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar(3);
+            ImGui::PopStyleColor(2);
+        }
     }
 
     if (playing && playerController) {
@@ -610,8 +713,11 @@ void Editor::DrawViewportPanel(float dt) {
     }
 
     const bool dollyEditingWaypoint = (handleState.selectedDollyWaypoint >= 0);
+    DrawCsgPieceGizmo(object, {sceneOrigin.x, sceneOrigin.y}, {sceneSize.x, sceneSize.y},
+                      selectedIsUI, navigating, dollyEditingWaypoint, handleState.colliderDragging);
+    const bool csgSuppressGizmo = ShouldSuppressMainGizmoForCsg(object);
     if (object && !selectedIsUI && !navigating && !playing && !IsObjectLockedByOther(object->id) &&
-        !dollyEditingWaypoint && !handleState.colliderDragging) {
+        !dollyEditingWaypoint && !handleState.colliderDragging && !csgSuppressGizmo) {
         const auto view = camera.View(), projection = camera.Projection(sceneSize.x / sceneSize.y);
         const glm::mat4 activeBeforeWorld = scene.WorldMatrix(object->id);
         glm::mat4 matrix = activeBeforeWorld;
@@ -958,9 +1064,14 @@ void Editor::DrawViewportPanel(float dt) {
                     glm::vec3 halfExt = col.size * 0.5f;
                     glm::vec3 localCenter = col.center;
                     if (col.useMeshBounds && !object->mesh.empty()) {
-                        const auto& mesh = assets.GetModel(object->mesh);
-                        halfExt = (mesh.Max() - mesh.Min()) * 0.5f;
-                        localCenter = col.center + (mesh.Max() + mesh.Min()) * 0.5f;
+                        if (const MeshAsset* ma = assets.GetMeshAsset(object->mesh)) {
+                            halfExt = (ma->boundsMax - ma->boundsMin) * 0.5f;
+                            localCenter = col.center + (ma->boundsMax + ma->boundsMin) * 0.5f;
+                        } else if (object->mesh.rfind("runtime:", 0) != 0) {
+                            const auto& mesh = assets.GetModel(object->mesh);
+                            halfExt = (mesh.Max() - mesh.Min()) * 0.5f;
+                            localCenter = col.center + (mesh.Max() + mesh.Min()) * 0.5f;
+                        }
                     }
                     const glm::vec3 boxCenterWorld = glm::vec3(world * glm::vec4(localCenter, 1.0f));
                     for (int a = 0; a < 3; ++a) {
@@ -1054,9 +1165,19 @@ void Editor::DrawViewportPanel(float dt) {
                         } else if (object->collider) {
                             if (object->collider->type == ColliderType::Box && object->collider->useMeshBounds &&
                                 !object->mesh.empty()) {
-                                const auto& mesh = assets.GetModel(object->mesh);
-                                handleState.colliderStartSize = mesh.Max() - mesh.Min();
-                                handleState.colliderStartCenter = object->collider->center + (mesh.Max() + mesh.Min()) * 0.5f;
+                                if (const MeshAsset* ma = assets.GetMeshAsset(object->mesh)) {
+                                    handleState.colliderStartSize = ma->boundsMax - ma->boundsMin;
+                                    handleState.colliderStartCenter =
+                                        object->collider->center + (ma->boundsMax + ma->boundsMin) * 0.5f;
+                                } else if (object->mesh.rfind("runtime:", 0) != 0) {
+                                    const auto& mesh = assets.GetModel(object->mesh);
+                                    handleState.colliderStartSize = mesh.Max() - mesh.Min();
+                                    handleState.colliderStartCenter =
+                                        object->collider->center + (mesh.Max() + mesh.Min()) * 0.5f;
+                                } else {
+                                    handleState.colliderStartSize = object->collider->size;
+                                    handleState.colliderStartCenter = object->collider->center;
+                                }
                             } else {
                                 handleState.colliderStartSize = object->collider->size;
                                 handleState.colliderStartCenter = object->collider->center;
@@ -1162,6 +1283,10 @@ void Editor::DrawViewportPanel(float dt) {
 
         draw->PopClipRect();
     }
+
+    // 5. CSG Viewport Interactions: Selected Brush Wireframe, 3D Face Push/Pull Handle, Wall & Cut Gestures
+    DrawCsgViewportTools({sceneOrigin.x, sceneOrigin.y}, {sceneSize.x, sceneSize.y},
+                         hovered, hudHovered, navigating, custom3DHandleCaptured);
 
     // Top-right Orientation Gizmo (ImGuizmo::ViewManipulate) for quick Top/Front/Side camera snapping
     bool viewCubeHovered = false;
@@ -1460,7 +1585,9 @@ void Editor::DrawViewportPanel(float dt) {
                 const int y = renderer.Height() - 1 -
                               static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
                 const uint32_t picked = helperHit ? helperHit : renderer.Pick(x, y);
-                if (picked != 0 && IsObjectLockedByOther(picked)) {
+                if (TryPickCsgInViewport(picked, {sceneOrigin.x, sceneOrigin.y}, {sceneSize.x, sceneSize.y})) {
+                    // Handled by CSG viewport picking
+                } else if (picked != 0 && IsObjectLockedByOther(picked)) {
                     const auto owner = CollabLockOwnerInfo(picked);
                     Log("Collab: object is locked by " + (owner ? owner->name : std::string("another user")) + ".");
                 } else {
@@ -1614,11 +1741,21 @@ void Editor::DrawCollisionHelpers() {
             draw->AddText({sceneOrigin.x + 12, sceneOrigin.y + 36}, color, "Capsule Collider");
         } else {
             glm::vec3 minimum(-.5f), maximum(.5f);
+            if (object->csgGroup.has_value() && object->mesh.empty()) {
+                // Empty CSG group has no mesh/collider yet — don't draw a phantom 1x1x1 collider box
+                draw->PopClipRect();
+                return;
+            }
             if ((collider.useMeshBounds || collider.type == ColliderType::Mesh || collider.type == ColliderType::ConvexHull) &&
                 !object->mesh.empty()) {
-                const auto& mesh = assets.GetModel(object->mesh);
-                minimum = mesh.Min();
-                maximum = mesh.Max();
+                if (const MeshAsset* ma = assets.GetMeshAsset(object->mesh)) {
+                    minimum = ma->boundsMin;
+                    maximum = ma->boundsMax;
+                } else if (object->mesh.rfind("runtime:", 0) != 0) {
+                    const auto& mesh = assets.GetModel(object->mesh);
+                    minimum = mesh.Min();
+                    maximum = mesh.Max();
+                }
             }
             if (collider.type == ColliderType::Box && !collider.useMeshBounds) {
                 minimum = collider.center - collider.size * .5f;

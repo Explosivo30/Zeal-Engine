@@ -38,6 +38,19 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
 
     auto drawCreateMenuItems = [&](uint32_t parentId) {
         if (ImGui::MenuItem(TR("Empty Object", "Objeto vacío"))) CreateEmptyObject(parentId);
+        if (ImGui::MenuItem(TR("CSG Group", "Grupo CSG"))) {
+            const uint32_t gid = CreateNewCsgGroup();
+            if (gid != 0) {
+                if (parentId != 0) {
+                    ReparentObject(gid, parentId);
+                }
+                csgState.enabled = true;
+                csgState.activeGroupId = gid;
+                csgState.selectedBrushId = 0;
+                csgState.selectedFaceIndex = -1;
+                SelectSingle(gid);
+            }
+        }
         if (ImGui::BeginMenu(TR("3D Primitives", "Primitivas 3D"))) {
             if (ImGui::MenuItem(TR("Cube", "Cubo"))) AddMesh("builtin:cube", {0, 0, 0}, parentId);
             if (ImGui::MenuItem(TR("Plane", "Plano"))) AddMesh("builtin:plane", {0, 0, 0}, parentId);
@@ -86,6 +99,13 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
     uint32_t dropAssetTarget = 0;
     AssetDragPayload droppedAsset{};
     bool hasDroppedAsset = false;
+    struct CsgBrushReorderPayload {
+        uint32_t groupId = 0;
+        int fromIndex = -1;
+    };
+    uint32_t csgReorderGroupId = 0;
+    int csgReorderFrom = -1;
+    int csgReorderTo = -1;
     std::vector<uint32_t> visibleOrder;
     visibleOrder.reserve(scene.objects.size());
     uint32_t shiftRangeTarget = 0;
@@ -137,6 +157,8 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             visibleOrder.push_back(object.id);
 
             const bool hasChildren = !searching && childrenByParent.find(object.id) != childrenByParent.end();
+            const bool hasCsgOps = !searching && object.csgGroup.has_value() && !object.csgGroup->operations.empty();
+            const bool expandable = hasChildren || hasCsgOps;
             const bool isSelected = IsSelected(object.id);
 
             ImGui::PushID(static_cast<int>(object.id));
@@ -162,11 +184,20 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             const float indent = depth * 14.0f;
             const auto lockOwner =
                 (!playing && IsObjectLockedByOther(object.id)) ? CollabLockOwnerInfo(object.id) : std::nullopt;
+            const bool csgLockedByOther =
+                !playing && object.csgGroup.has_value() && IsCsgGroupLockedByOther(object.id);
+            const std::string csgLockOwnerName =
+                (!lockOwner && csgLockedByOther) ? CsgGroupLockOwnerName(object.id) : std::string();
+            const bool anyLockedByOther = lockOwner.has_value() || csgLockedByOther;
             float lockBadgeW = 0.0f;
             if (lockOwner) {
                 const ImVec2 ownerSz = ImGui::CalcTextSize(lockOwner->name.c_str());
                 lockBadgeW = std::min(92.0f, ownerSz.x + 20.0f) + 4.0f;
+            } else if (!csgLockOwnerName.empty()) {
+                const ImVec2 ownerSz = ImGui::CalcTextSize(csgLockOwnerName.c_str());
+                lockBadgeW = std::min(92.0f, ownerSz.x + 20.0f) + 4.0f;
             }
+            const float csgBadgeW = object.csgGroup.has_value() ? 36.0f : 0.0f;
 
             // Inline F2 rename input box
             if (hierarchyRenamingId == object.id && !lockOwner) {
@@ -210,7 +241,7 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             ImGui::InvisibleButton("##RowHit", {std::max(20.0f, rowW - eyeAreaW), rowH});
             const bool rowHovered = ImGui::IsItemHovered();
             if (ImGui::IsItemClicked(0)) {
-                if (hasChildren && ImGui::GetIO().MousePos.x < rowMin.x + indent + 20.0f) {
+                if (expandable && ImGui::GetIO().MousePos.x < rowMin.x + indent + 20.0f) {
                     isOpen = !isOpen;
                     storage->SetBool(openKey, isOpen);
                 } else {
@@ -224,6 +255,11 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                         SelectSingle(object.id);
                         hierarchyLastClickedId = object.id;
                     }
+                    if (object.csgGroup.has_value()) {
+                        csgState.activeGroupId = object.id;
+                        csgState.selectedBrushId = 0;
+                        csgState.selectedFaceIndex = -1;
+                    }
                     if (ImGui::IsMouseDoubleClicked(0))
                         FocusSelection();
                 }
@@ -232,6 +268,10 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
                 if (lockOwner) {
                     ImGui::SetTooltip("%s\n%s %s", object.name.c_str(), TR("Locked by", "Bloqueado por"),
                                       lockOwner->name.c_str());
+                } else if (csgLockedByOther) {
+                    ImGui::SetTooltip("%s\n%s %s", object.name.c_str(), TR("Locked by", "Bloqueado por"),
+                                      csgLockOwnerName.empty() ? TR("another user", "otro usuario")
+                                                               : csgLockOwnerName.c_str());
                 } else {
                     ImGui::SetTooltip("%s\n%s", object.name.c_str(),
                                       TR("Double-click to frame. F2 to rename. Drag to reparent or drop assets.",
@@ -308,7 +348,7 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             }
 
             const float cy = rowMin.y + rowH * 0.5f;
-            if (hasChildren) {
+            if (expandable) {
                 const float ax = rowMin.x + indent + 11.0f;
                 const ImU32 arrowCol = ImGui::GetColorU32(pal.textMuted);
                 if (isOpen) {
@@ -322,7 +362,10 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
 
             RebelUI::Icon objIcon = RebelUI::Icon::Cube;
             ImVec4 iconTint = pal.textSecondary;
-            if (object.player) {
+            if (object.csgGroup.has_value()) {
+                objIcon = RebelUI::Icon::Cube;
+                iconTint = {0.32f, 0.86f, 0.96f, 1.0f};
+            } else if (object.player) {
                 objIcon = RebelUI::Icon::Player;
                 iconTint = {0.42f, 0.85f, 0.65f, 1.0f};
             } else if (object.camera) {
@@ -345,34 +388,50 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
             const ImVec4 textCol = isSelected       ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f}
                                    : object.visible ? pal.textPrimary
                                                     : pal.textMuted;
-            const ImVec4 clip{nameX, rowMin.y, rowMax.x - eyeAreaW - lockBadgeW - 4.0f, rowMax.y};
+            const ImVec4 clip{nameX, rowMin.y, rowMax.x - eyeAreaW - lockBadgeW - csgBadgeW - 4.0f, rowMax.y};
             drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
                               {nameX, cy - ImGui::GetTextLineHeight() * 0.5f}, ImGui::GetColorU32(textCol),
                               object.name.c_str(), nullptr, 0.0f, &clip);
 
-            if (lockOwner) {
+            if (object.csgGroup.has_value()) {
+                const float badgeH = 16.0f;
+                const float badgeW = 30.0f;
+                const ImVec2 cMin{rowMax.x - eyeAreaW - lockBadgeW - badgeW - 4.0f, cy - badgeH * 0.5f};
+                const ImVec2 cMax{cMin.x + badgeW, cMin.y + badgeH};
+                drawList->AddRectFilled(cMin, cMax, IM_COL32(48, 198, 226, 36), 4.0f);
+                drawList->AddRect(cMin, cMax, IM_COL32(72, 214, 240, 180), 4.0f, 0, 1.0f);
+                const float fSz = ImGui::GetFontSize() * 0.78f;
+                const ImVec2 tSz = ImGui::GetFont()->CalcTextSizeA(fSz, FLT_MAX, 0.0f, "CSG");
+                drawList->AddText(ImGui::GetFont(), fSz,
+                                  {cMin.x + (badgeW - tSz.x) * 0.5f, cy - tSz.y * 0.5f},
+                                  IM_COL32(138, 234, 250, 245), "CSG");
+            }
+
+            if (lockOwner || !csgLockOwnerName.empty()) {
                 const float badgeW = lockBadgeW - 4.0f;
                 const float badgeH = 18.0f;
                 const ImVec2 bMin{rowMax.x - eyeAreaW - badgeW - 2.0f, cy - badgeH * 0.5f};
                 const ImVec2 bMax{bMin.x + badgeW, bMin.y + badgeH};
-                const ImU32 peerCol = IM_COL32(static_cast<int>(lockOwner->color.x * 255.0f),
-                                               static_cast<int>(lockOwner->color.y * 255.0f),
-                                               static_cast<int>(lockOwner->color.z * 255.0f), 255);
-                const ImU32 pillBg = IM_COL32(static_cast<int>(lockOwner->color.x * 255.0f),
-                                              static_cast<int>(lockOwner->color.y * 255.0f),
-                                              static_cast<int>(lockOwner->color.z * 255.0f), 42);
+                const glm::vec3 colRgb = lockOwner ? lockOwner->color : glm::vec3(0.95f, 0.62f, 0.24f);
+                const std::string& ownerLabel = lockOwner ? lockOwner->name : csgLockOwnerName;
+                const ImU32 peerCol = IM_COL32(static_cast<int>(colRgb.x * 255.0f),
+                                               static_cast<int>(colRgb.y * 255.0f),
+                                               static_cast<int>(colRgb.z * 255.0f), 255);
+                const ImU32 pillBg = IM_COL32(static_cast<int>(colRgb.x * 255.0f),
+                                              static_cast<int>(colRgb.y * 255.0f),
+                                              static_cast<int>(colRgb.z * 255.0f), 42);
                 drawList->AddRectFilled(bMin, bMax, pillBg, 4.0f);
                 drawList->AddRect(bMin, bMax, peerCol, 4.0f, 0, 1.0f);
                 drawList->AddCircleFilled({bMin.x + 7.5f, cy}, 3.0f, peerCol, 10);
                 const ImVec4 bClip{bMin.x + 13.0f, bMin.y, bMax.x - 4.0f, bMax.y};
                 const float fontSz = ImGui::GetFontSize() * 0.85f;
                 drawList->AddText(ImGui::GetFont(), fontSz, {bMin.x + 13.5f, cy - fontSz * 0.5f},
-                                  IM_COL32(238, 242, 248, 240), lockOwner->name.c_str(), nullptr, 0.0f, &bClip);
+                                  IM_COL32(238, 242, 248, 240), ownerLabel.c_str(), nullptr, 0.0f, &bClip);
             }
 
             // Right-aligned visibility Eye icon button
             ImGui::SetCursorScreenPos({rowMax.x - eyeAreaW + 2.0f, rowMin.y + 2.0f});
-            ImGui::BeginDisabled(lockOwner.has_value());
+            ImGui::BeginDisabled(anyLockedByOther);
             ImGui::PushStyleColor(ImGuiCol_Text, object.visible ? pal.textSecondary : pal.textMuted);
             if (RebelUI::IconButton("##Vis", object.visible ? RebelUI::Icon::Eye : RebelUI::Icon::EyeOff,
                                     object.visible ? TR("Hide object", "Ocultar objeto")
@@ -385,6 +444,162 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
 
             ImGui::SetCursorScreenPos({rowMin.x, rowMax.y});
             ImGui::Dummy({0.0f, 1.0f});
+
+            // CSG Group Brush Sub-Rows (in evaluation order) with Drag-and-Drop reordering
+            if (hasCsgOps && isOpen) {
+                const CsgBuildResult* csgBuild = GetCsgBuild(object.id);
+                const float subRowH = 22.0f;
+                const float subIndent = (depth + 1) * 14.0f + 12.0f;
+                const auto& ops = object.csgGroup->operations;
+                for (std::size_t bi = 0; bi < ops.size(); ++bi) {
+                    const CsgBrush& brush = ops[bi];
+                    ImGui::PushID(static_cast<int>(bi));
+                    const ImVec2 subMin = ImGui::GetCursorScreenPos();
+                    const float subW = ImGui::GetContentRegionAvail().x;
+                    const ImVec2 subMax{subMin.x + subW, subMin.y + subRowH};
+                    const bool brushSelected =
+                        (csgState.activeGroupId == object.id && csgState.selectedBrushId == brush.brushId);
+
+                    ImGui::InvisibleButton("##CsgBrushHit", {std::max(20.0f, subW), subRowH});
+                    const bool subHovered = ImGui::IsItemHovered();
+                    if (ImGui::IsItemClicked(0)) {
+                        SelectSingle(object.id);
+                        hierarchyLastClickedId = object.id;
+                        csgState.activeGroupId = object.id;
+                        csgState.selectedBrushId = brush.brushId;
+                        csgState.selectedFaceIndex = -1;
+                        csgState.selectionMode = CsgSelectionMode::Piece;
+                        if (ImGui::IsMouseDoubleClicked(0)) {
+                            FocusSelection();
+                        }
+                    }
+
+                    // Drag-and-drop reorder within the same CSG group
+                    if (!playing && !anyLockedByOther && ImGui::BeginDragDropSource()) {
+                        CsgBrushReorderPayload payload{};
+                        payload.groupId = object.id;
+                        payload.fromIndex = static_cast<int>(bi);
+                        ImGui::SetDragDropPayload("CSG_BRUSH_REORDER", &payload, sizeof(payload));
+                        const char* prefix = "+ ";
+                        if (brush.op == CsgOperation::Subtract) prefix = "\xE2\x88\x92 ";
+                        else if (brush.op == CsgOperation::Intersect) prefix = "& ";
+                        ImGui::Text("%s%s", prefix, brush.name.c_str());
+                        ImGui::EndDragDropSource();
+                    }
+                    bool dropHoverValid = false;
+                    if (!playing && !anyLockedByOther && ImGui::BeginDragDropTarget()) {
+                        const ImGuiPayload* peek = ImGui::GetDragDropPayload();
+                        if (peek && peek->IsDataType("CSG_BRUSH_REORDER") &&
+                            peek->DataSize == static_cast<int>(sizeof(CsgBrushReorderPayload))) {
+                            const auto* peekData = static_cast<const CsgBrushReorderPayload*>(peek->Data);
+                            if (peekData->groupId == object.id && peekData->fromIndex != static_cast<int>(bi)) {
+                                dropHoverValid = true;
+                            }
+                        }
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CSG_BRUSH_REORDER")) {
+                            if (payload->DataSize == static_cast<int>(sizeof(CsgBrushReorderPayload))) {
+                                const auto* data = static_cast<const CsgBrushReorderPayload*>(payload->Data);
+                                if (data->groupId == object.id && data->fromIndex != static_cast<int>(bi)) {
+                                    csgReorderGroupId = object.id;
+                                    csgReorderFrom = data->fromIndex;
+                                    csgReorderTo = static_cast<int>(bi);
+                                }
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+
+                    if (brushSelected) {
+                        drawList->AddRectFilled(subMin, subMax,
+                                                ImGui::GetColorU32(subHovered ? pal.accentSoftHover : pal.accentSoft),
+                                                3.0f);
+                        drawList->AddRectFilled(subMin, {subMin.x + 2.5f, subMax.y},
+                                                ImGui::GetColorU32(pal.accent), 1.5f);
+                    } else if (subHovered) {
+                        drawList->AddRectFilled(subMin, subMax, ImGui::GetColorU32(pal.bgCardHeader), 3.0f);
+                    }
+                    if (dropHoverValid) {
+                        drawList->AddLine({subMin.x + subIndent, subMin.y + 1.0f},
+                                          {subMax.x - 4.0f, subMin.y + 1.0f},
+                                          ImGui::GetColorU32(pal.accentHover), 2.0f);
+                    }
+
+                    const float scy = subMin.y + subRowH * 0.5f;
+                    const char* opSymbol = "+ ";
+                    ImU32 opColor = IM_COL32(82, 224, 148, 255);
+                    if (brush.op == CsgOperation::Subtract) {
+                        opSymbol = "\xE2\x88\x92 ";
+                        opColor = IM_COL32(246, 114, 96, 255);
+                    } else if (brush.op == CsgOperation::Intersect) {
+                        opSymbol = "& ";
+                        opColor = IM_COL32(186, 134, 255, 255);
+                    }
+
+                    const char* shapeHint = nullptr;
+                    if (brush.shape == CsgShape::Wedge) {
+                        shapeHint = TR(" [Ramp]", " [Rampa]");
+                    } else if (brush.shape == CsgShape::Stairs) {
+                        shapeHint = TR(" [Stairs]", " [Escalera]");
+                    } else if (brush.shape == CsgShape::Prism) {
+                        shapeHint = TR(" [Prism]", " [Prisma]");
+                    }
+
+                    CsgBrushWarning warning = CsgBrushWarning::None;
+                    if (csgBuild) {
+                        const auto wit = csgBuild->warnings.find(brush.brushId);
+                        if (wit != csgBuild->warnings.end()) {
+                            warning = wit->second;
+                        }
+                    }
+
+                    const float opX = subMin.x + subIndent;
+                    const float fontSz = ImGui::GetFontSize() * 0.92f;
+                    drawList->AddText(ImGui::GetFont(), fontSz, {opX, scy - fontSz * 0.5f}, opColor, opSymbol);
+                    const float symW = ImGui::GetFont()->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, opSymbol).x;
+                    const float warnW = (warning != CsgBrushWarning::None) ? 22.0f : 0.0f;
+                    const ImVec4 subClip{opX + symW, subMin.y, subMax.x - warnW - 4.0f, subMax.y};
+                    const ImVec4 brushTextCol = brushSelected ? ImVec4{1.0f, 1.0f, 1.0f, 1.0f} : pal.textSecondary;
+                    drawList->AddText(ImGui::GetFont(), fontSz, {opX + symW, scy - fontSz * 0.5f},
+                                      ImGui::GetColorU32(brushTextCol), brush.name.c_str(), nullptr, 0.0f, &subClip);
+                    if (shapeHint != nullptr) {
+                        const float nameW =
+                            ImGui::GetFont()->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, brush.name.c_str()).x;
+                        const float hintFontSz = fontSz * 0.92f;
+                        drawList->AddText(ImGui::GetFont(), hintFontSz,
+                                          {opX + symW + nameW, scy - hintFontSz * 0.5f},
+                                          ImGui::GetColorU32(pal.textMuted), shapeHint, nullptr, 0.0f, &subClip);
+                    }
+
+                    if (warning != CsgBrushWarning::None) {
+                        const ImVec2 wCenter{subMax.x - 13.0f, scy};
+                        const ImU32 warnCol = (warning == CsgBrushWarning::MissingTarget)
+                                                  ? IM_COL32(244, 96, 86, 255)
+                                                  : IM_COL32(246, 182, 66, 255);
+                        drawList->AddCircleFilled(wCenter, 7.0f, IM_COL32(28, 22, 18, 220), 14);
+                        drawList->AddCircle(wCenter, 7.0f, warnCol, 14, 1.3f);
+                        drawList->AddText(ImGui::GetFont(), fontSz * 0.9f, {wCenter.x - 2.2f, wCenter.y - fontSz * 0.45f},
+                                          warnCol, "!");
+                        if (subHovered) {
+                            const char* warnTip =
+                                (warning == CsgBrushWarning::MissingTarget)
+                                    ? TR("Reference wall was deleted; cut is inactive.",
+                                         "La pared de referencia fue eliminada; recorte inactivo.")
+                                    : TR("Cut is ordered above its target wall in Hierarchy; cut is inactive.",
+                                         "El recorte está por encima de su pared en la jerarquía; recorte inactivo.");
+                            ImGui::SetTooltip("%s", warnTip);
+                        }
+                    } else if (subHovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                        ImGui::SetTooltip("%s\n%s", brush.name.c_str(),
+                                          TR("Drag to reorder CSG operation. Double-click to frame.",
+                                             "Arrastra para reordenar operación CSG. Doble clic para enfocar."));
+                    }
+
+                    ImGui::SetCursorScreenPos({subMin.x, subMax.y});
+                    ImGui::Dummy({0.0f, 1.0f});
+                    ImGui::PopID();
+                }
+            }
+
             if (hasChildren && isOpen) {
                 draw(object.id, depth + 1);
             }
@@ -444,6 +659,19 @@ void Editor::DrawHierarchyPanel(bool* pOpen) {
     }
     if (reparent) {
         ReparentObject(reparent, newParent);
+    }
+    if (csgReorderGroupId != 0 && csgReorderFrom >= 0 && csgReorderTo >= 0 && csgReorderFrom != csgReorderTo) {
+        if (GameObject* grpObj = scene.Find(csgReorderGroupId); grpObj && grpObj->csgGroup) {
+            const int count = static_cast<int>(grpObj->csgGroup->operations.size());
+            if (csgReorderFrom < count && csgReorderTo < count && BeginCsgGroupEditLease(csgReorderGroupId)) {
+                const CsgGroupComponent before = *grpObj->csgGroup;
+                CsgGroupComponent after = before;
+                CsgBrush moved = std::move(after.operations[static_cast<std::size_t>(csgReorderFrom)]);
+                after.operations.erase(after.operations.begin() + csgReorderFrom);
+                after.operations.insert(after.operations.begin() + csgReorderTo, std::move(moved));
+                CommitCsgGroupChange(csgReorderGroupId, before, after, "Reorder CSG Operation", true);
+            }
+        }
     }
     ImGui::End();
 }

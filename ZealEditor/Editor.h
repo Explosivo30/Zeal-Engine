@@ -31,6 +31,7 @@
 #include "../EngineRuntimeZeal/SaveSystem.h"
 #include "../EngineRuntimeZeal/UISystem.h"
 #include "../EngineRuntimeZeal/NavMeshWorld.h"
+#include "../EngineRuntimeZeal/Csg.h"
 
 #include <chrono>
 #include <optional>
@@ -44,6 +45,22 @@ struct GLFWwindow;
 #include <imgui.h>
 #include <ImGuizmo.h>
 
+
+enum class CsgToolMode { None = 0, Wall = 1, Cut = 2, Ramp = 3, Stairs = 4 };
+enum class CsgSelectionMode { Piece = 0, Face = 1, Group = 2 };
+
+struct CsgEditorState {
+    bool enabled = false;
+    CsgToolMode tool = CsgToolMode::None;
+    CsgSelectionMode selectionMode = CsgSelectionMode::Piece;
+    uint32_t activeGroupId = 0;
+    uint64_t selectedBrushId = 0;
+    int selectedFaceIndex = -1;
+    bool autoRebuild = true;
+    uint32_t activeLeaseGroupId = 0;
+    bool leasePending = false;
+    std::string leaseDeniedNotice;
+};
 
 class AnimationPanel;
 class Editor {
@@ -153,6 +170,35 @@ public:
     Scene scene;
     EditorCamera camera;
     std::vector<std::string> messages;
+
+    // CSG Editing & Collab Lease Contract
+    CsgEditorState csgState;
+    std::unordered_map<uint32_t, CsgBuildResult> csgBuilds;
+    uint32_t CreateNewCsgGroup();
+    uint32_t EnsureActiveCsgGroup();
+    bool BeginCsgGroupEditLease(uint32_t groupId);
+    void EndCsgGroupEditLease(uint32_t groupId = 0);
+    bool IsCsgGroupLockedByOther(uint32_t groupId) const;
+    std::string CsgGroupLockOwnerName(uint32_t groupId) const;
+    bool CommitCsgGroupChange(uint32_t groupId,
+                              const CsgGroupComponent& beforeGroup,
+                              const CsgGroupComponent& afterGroup,
+                              const std::string& label,
+                              bool releaseLeaseAfter = true);
+    void RebuildCsgGroup(uint32_t groupId);
+    void ScheduleCsgRebuild(uint32_t groupId);
+    const CsgBuildResult* GetCsgBuild(uint32_t groupId) const;
+    void SendSceneSettingsToCollab();
+    void SendMaterialDeltaToCollab(const std::string& materialKey, const MaterialAsset& material);
+
+    struct CollabAssetWarning {
+        uint32_t objectId = 0;
+        std::string objectName;
+        std::string assetKey;
+        std::string kind;
+    };
+    std::vector<CollabAssetWarning> collabAssetWarnings;
+    void RefreshCollabAssetWarnings();
 private:
     enum class SceneChangeChoice { Save, Discard, Cancel };
     bool ResolveSceneChange(SceneChangeChoice choice);
@@ -342,7 +388,24 @@ private:
     void SendObjectToCollab(uint32_t objectId);
     void SendDeleteToCollab(uint32_t objectId);
     void SendSceneSnapshotToCollab();
+    void SaveCollabPreferences();
     void PreserveLockedObjectsAndSyncDiff(const Scene& previous);
+    std::unordered_map<uint32_t, double> pendingCsgRebuilds;
+    uint64_t nextCsgRequestId = 1;
+    void PumpScheduledCsgRebuilds(double nowSeconds);
+    void RebuildAllCsgBuilds();
+    bool TryUndoCsgCommand();
+    bool TryRedoCsgCommand();
+    void DrawCsgInspectorCard(GameObject* object, std::string& beforeObjectJson, bool& transformSent);
+    void CancelCsgViewportGestures();
+    void DrawCsgViewportToolbar(const glm::vec2& sceneOrigin, const glm::vec2& sceneSize,
+                                bool viewportFocused, bool windowHovered, bool navigating, bool& hudHovered);
+    bool DrawCsgPieceGizmo(GameObject* object, const glm::vec2& sceneOrigin, const glm::vec2& sceneSize,
+                           bool selectedIsUI, bool navigating, bool dollyEditingWaypoint, bool colliderDragging);
+    bool ShouldSuppressMainGizmoForCsg(const GameObject* object) const;
+    void DrawCsgViewportTools(const glm::vec2& sceneOrigin, const glm::vec2& sceneSize,
+                              bool hovered, bool hudHovered, bool navigating, bool& custom3DHandleCaptured);
+    bool TryPickCsgInViewport(uint32_t picked, const glm::vec2& sceneOrigin, const glm::vec2& sceneSize);
     void CollabPopUp();
     void PrepareResources();
     bool LoadingFrame();

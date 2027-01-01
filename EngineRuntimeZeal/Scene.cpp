@@ -771,6 +771,73 @@ Json Encode(const GameObject& o)
     EncodeNavMeshComponents(o, data);
     EncodePrefabData(o, data);
 
+    if (o.csgGroup)
+    {
+        const CsgGroupComponent& cg = *o.csgGroup;
+        Json opsArr = Json::array();
+        for (const CsgBrush& b : cg.operations)
+        {
+            const char* opStr = "add";
+            if (b.op == CsgOperation::Subtract) opStr = "subtract";
+            else if (b.op == CsgOperation::Intersect) opStr = "intersect";
+
+            const char* shapeStr = "box";
+            if (b.shape == CsgShape::Wedge) shapeStr = "wedge";
+            else if (b.shape == CsgShape::Stairs) shapeStr = "stairs";
+            else if (b.shape == CsgShape::Prism) shapeStr = "prism";
+
+            const char* depthStr = (b.depthMode == CsgCutDepthMode::Manual) ? "manual" : "through";
+
+            Json faceMatsArr = Json::array();
+            if (!b.faceMaterials.empty())
+            {
+                std::vector<int> faceKeys;
+                faceKeys.reserve(b.faceMaterials.size());
+                for (const std::pair<const int, CsgFaceMaterial>& kv : b.faceMaterials)
+                {
+                    faceKeys.push_back(kv.first);
+                }
+                std::sort(faceKeys.begin(), faceKeys.end());
+                for (int faceIdx : faceKeys)
+                {
+                    const CsgFaceMaterial& fm = b.faceMaterials.at(faceIdx);
+                    faceMatsArr.push_back({
+                        { "face", faceIdx },
+                        { "material", fm.material },
+                        { "uvScale", Json::array({ fm.uvScale.x, fm.uvScale.y }) },
+                        { "uvOffset", Json::array({ fm.uvOffset.x, fm.uvOffset.y }) },
+                        { "uvRotationDeg", fm.uvRotationDeg }
+                    });
+                }
+            }
+
+            opsArr.push_back({
+                { "brushId", b.brushId },
+                { "name", b.name },
+                { "op", opStr },
+                { "shape", shapeStr },
+                { "localTransform", {
+                    { "position", Vec(b.localTransform.position) },
+                    { "rotation", Vec(b.localTransform.rotation) },
+                    { "scale", Vec(b.localTransform.scale) }
+                }},
+                { "size", Vec(b.size) },
+                { "depthMode", depthStr },
+                { "manualDepth", b.manualDepth },
+                { "targetBrushId", b.targetBrushId },
+                { "targetFaceIndex", b.targetFaceIndex },
+                { "stairSteps", b.stairSteps },
+                { "defaultMaterial", b.defaultMaterial },
+                { "faceMaterials", std::move(faceMatsArr) }
+            });
+        }
+        data["csgGroup"] = {
+            { "version", cg.version },
+            { "nextLocalBrushId", cg.nextLocalBrushId },
+            { "operations", std::move(opsArr) }
+        };
+    }
+
     return data;
 }
 
@@ -1523,6 +1590,111 @@ GameObject Decode(const Json& j)
     DecodeUIComponents(j, o);
     DecodeNavMeshComponents(j, o);
     DecodePrefabData(j, o);
+
+    if (j.contains("csgGroup") && j.at("csgGroup").is_object())
+    {
+        const Json& d = j.at("csgGroup");
+        CsgGroupComponent cg;
+        cg.version = d.value("version", static_cast<uint64_t>(1));
+        cg.nextLocalBrushId = std::max<uint64_t>(1, d.value("nextLocalBrushId", static_cast<uint64_t>(1)));
+        if (d.contains("operations") && d.at("operations").is_array())
+        {
+            for (const Json& bj : d.at("operations"))
+            {
+                CsgBrush b;
+                b.brushId = bj.value("brushId", static_cast<uint64_t>(0));
+                b.name = bj.value("name", std::string("Wall"));
+
+                const std::string opStr = bj.value("op", std::string("add"));
+                if (opStr == "subtract") b.op = CsgOperation::Subtract;
+                else if (opStr == "intersect") b.op = CsgOperation::Intersect;
+                else b.op = CsgOperation::Add;
+
+                const std::string shapeStr = bj.value("shape", std::string("box"));
+                if (shapeStr == "wedge") b.shape = CsgShape::Wedge;
+                else if (shapeStr == "stairs") b.shape = CsgShape::Stairs;
+                else if (shapeStr == "prism") b.shape = CsgShape::Prism;
+                else b.shape = CsgShape::Box;
+
+                if (bj.contains("localTransform") && bj.at("localTransform").is_object())
+                {
+                    const Json& tj = bj.at("localTransform");
+                    if (tj.contains("position")) b.localTransform.position = ReadVec(tj.at("position"));
+                    if (tj.contains("rotation")) b.localTransform.rotation = ReadVec(tj.at("rotation"));
+                    if (tj.contains("scale")) b.localTransform.scale = ReadVec(tj.at("scale"));
+                }
+
+                if (bj.contains("size"))
+                {
+                    b.size = glm::max(ReadVec(bj.at("size")), glm::vec3(0.02f));
+                }
+
+                const std::string depthStr = bj.value("depthMode", std::string("through"));
+                b.depthMode = (depthStr == "manual") ? CsgCutDepthMode::Manual : CsgCutDepthMode::Through;
+
+                b.manualDepth = Number(bj, "manualDepth", b.manualDepth, 0.01f, 1000.0f);
+                b.targetBrushId = bj.value("targetBrushId", static_cast<uint64_t>(0));
+                b.targetFaceIndex = std::clamp(bj.value("targetFaceIndex", -1), -1, 5);
+                b.stairSteps = std::clamp(bj.value("stairSteps", 8), 2, 64);
+                b.defaultMaterial = bj.value("defaultMaterial", std::string());
+
+                if (bj.contains("faceMaterials") && bj.at("faceMaterials").is_array())
+                {
+                    for (const Json& fmj : bj.at("faceMaterials"))
+                    {
+                        if (!fmj.is_object())
+                            continue;
+                        const int faceIdx = fmj.value("face", -1);
+                        if (faceIdx < 0)
+                            continue;
+
+                        CsgFaceMaterial fm;
+                        fm.material = fmj.value("material", std::string());
+                        if (fmj.contains("uvScale") && fmj.at("uvScale").is_array() && fmj.at("uvScale").size() == 2)
+                        {
+                            const float sx = fmj.at("uvScale").at(0).get<float>();
+                            const float sy = fmj.at("uvScale").at(1).get<float>();
+                            if (std::isfinite(sx) && std::isfinite(sy))
+                            {
+                                fm.uvScale = glm::vec2(sx, sy);
+                            }
+                        }
+                        if (fmj.contains("uvOffset") && fmj.at("uvOffset").is_array() && fmj.at("uvOffset").size() == 2)
+                        {
+                            const float ox = fmj.at("uvOffset").at(0).get<float>();
+                            const float oy = fmj.at("uvOffset").at(1).get<float>();
+                            if (std::isfinite(ox) && std::isfinite(oy))
+                            {
+                                fm.uvOffset = glm::vec2(ox, oy);
+                            }
+                        }
+                        const float rot = fmj.value("uvRotationDeg", 0.0f);
+                        if (std::isfinite(rot))
+                        {
+                            fm.uvRotationDeg = rot;
+                        }
+                        b.faceMaterials[faceIdx] = std::move(fm);
+                    }
+                }
+
+                if (b.brushId == 0)
+                {
+                    b.brushId = cg.AllocateBrushId(0);
+                }
+                else
+                {
+                    const uint64_t localPart = b.brushId & 0xFFFFFFFFull;
+                    if ((b.brushId >> 32) == 0 && localPart >= cg.nextLocalBrushId)
+                    {
+                        cg.nextLocalBrushId = localPart + 1;
+                    }
+                }
+
+                cg.operations.push_back(std::move(b));
+            }
+        }
+        o.csgGroup = std::move(cg);
+    }
 
     return o;
 }

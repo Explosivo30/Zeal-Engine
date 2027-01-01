@@ -4,6 +4,7 @@
 
 #include "PlayerApp.h"
 
+#include "../EngineRuntimeZeal/Csg.h"
 #include "../EngineRuntimeZeal/Debug.h"
 #include "../EngineRuntimeZeal/EngineAPI.h"
 #include "../EngineRuntimeZeal/Platform.h"
@@ -354,6 +355,10 @@ void PlayerApp::SetupActiveScene() {
     uiSystem.Clear();
     GameUI::Bind(&uiSystem, &scene);
 
+    if (assets) {
+        RebuildSceneCsgMeshes(scene, *assets);
+    }
+
     navMeshWorld.Clear();
     for (const GameObject& obj : scene.objects) {
         if (!obj.navMeshSurface || !obj.navMeshSurface->enabled || !scene.IsVisible(obj.id)) continue;
@@ -436,7 +441,7 @@ void PlayerApp::SetupActiveScene() {
         camera.speed = chosen->camera->moveSpeed;
 
         if (chosen->player && chosen->player->enabled) {
-            playerController = std::make_unique<PlayerController>(scene, assets->Root(), chosen->id);
+            playerController = std::make_unique<PlayerController>(scene, assets->Root(), chosen->id, nullptr, assets.get());
             camera.position = playerController->Eye();
             camera.nearPlane = ZealConstants::Player::FallbackNearPlane;
             if (!options.smokeTest) {

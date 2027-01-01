@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <atomic>
+class AssetManager;
 struct PhysicsBuildProgress {
     std::atomic_bool cancel{false};
     std::atomic_size_t completed{0},total{0};
@@ -16,7 +17,8 @@ struct PlayerInput {
 class PlayerController {
 public:
     PlayerController(const Scene& scene,const std::filesystem::path& assetRoot,uint32_t owner,
-                     const std::shared_ptr<PhysicsBuildProgress>& progress={});
+                     const std::shared_ptr<PhysicsBuildProgress>& progress={},
+                     AssetManager* assetManager=nullptr);
     ~PlayerController();
     PlayerController(const PlayerController&)=delete;
     PlayerController& operator=(const PlayerController&)=delete;

@@ -230,6 +230,7 @@ set(ZEAL_RUNTIME_SOURCES
     EngineRuntimeZeal/Component.cpp
     EngineRuntimeZeal/ComponentReflection.cpp
     EngineRuntimeZeal/CrashHandler.cpp
+    EngineRuntimeZeal/Csg.cpp
     EngineRuntimeZeal/Debug.cpp
     EngineRuntimeZeal/Cloth.cpp
     EngineRuntimeZeal/VirtualCamera.cpp
@@ -528,6 +529,7 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/ComponentInspectorDrawer.cpp
     ZealEditor/EditCommand.cpp
     ZealEditor/Editor.cpp
+    ZealEditor/EditorCsg.cpp
     ZealEditor/EditorSelection.cpp
     ZealEditor/GamePackager.cpp
     ZealEditor/Panels/AnimationPanel.cpp
@@ -537,6 +539,8 @@ set(ZEAL_EDITOR_SOURCES
     ZealEditor/Panels/AnimationPreview.cpp
     ZealEditor/Panels/BuildGameDialog.cpp
     ZealEditor/Panels/ConsolePanel.cpp
+    ZealEditor/Panels/CsgInspector.cpp
+    ZealEditor/Panels/CsgViewportTools.cpp
     ZealEditor/Panels/HierarchyPanel.cpp
     ZealEditor/Panels/HistoryPanel.cpp
     ZealEditor/Panels/ImpostorInspector.cpp
@@ -777,6 +781,7 @@ set(ZEAL_TESTS_SOURCES
     ZealTests/RenderV2Tests.cpp
     ZealTests/PlayerBuildTests.cpp
     ZealTests/SurvivalTests.cpp
+    ZealTests/CsgTests.cpp
     ZealEditor/ActionRegistry.cpp
     ZealEditor/AssetOperations.cpp
     ZealEditor/CollabClient.cpp

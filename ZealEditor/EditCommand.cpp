@@ -626,6 +626,27 @@ void SceneDiffCommand::Undo(Scene& scene) {
     }
 }
 
+ModifyCsgGroupCommand::ModifyCsgGroupCommand(uint32_t groupId,
+                                             CsgGroupComponent beforeGroup,
+                                             CsgGroupComponent afterGroup,
+                                             std::string commandName)
+    : groupObjectId(groupId),
+      before(std::move(beforeGroup)),
+      after(std::move(afterGroup)),
+      label(std::move(commandName)) {}
+
+void ModifyCsgGroupCommand::Execute(Scene& scene) {
+    if (GameObject* object = scene.Find(groupObjectId)) {
+        object->csgGroup = after;
+    }
+}
+
+void ModifyCsgGroupCommand::Undo(Scene& scene) {
+    if (GameObject* object = scene.Find(groupObjectId)) {
+        object->csgGroup = before;
+    }
+}
+
 CommandHistory::CommandHistory(std::size_t maxDepth)
     : limit(maxDepth > 0 ? maxDepth : kDefaultMaxDepth) {}
 
@@ -691,6 +712,69 @@ void CommandHistory::Clear() {
     undoStack.clear();
     redoStack.clear();
     mergeBlocked = false;
+}
+
+std::unique_ptr<IEditCommand> CommandHistory::PopUndo() {
+    if (undoStack.empty()) {
+        return nullptr;
+    }
+    std::unique_ptr<IEditCommand> cmd = std::move(undoStack.back());
+    undoStack.pop_back();
+    mergeBlocked = true;
+    return cmd;
+}
+
+std::unique_ptr<IEditCommand> CommandHistory::PopRedo() {
+    if (redoStack.empty()) {
+        return nullptr;
+    }
+    std::unique_ptr<IEditCommand> cmd = std::move(redoStack.back());
+    redoStack.pop_back();
+    mergeBlocked = true;
+    return cmd;
+}
+
+void CommandHistory::PushRedo(std::unique_ptr<IEditCommand> command) {
+    if (!command) {
+        return;
+    }
+    redoStack.push_back(std::move(command));
+    mergeBlocked = true;
+}
+
+void CommandHistory::PushUndoDirect(std::unique_ptr<IEditCommand> command) {
+    if (!command) {
+        return;
+    }
+    undoStack.push_back(std::move(command));
+    TrimToLimit();
+    mergeBlocked = true;
+}
+
+void CommandHistory::RebaseCsgUndoVersion(uint32_t groupId, uint64_t expectedOldVersion, uint64_t newVersion) {
+    for (auto it = undoStack.rbegin(); it != undoStack.rend(); ++it) {
+        if (auto* csg = dynamic_cast<ModifyCsgGroupCommand*>(it->get())) {
+            if (csg->GroupId() == groupId) {
+                if (csg->AfterGroup().version == expectedOldVersion) {
+                    csg->SetAfterVersion(newVersion);
+                }
+                break;
+            }
+        }
+    }
+}
+
+void CommandHistory::RebaseCsgRedoVersion(uint32_t groupId, uint64_t expectedOldVersion, uint64_t newVersion) {
+    for (auto it = redoStack.rbegin(); it != redoStack.rend(); ++it) {
+        if (auto* csg = dynamic_cast<ModifyCsgGroupCommand*>(it->get())) {
+            if (csg->GroupId() == groupId) {
+                if (csg->BeforeGroup().version == expectedOldVersion) {
+                    csg->SetBeforeVersion(newVersion);
+                }
+                break;
+            }
+        }
+    }
 }
 
 uint64_t CommandHistory::MakeMergeKey(uint32_t objectId, uint32_t fieldTag) {

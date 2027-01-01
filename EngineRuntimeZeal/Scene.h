@@ -18,6 +18,7 @@
 #include "PrefabData.h"
 #include "NavMeshComponents.h"
 #include "CameraRigComponents.h"
+#include "Csg.h"
 #include <map>
 
 
@@ -331,6 +332,7 @@ struct GameObject {
     std::optional<NavMeshSurfaceComponent> navMeshSurface;
     std::optional<NavMeshAgentComponent> navMeshAgent;
     std::optional<PrefabInstanceData> prefab;
+    std::optional<CsgGroupComponent> csgGroup;
 };
 
 struct SceneFog {

@@ -242,6 +242,31 @@ private:
     std::vector<uint32_t> afterSelection;
 };
 
+// Undoable CSG group mutation with version tracking for safe per-group Undo/Redo in Collab
+class ModifyCsgGroupCommand final : public IEditCommand {
+public:
+    ModifyCsgGroupCommand(uint32_t groupId,
+                          CsgGroupComponent beforeGroup,
+                          CsgGroupComponent afterGroup,
+                          std::string commandName);
+
+    std::string Name() const override { return label; }
+    void Execute(Scene& scene) override;
+    void Undo(Scene& scene) override;
+
+    uint32_t GroupId() const { return groupObjectId; }
+    const CsgGroupComponent& BeforeGroup() const { return before; }
+    const CsgGroupComponent& AfterGroup() const { return after; }
+    void SetBeforeVersion(uint64_t version) { before.version = version; }
+    void SetAfterVersion(uint64_t version) { after.version = version; }
+
+private:
+    uint32_t groupObjectId = 0;
+    CsgGroupComponent before;
+    CsgGroupComponent after;
+    std::string label;
+};
+
 // Manages the named Undo / Redo command stacks with merge-chain control
 class CommandHistory {
 public:
@@ -263,6 +288,17 @@ public:
     std::string RedoName() const { return redoStack.empty() ? std::string() : redoStack.back()->Name(); }
     const std::vector<std::unique_ptr<IEditCommand>>& UndoStack() const { return undoStack; }
     const std::vector<std::unique_ptr<IEditCommand>>& RedoStack() const { return redoStack; }
+
+    IEditCommand* PeekUndo() { return undoStack.empty() ? nullptr : undoStack.back().get(); }
+    const IEditCommand* PeekUndo() const { return undoStack.empty() ? nullptr : undoStack.back().get(); }
+    IEditCommand* PeekRedo() { return redoStack.empty() ? nullptr : redoStack.back().get(); }
+    const IEditCommand* PeekRedo() const { return redoStack.empty() ? nullptr : redoStack.back().get(); }
+    std::unique_ptr<IEditCommand> PopUndo();
+    std::unique_ptr<IEditCommand> PopRedo();
+    void PushRedo(std::unique_ptr<IEditCommand> command);
+    void PushUndoDirect(std::unique_ptr<IEditCommand> command);
+    void RebaseCsgUndoVersion(uint32_t groupId, uint64_t expectedOldVersion, uint64_t newVersion);
+    void RebaseCsgRedoVersion(uint32_t groupId, uint64_t expectedOldVersion, uint64_t newVersion);
 
     // Helper to build a stable non-zero merge key from an object id and field tag
     static uint64_t MakeMergeKey(uint32_t objectId, uint32_t fieldTag);

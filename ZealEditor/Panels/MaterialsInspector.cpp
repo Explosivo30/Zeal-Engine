@@ -27,12 +27,14 @@ bool IsGltfPath(const std::filesystem::path& path) {
 
 class ModifyMaterialAssetCommand final : public IEditCommand {
 public:
-    ModifyMaterialAssetCommand(AssetManager* assetMgr,
+    ModifyMaterialAssetCommand(Editor* editorPtr,
+                               AssetManager* assetMgr,
                                std::string key,
                                MaterialAsset beforeMat,
                                MaterialAsset afterMat,
                                std::string actionLabel = "Edit Material")
-        : assets(assetMgr),
+        : editor(editorPtr),
+          assets(assetMgr),
           matKey(std::move(key)),
           before(std::move(beforeMat)),
           after(std::move(afterMat)),
@@ -48,10 +50,14 @@ private:
         try {
             mat.Save(assets->Path(matKey));
             assets->ReloadMaterial(matKey);
+            if (editor) {
+                editor->SendMaterialDeltaToCollab(matKey, mat);
+            }
         } catch (...) {
         }
     }
 
+    Editor* editor = nullptr;
     AssetManager* assets = nullptr;
     std::string matKey;
     MaterialAsset before;
@@ -160,7 +166,7 @@ void DrawMaterialAssetProperties(Editor& editor,
             if (s_matUndo.active && s_matUndo.matKey == matKey) {
                 if (!editor.IsPlaying()) {
                     editor.PushExecutedCommand(std::make_unique<ModifyMaterialAssetCommand>(
-                        &assets, matKey, s_matUndo.beforeState, edited, "Edit Material " + edited.name));
+                        &editor, &assets, matKey, s_matUndo.beforeState, edited, "Edit Material " + edited.name));
                     editor.History().BreakMergeChain();
                 }
                 s_matUndo.active = false;
@@ -281,9 +287,10 @@ void DrawMaterialAssetProperties(Editor& editor,
         try {
             edited.Save(assets.Path(matKey));
             assets.ReloadMaterial(matKey);
+            editor.SendMaterialDeltaToCollab(matKey, edited);
             if (discreteChanged && !editor.IsPlaying()) {
                 editor.PushExecutedCommand(std::make_unique<ModifyMaterialAssetCommand>(
-                    &assets, matKey, beforeFrame, edited, "Edit Material " + edited.name));
+                    &editor, &assets, matKey, beforeFrame, edited, "Edit Material " + edited.name));
                 editor.History().BreakMergeChain();
             }
         } catch (const std::exception& e) {

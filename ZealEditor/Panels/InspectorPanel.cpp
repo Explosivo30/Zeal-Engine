@@ -503,6 +503,8 @@ void Editor::DrawInspectorPanel(bool* pOpen) {
         }
     }
 
+    DrawCsgInspectorCard(object, beforeObjectJson, transformSent);
+
     if (object->light) LightInspector(*object);
     if (object->camera) CameraInspector(*object);
 

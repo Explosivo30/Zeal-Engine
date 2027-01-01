@@ -44,6 +44,25 @@ struct EditorPreferences {
     bool consoleCollapse = false;
     bool assetListView = false;
     std::vector<std::string> recentScenes;
+
+    // Collaboration preferences (TURN credential/password is intentionally NEVER persisted)
+    std::string collabUserName;
+    std::string collabHostIp = "127.0.0.1";
+    int collabPort = ZealConstants::Collaboration::DefaultCollabPort;
+    int collabMode = 0; // 0 = IP / LAN, 1 = Session Code
+    std::string collabSignalingHost;
+    int collabSignalingPort = ZealConstants::Editor::CollabPeerSettings::DefaultSignalingPort;
+    std::string collabSignalingPath = "/";
+    bool collabSignalingSecure = true;
+    std::string collabStunUrl;
+    std::string collabTurnUrls;
+    std::string collabTurnUser;
+    bool collabRelayOnly = false;
+    bool collabShowPointers = true;
+    bool collabShowCameras = true;
+    bool collabShowNames = true;
+    bool collabUsePeerColors = true;
+
     bool loaded = false;
 
     void RecordRecentScene(const std::string& pathUtf8) {
@@ -131,6 +150,26 @@ struct EditorPreferences {
                     }
                 }
             }
+
+            collabUserName = data.value("collabUserName", std::string());
+            collabHostIp = data.value("collabHostIp", std::string("127.0.0.1"));
+            collabPort = std::clamp(data.value("collabPort", ZealConstants::Collaboration::DefaultCollabPort),
+                                    1, ZealConstants::Collaboration::MaxPort);
+            collabMode = std::clamp(data.value("collabMode", 0), 0, 1);
+            collabSignalingHost = data.value("collabSignalingHost", std::string());
+            collabSignalingPort = std::clamp(
+                data.value("collabSignalingPort", ZealConstants::Editor::CollabPeerSettings::DefaultSignalingPort),
+                1, ZealConstants::Collaboration::MaxPort);
+            collabSignalingPath = data.value("collabSignalingPath", std::string("/"));
+            collabSignalingSecure = data.value("collabSignalingSecure", true);
+            collabStunUrl = data.value("collabStunUrl", std::string());
+            collabTurnUrls = data.value("collabTurnUrls", std::string());
+            collabTurnUser = data.value("collabTurnUser", std::string());
+            collabRelayOnly = data.value("collabRelayOnly", false);
+            collabShowPointers = data.value("collabShowPointers", true);
+            collabShowCameras = data.value("collabShowCameras", true);
+            collabShowNames = data.value("collabShowNames", true);
+            collabUsePeerColors = data.value("collabUsePeerColors", true);
         } catch (...) {
             // Fall back silently to defaults if the preferences file is corrupt or unreadable.
         }
@@ -155,7 +194,23 @@ struct EditorPreferences {
                 {"consoleClearOnPlay", consoleClearOnPlay},
                 {"consoleCollapse", consoleCollapse},
                 {"assetListView", assetListView},
-                {"recentScenes", recentScenes}
+                {"recentScenes", recentScenes},
+                {"collabUserName", collabUserName},
+                {"collabHostIp", collabHostIp},
+                {"collabPort", collabPort},
+                {"collabMode", collabMode},
+                {"collabSignalingHost", collabSignalingHost},
+                {"collabSignalingPort", collabSignalingPort},
+                {"collabSignalingPath", collabSignalingPath},
+                {"collabSignalingSecure", collabSignalingSecure},
+                {"collabStunUrl", collabStunUrl},
+                {"collabTurnUrls", collabTurnUrls},
+                {"collabTurnUser", collabTurnUser},
+                {"collabRelayOnly", collabRelayOnly},
+                {"collabShowPointers", collabShowPointers},
+                {"collabShowCameras", collabShowCameras},
+                {"collabShowNames", collabShowNames},
+                {"collabUsePeerColors", collabUsePeerColors}
             };
             Zeal::Platform::WriteFileAtomic(Zeal::Platform::PreferencesFilePath(), data.dump(2) + "\n");
             return true;

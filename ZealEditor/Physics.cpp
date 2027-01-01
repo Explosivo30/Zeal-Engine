@@ -135,7 +135,8 @@ struct PlayerController::State {
 };
 
 PlayerController::PlayerController(const Scene& scene,const std::filesystem::path& assetRoot,uint32_t owner,
-                                   const std::shared_ptr<PhysicsBuildProgress>& progress) {
+                                   const std::shared_ptr<PhysicsBuildProgress>& progress,
+                                   AssetManager* assetManager) {
     EnsureJolt();state=std::make_unique<State>();
     const auto* player=scene.Find(owner);
     if(!player||!player->player||!player->player->enabled)throw std::runtime_error("FPS player not found.");
@@ -155,22 +156,70 @@ PlayerController::PlayerController(const Scene& scene,const std::filesystem::pat
         if(object.id==owner||!object.collider||!object.collider->enabled||!scene.IsVisible(object.id))continue;
         const auto& collider=*object.collider;const auto matrix=scene.WorldMatrix(object.id);
         glm::vec3 minimum(-.5f),maximum(.5f);
+        const MeshAsset* meshAsset=nullptr;
         const std::vector<Vertex>* mesh=nullptr;
-        if(!object.mesh.empty()&&object.mesh!="builtin:cube"&&(collider.useMeshBounds||collider.type==ColliderType::Mesh)){
-            mesh=&vertices(object.mesh);minimum=glm::vec3(std::numeric_limits<float>::max());maximum=-minimum;
-            for(const auto& vertex:*mesh){minimum=glm::min(minimum,vertex.position);maximum=glm::max(maximum,vertex.position);}
+        if(!object.mesh.empty()&&(collider.useMeshBounds||collider.type==ColliderType::Mesh)){
+            if(assetManager!=nullptr){
+                meshAsset=assetManager->GetMeshAsset(object.mesh);
+            }
+            if(meshAsset!=nullptr&&!meshAsset->vertices.empty()){
+                minimum=glm::vec3(std::numeric_limits<float>::max());maximum=-minimum;
+                for(const auto& vertex:meshAsset->vertices){minimum=glm::min(minimum,vertex.position);maximum=glm::max(maximum,vertex.position);}
+            }else if(object.mesh!="builtin:cube"){
+                if(object.mesh.rfind("runtime:",0)==0||object.mesh.rfind("builtin:",0)==0){
+                    if(collider.type==ColliderType::Mesh){
+                        if(progress)++progress->completed;
+                        continue;
+                    }
+                }else{
+                    mesh=&vertices(object.mesh);minimum=glm::vec3(std::numeric_limits<float>::max());maximum=-minimum;
+                    for(const auto& vertex:*mesh){minimum=glm::min(minimum,vertex.position);maximum=glm::max(maximum,vertex.position);}
+                }
+            }
         }
         if(!collider.useMeshBounds){minimum=collider.center-collider.size*.5f;maximum=collider.center+collider.size*.5f;}
         else{minimum+=collider.center;maximum+=collider.center;}
         const glm::vec3 center=glm::vec3(matrix*glm::vec4((minimum+maximum)*.5f,1));
         JPH::RefConst<JPH::Shape> shape;
-        if(collider.type==ColliderType::Mesh&&mesh){
-            JPH::TriangleList triangles;triangles.reserve(mesh->size()/3);
-            for(size_t i=0;i<mesh->size();i+=3){
-                const auto a=glm::vec3(matrix*glm::vec4((*mesh)[i].position+collider.center,1))-center;
-                const auto b=glm::vec3(matrix*glm::vec4((*mesh)[i+1].position+collider.center,1))-center;
-                const auto c=glm::vec3(matrix*glm::vec4((*mesh)[i+2].position+collider.center,1))-center;
-                triangles.emplace_back(J(a),J(b),J(c));
+        if(collider.type==ColliderType::Mesh&&(meshAsset!=nullptr||mesh!=nullptr)){
+            JPH::TriangleList triangles;
+            if(meshAsset!=nullptr){
+                if(!meshAsset->indices.empty()){
+                    triangles.reserve(meshAsset->indices.size()/3);
+                    for(size_t i=0;i+2<meshAsset->indices.size();i+=3){
+                        const std::uint32_t i0=meshAsset->indices[i];
+                        const std::uint32_t i1=meshAsset->indices[i+1];
+                        const std::uint32_t i2=meshAsset->indices[i+2];
+                        if(i0>=meshAsset->vertices.size()||i1>=meshAsset->vertices.size()||i2>=meshAsset->vertices.size())continue;
+                        const auto a=glm::vec3(matrix*glm::vec4(meshAsset->vertices[i0].position+collider.center,1))-center;
+                        const auto b=glm::vec3(matrix*glm::vec4(meshAsset->vertices[i1].position+collider.center,1))-center;
+                        const auto c=glm::vec3(matrix*glm::vec4(meshAsset->vertices[i2].position+collider.center,1))-center;
+                        if(glm::length(glm::cross(b-a,c-a))<=1e-8f)continue;
+                        triangles.emplace_back(J(a),J(b),J(c));
+                    }
+                }else{
+                    triangles.reserve(meshAsset->vertices.size()/3);
+                    for(size_t i=0;i+2<meshAsset->vertices.size();i+=3){
+                        const auto a=glm::vec3(matrix*glm::vec4(meshAsset->vertices[i].position+collider.center,1))-center;
+                        const auto b=glm::vec3(matrix*glm::vec4(meshAsset->vertices[i+1].position+collider.center,1))-center;
+                        const auto c=glm::vec3(matrix*glm::vec4(meshAsset->vertices[i+2].position+collider.center,1))-center;
+                        if(glm::length(glm::cross(b-a,c-a))<=1e-8f)continue;
+                        triangles.emplace_back(J(a),J(b),J(c));
+                    }
+                }
+            }else{
+                triangles.reserve(mesh->size()/3);
+                for(size_t i=0;i+2<mesh->size();i+=3){
+                    const auto a=glm::vec3(matrix*glm::vec4((*mesh)[i].position+collider.center,1))-center;
+                    const auto b=glm::vec3(matrix*glm::vec4((*mesh)[i+1].position+collider.center,1))-center;
+                    const auto c=glm::vec3(matrix*glm::vec4((*mesh)[i+2].position+collider.center,1))-center;
+                    if(glm::length(glm::cross(b-a,c-a))<=1e-8f)continue;
+                    triangles.emplace_back(J(a),J(b),J(c));
+                }
+            }
+            if(triangles.empty()){
+                if(progress)++progress->completed;
+                continue;
             }
             JPH::MeshShapeSettings settings(triangles);shape=Shape(settings.Create());
         }else{

@@ -16,8 +16,10 @@
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <chrono>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <stdexcept>
@@ -253,8 +255,43 @@ Editor::Editor(AssetManager& a, Renderer& r, const std::filesystem::path& engine
     }
     camera.LookAt(glm::vec3(0, 1, 0));
     RestoreSceneView();
+    RebuildAllCsgBuilds();
     const std::string name = scenePath.stem().string();
     Zeal::Platform::CopyString(sceneName, name);
+
+    // Load persistent Collab preferences (TURN password is never persisted)
+    {
+        const auto& prefs = ZealUI::Preferences();
+        if (!prefs.collabUserName.empty()) {
+            Zeal::Platform::CopyString(collabUserName, prefs.collabUserName);
+        }
+        if (!prefs.collabHostIp.empty()) {
+            Zeal::Platform::CopyString(collabHost, prefs.collabHostIp);
+        }
+        collabPort = std::clamp(prefs.collabPort, 1, ZealConstants::Collaboration::MaxPort);
+        collabMode = std::clamp(prefs.collabMode, 0, 1);
+        if (!prefs.collabSignalingHost.empty()) {
+            Zeal::Platform::CopyString(peerSignalHost, prefs.collabSignalingHost);
+        }
+        peerSettings.signalingPort = std::clamp(prefs.collabSignalingPort, 1, ZealConstants::Collaboration::MaxPort);
+        if (!prefs.collabSignalingPath.empty()) {
+            Zeal::Platform::CopyString(peerSignalPath, prefs.collabSignalingPath);
+        }
+        peerSettings.secure = prefs.collabSignalingSecure;
+        if (!prefs.collabStunUrl.empty()) {
+            Zeal::Platform::CopyString(peerStunUrl, prefs.collabStunUrl);
+        }
+        if (!prefs.collabTurnUrls.empty()) {
+            Zeal::Platform::CopyString(peerTurnUrl, prefs.collabTurnUrls);
+        }
+        if (!prefs.collabTurnUser.empty()) {
+            Zeal::Platform::CopyString(peerTurnUser, prefs.collabTurnUser);
+        }
+        peerSettings.relayOnly = prefs.collabRelayOnly;
+        showCollabPointers = prefs.collabShowPointers;
+        showCollabCameras = prefs.collabShowCameras;
+        showCollabNames = prefs.collabShowNames;
+    }
 
     // Register built-in dockable panels (future menus/windows can be added with one line)
     RegisterPanel(CreateHierarchyPanel());
@@ -541,8 +578,11 @@ bool Editor::HostCollab(std::uint16_t port) {
     const bool ok = collabServer.Start(port, false, displayName);
     const uint32_t activeId = selection.Active();
     if (ok && activeId != 0) {
-        collabServer.SetHostSelectionLock(activeId);
-        lastSentLockId = activeId;
+        const GameObject* activeObj = scene.Find(activeId);
+        if (!activeObj || !activeObj->csgGroup.has_value()) {
+            collabServer.SetHostSelectionLock(activeId);
+            lastSentLockId = activeId;
+        }
     }
     return ok;
 }
@@ -578,8 +618,11 @@ bool Editor::HostCollabByCode() {
 
     const uint32_t activeId = selection.Active();
     if (activeId != 0) {
-        collabServer.SetHostSelectionLock(activeId);
-        lastSentLockId = activeId;
+        const GameObject* activeObj = scene.Find(activeId);
+        if (!activeObj || !activeObj->csgGroup.has_value()) {
+            collabServer.SetHostSelectionLock(activeId);
+            lastSentLockId = activeId;
+        }
     }
     Log("Collab Session Code created: " + peerBridge.Code());
     OpenUrlInBrowser(peerBridge.Url());
@@ -609,6 +652,8 @@ bool Editor::JoinCollabByCode(const std::string& code) {
 }
 
 void Editor::StopCollabSession() {
+    EndCsgGroupEditLease();
+    csgState.leaseDeniedNotice.clear();
     if (peerBridge.IsActive())
         peerBridge.Stop();
     if (collab.IsConnected() || collab.IsConnecting() || collab.IsReconnecting())
@@ -677,7 +722,12 @@ void Editor::SyncCollabSelectionLock() {
         return;
     }
     const uint32_t activeId = selection.Active();
-    const uint32_t desired = (playing || activeId == 0 || IsObjectLockedByOther(activeId)) ? 0u : activeId;
+    uint32_t desired = (playing || activeId == 0 || IsObjectLockedByOther(activeId)) ? 0u : activeId;
+    if (desired != 0) {
+        if (const GameObject* obj = scene.Find(desired); obj && obj->csgGroup.has_value()) {
+            desired = 0u;
+        }
+    }
     if (desired == lastSentLockId)
         return;
     lastSentLockId = desired;
@@ -696,23 +746,81 @@ void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
 
     const glm::vec3 camPos = camera.position;
     const glm::vec3 camFwd = camera.Forward();
+    const glm::vec3 camUp = camera.Up();
+    const float camFov = camera.fov;
+    const float camAspect = sceneSize.x / std::max(1.0f, sceneSize.y);
+    const bool camOrtho = false;
+
     bool hasPtr = false;
     glm::vec3 ptrPos(0.0f);
+    bool hasPtrNormal = false;
+    glm::vec3 ptrNormal(0.0f, 1.0f, 0.0f);
+    uint32_t ptrObjectId = 0;
+    glm::vec3 ptrLocalPos(0.0f);
+    glm::vec3 ptrLocalNormal(0.0f, 1.0f, 0.0f);
 
     if (viewportHovered && !navigating && !ImGuizmo::IsUsing() && sceneSize.x > 1.0f && sceneSize.y > 1.0f) {
         const auto& io = ImGui::GetIO();
         const int px = static_cast<int>((io.MousePos.x - sceneOrigin.x) / sceneSize.x * renderer.Width());
         const int py =
             renderer.Height() - 1 - static_cast<int>((io.MousePos.y - sceneOrigin.y) / sceneSize.y * renderer.Height());
-        if (const auto hit = renderer.SurfacePoint(px, py, camera)) {
-            hasPtr = true;
-            ptrPos = *hit;
-        } else {
-            const glm::vec3 groundPt = PlacementPoint(io.MousePos);
-            if (glm::length(groundPt - camPos) < 120.0f) {
-                hasPtr = true;
-                ptrPos = groundPt;
+
+        ptrObjectId = renderer.Pick(px, py);
+        if (ptrObjectId != 0) {
+            if (const GameObject* hitObj = scene.Find(ptrObjectId); hitObj && hitObj->csgGroup.has_value()) {
+                if (const CsgBuildResult* csgBuild = GetCsgBuild(ptrObjectId)) {
+                    const glm::mat4 invVp = glm::inverse(camera.Projection(camAspect) * camera.View());
+                    const float nx = ((io.MousePos.x - sceneOrigin.x) / std::max(1.0f, sceneSize.x)) * 2.0f - 1.0f;
+                    const float ny = 1.0f - ((io.MousePos.y - sceneOrigin.y) / std::max(1.0f, sceneSize.y)) * 2.0f;
+                    glm::vec4 nearP = invVp * glm::vec4(nx, ny, -1.0f, 1.0f);
+                    glm::vec4 farP = invVp * glm::vec4(nx, ny, 1.0f, 1.0f);
+                    nearP /= (std::abs(nearP.w) > 1e-6f ? nearP.w : 1.0f);
+                    farP /= (std::abs(farP.w) > 1e-6f ? farP.w : 1.0f);
+                    const glm::vec3 rayOrigin(nearP);
+                    const glm::vec3 rayDiff = glm::vec3(farP) - rayOrigin;
+                    const float rayLen = glm::length(rayDiff);
+                    const glm::vec3 rayDir = (rayLen > 1e-6f) ? (rayDiff / rayLen) : camFwd;
+
+                    float hitT = 0.0f;
+                    CsgTriangleOrigin triOrigin{};
+                    glm::vec3 csgNormal(0.0f, 1.0f, 0.0f);
+                    glm::vec3 csgPoint(0.0f);
+                    if (RaycastCsgBuild(*csgBuild, scene.WorldMatrix(ptrObjectId), rayOrigin, rayDir,
+                                        hitT, triOrigin, csgNormal, csgPoint)) {
+                        hasPtr = true;
+                        ptrPos = csgPoint;
+                        hasPtrNormal = true;
+                        ptrNormal = (glm::length(csgNormal) > 1e-5f) ? glm::normalize(csgNormal) : glm::vec3(0.0f, 1.0f, 0.0f);
+                    }
+                }
             }
+        }
+
+        if (!hasPtr) {
+            if (const auto hit = renderer.SurfacePoint(px, py, camera)) {
+                hasPtr = true;
+                ptrPos = *hit;
+            } else {
+                const glm::vec3 groundPt = PlacementPoint(io.MousePos);
+                if (glm::length(groundPt - camPos) < 120.0f) {
+                    hasPtr = true;
+                    ptrPos = groundPt;
+                    hasPtrNormal = true;
+                    ptrNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    ptrObjectId = 0;
+                }
+            }
+        }
+
+        if (hasPtr && ptrObjectId != 0 && scene.Find(ptrObjectId) != nullptr) {
+            const glm::mat4 invWorld = glm::inverse(scene.WorldMatrix(ptrObjectId));
+            ptrLocalPos = glm::vec3(invWorld * glm::vec4(ptrPos, 1.0f));
+            if (hasPtrNormal) {
+                const glm::vec3 ln = glm::mat3(invWorld) * ptrNormal;
+                ptrLocalNormal = (glm::length(ln) > 1e-5f) ? glm::normalize(ln) : glm::vec3(0.0f, 1.0f, 0.0f);
+            }
+        } else {
+            ptrObjectId = 0;
         }
     }
 
@@ -735,8 +843,17 @@ void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
     p.peerId = CollabLocalPeerId();
     p.camPos = camPos;
     p.camForward = camFwd;
+    p.camUp = camUp;
+    p.camFov = camFov;
+    p.camAspect = camAspect;
+    p.camOrtho = camOrtho;
     p.hasPointer = hasPtr;
     p.pointerPos = ptrPos;
+    p.hasPointerNormal = hasPtrNormal;
+    p.pointerNormal = ptrNormal;
+    p.pointerObjectId = ptrObjectId;
+    p.pointerLocalPos = ptrLocalPos;
+    p.pointerLocalNormal = ptrLocalNormal;
 
     if (collabServer.IsRunning()) {
         collabServer.BroadcastHostPresence(p);
@@ -748,6 +865,15 @@ void Editor::PublishCollabPresence(double nowSeconds, bool viewportHovered) {
 void Editor::DrawCollabOverlays(double nowSeconds) {
     if (playing || !IsInCollabSession() || sceneSize.x < 1.0f || sceneSize.y < 1.0f)
         return;
+
+    const auto& prefs = ZealUI::Preferences();
+    const bool showCams = prefs.collabShowCameras;
+    const bool showPtrs = prefs.collabShowPointers;
+    const bool showNames = prefs.collabShowNames;
+    const bool usePeerColors = prefs.collabUsePeerColors;
+    auto effectiveRgb = [&](const glm::vec3& peerRgb) -> glm::vec3 {
+        return usePeerColors ? peerRgb : glm::vec3(205.0f / 255.0f, 212.0f / 255.0f, 224.0f / 255.0f);
+    };
 
     const glm::mat4 vp = camera.Projection(sceneSize.x / sceneSize.y) * camera.View();
     auto* draw = ImGui::GetWindowDrawList();
@@ -848,18 +974,21 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
         topCenter.z = sumPos.z / 8.0f;
 
         const CollabPeerInfo owner = findPeer(ownerId);
+        const glm::vec3 ownerRgb = effectiveRgb(owner.color);
         const ImU32 wireCol =
-            IM_COL32(static_cast<int>(owner.color.x * 255.0f), static_cast<int>(owner.color.y * 255.0f),
-                     static_cast<int>(owner.color.z * 255.0f), 235);
+            IM_COL32(static_cast<int>(ownerRgb.x * 255.0f), static_cast<int>(ownerRgb.y * 255.0f),
+                     static_cast<int>(ownerRgb.z * 255.0f), 235);
         static constexpr int edges[12][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
                                              {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto& e : edges) {
             drawLine3D(corners[e[0]], corners[e[1]], wireCol, 2.2f);
         }
 
-        ImVec2 labelScreen{};
-        if (project(topCenter + glm::vec3(0.0f, 0.2f, 0.0f), labelScreen)) {
-            drawTag(labelScreen, owner.name, owner.color, 1.0f);
+        if (showNames) {
+            ImVec2 labelScreen{};
+            if (project(topCenter + glm::vec3(0.0f, 0.2f, 0.0f), labelScreen)) {
+                drawTag(labelScreen, owner.name, ownerRgb, 1.0f);
+            }
         }
     }
 
@@ -875,23 +1004,32 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
             continue;
 
         const CollabPeerInfo peer = findPeer(peerId);
-        const ImU32 camCol = IM_COL32(static_cast<int>(peer.color.x * 255.0f), static_cast<int>(peer.color.y * 255.0f),
-                                      static_cast<int>(peer.color.z * 255.0f), static_cast<int>(235.0f * connAlpha));
+        const glm::vec3 peerRgb = effectiveRgb(peer.color);
+        const ImU32 camCol = IM_COL32(static_cast<int>(peerRgb.x * 255.0f), static_cast<int>(peerRgb.y * 255.0f),
+                                      static_cast<int>(peerRgb.z * 255.0f), static_cast<int>(235.0f * connAlpha));
 
-        if (showCollabCameras) {
-            const glm::vec3 fwd = glm::normalize(presence.camForward);
-            const glm::vec3 worldUp =
-                std::abs(fwd.y) > 0.96f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-            const glm::vec3 right = glm::normalize(glm::cross(fwd, worldUp));
+        if (showCams) {
+            const glm::vec3 fwd = (glm::length(presence.camForward) > 1e-5f)
+                                      ? glm::normalize(presence.camForward)
+                                      : glm::vec3(0.0f, 0.0f, -1.0f);
+            glm::vec3 rawUp = (glm::length(presence.camUp) > 1e-5f)
+                                  ? glm::normalize(presence.camUp)
+                                  : (std::abs(fwd.y) > 0.96f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f));
+            if (std::abs(glm::dot(fwd, rawUp)) > 0.99f) {
+                rawUp = std::abs(fwd.y) > 0.96f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            }
+            const glm::vec3 right = glm::normalize(glm::cross(fwd, rawUp));
             const glm::vec3 up = glm::normalize(glm::cross(right, fwd));
 
             const float distToMe = glm::length(presence.camPos - camera.position);
-            const float s = std::clamp(distToMe * 0.09f, 0.35f, 1.8f);
-            const glm::vec3 apex = presence.camPos;
-            const glm::vec3 farCenter = apex + fwd * (s * 1.15f);
-            const float hw = s * 0.58f;
-            const float hh = s * 0.36f;
+            const float frustumLen = std::clamp(distToMe * 0.10f, 0.40f, 2.0f);
+            const float fovDeg = std::clamp(presence.camFov > 1.0f ? presence.camFov : 60.0f, 15.0f, 120.0f);
+            const float aspect = std::clamp(presence.camAspect > 0.1f ? presence.camAspect : 1.777f, 0.35f, 3.5f);
+            const float hh = std::tan(glm::radians(fovDeg) * 0.5f) * frustumLen;
+            const float hw = hh * aspect;
 
+            const glm::vec3 apex = presence.camPos;
+            const glm::vec3 farCenter = apex + fwd * frustumLen;
             const glm::vec3 fTL = farCenter - right * hw + up * hh;
             const glm::vec3 fTR = farCenter + right * hw + up * hh;
             const glm::vec3 fBR = farCenter + right * hw - up * hh;
@@ -908,39 +1046,77 @@ void Editor::DrawCollabOverlays(double nowSeconds) {
             drawLine3D(fBL, fTL, camCol, 2.0f);
 
             // Small "up" indicator triangle on top edge of frustum
-            const glm::vec3 upTip = farCenter + up * (hh + s * 0.24f);
+            const glm::vec3 upTip = farCenter + up * (hh + frustumLen * 0.22f);
             drawLine3D(fTL + right * (hw * 0.45f), upTip, camCol, 1.8f);
             drawLine3D(fTR - right * (hw * 0.45f), upTip, camCol, 1.8f);
 
             ImVec2 camScreen{};
             if (project(apex, camScreen)) {
                 draw->AddCircleFilled(camScreen, 4.5f, camCol, 14);
-                if (showCollabNames) {
-                    drawTag({camScreen.x, camScreen.y - 6.0f}, peer.name, peer.color, connAlpha);
+                if (showNames) {
+                    drawTag({camScreen.x, camScreen.y - 6.0f}, peer.name, peerRgb, connAlpha);
                 }
             }
         }
 
-        if (showCollabPointers && presence.hasPointer) {
+        if (showPtrs && presence.hasPointer) {
             const double ptrAge = nowSeconds - presence.lastPointerTime;
             if (ptrAge < 4.0) {
                 const float ptrAlpha =
                     connAlpha * (ptrAge < 2.5 ? 1.0f : static_cast<float>(std::clamp((4.0 - ptrAge) / 1.5, 0.0, 1.0)));
                 const ImU32 ptrCol =
-                    IM_COL32(static_cast<int>(peer.color.x * 255.0f), static_cast<int>(peer.color.y * 255.0f),
-                             static_cast<int>(peer.color.z * 255.0f), static_cast<int>(245.0f * ptrAlpha));
-                const glm::vec3 pinTop = presence.pointerPos + glm::vec3(0.0f, 0.45f, 0.0f);
-                drawLine3D(presence.pointerPos, pinTop, ptrCol, 2.0f);
+                    IM_COL32(static_cast<int>(peerRgb.x * 255.0f), static_cast<int>(peerRgb.y * 255.0f),
+                             static_cast<int>(peerRgb.z * 255.0f), static_cast<int>(245.0f * ptrAlpha));
+
+                glm::vec3 worldPtrPos = presence.pointerPos;
+                glm::vec3 worldPtrNormal = (presence.hasPointerNormal && glm::length(presence.pointerNormal) > 1e-5f)
+                                               ? glm::normalize(presence.pointerNormal)
+                                               : glm::vec3(0.0f, 1.0f, 0.0f);
+                if (presence.pointerObjectId != 0 && scene.Find(presence.pointerObjectId) != nullptr) {
+                    const glm::mat4 objWorld = scene.WorldMatrix(presence.pointerObjectId);
+                    worldPtrPos = glm::vec3(objWorld * glm::vec4(presence.pointerLocalPos, 1.0f));
+                    if (presence.hasPointerNormal && glm::length(presence.pointerLocalNormal) > 1e-5f) {
+                        const glm::mat3 normalMat = glm::transpose(glm::inverse(glm::mat3(objWorld)));
+                        const glm::vec3 wn = normalMat * presence.pointerLocalNormal;
+                        if (glm::length(wn) > 1e-5f) {
+                            worldPtrNormal = glm::normalize(wn);
+                        }
+                    }
+                }
+
+                const float distToPtr = glm::length(worldPtrPos - camera.position);
+                const float pinLen = std::clamp(distToPtr * 0.055f, 0.28f, 0.85f);
+                const glm::vec3 pinTop = worldPtrPos + worldPtrNormal * pinLen;
+                drawLine3D(worldPtrPos, pinTop, ptrCol, 2.0f);
+
+                // Small 3D cone / arrowhead along the surface normal
+                const glm::vec3 refAxis = std::abs(worldPtrNormal.y) > 0.9f
+                                              ? glm::vec3(1.0f, 0.0f, 0.0f)
+                                              : glm::vec3(0.0f, 1.0f, 0.0f);
+                const glm::vec3 t1 = glm::normalize(glm::cross(worldPtrNormal, refAxis));
+                const glm::vec3 t2 = glm::normalize(glm::cross(worldPtrNormal, t1));
+                const glm::vec3 coneBase = worldPtrPos + worldPtrNormal * (pinLen * 0.70f);
+                const float coneR = pinLen * 0.14f;
+                const glm::vec3 cPts[4] = {
+                    coneBase + t1 * coneR,
+                    coneBase + t2 * coneR,
+                    coneBase - t1 * coneR,
+                    coneBase - t2 * coneR
+                };
+                for (int ci = 0; ci < 4; ++ci) {
+                    drawLine3D(pinTop, cPts[ci], ptrCol, 1.8f);
+                    drawLine3D(cPts[ci], cPts[(ci + 1) & 3], ptrCol, 1.4f);
+                }
 
                 ImVec2 ptScreen{};
-                if (project(presence.pointerPos, ptScreen)) {
+                if (project(worldPtrPos, ptScreen)) {
                     draw->AddCircleFilled(ptScreen, 4.5f, ptrCol, 16);
                     draw->AddCircle(ptScreen, 8.5f, ptrCol, 16, 1.5f);
                 }
-                if (showCollabNames) {
+                if (showNames) {
                     ImVec2 topScreen{};
-                    if (project(pinTop, topScreen)) {
-                        drawTag(topScreen, peer.name, peer.color, ptrAlpha);
+                    if (project(pinTop + worldPtrNormal * 0.06f, topScreen)) {
+                        drawTag(topScreen, peer.name, peerRgb, ptrAlpha);
                     }
                 }
             }
@@ -1185,6 +1361,15 @@ void Editor::DrawCameraRigOverlays() {
 void Editor::PollCollab() {
     const double nowSeconds = glfwGetTime();
 
+    std::unordered_map<uint32_t, uint64_t> prevCsgVersions;
+    if (collabServer.IsRunning()) {
+        for (const GameObject& obj : scene.objects) {
+            if (obj.csgGroup.has_value()) {
+                prevCsgVersions[obj.id] = obj.csgGroup->version;
+            }
+        }
+    }
+
     std::vector<std::string> serverLogs;
     bool serverModified = false;
     // Always apply remote edits to the edit Scene even while Play runs on playScene
@@ -1194,8 +1379,62 @@ void Editor::PollCollab() {
     }
     if (serverModified) {
         dirty = true;
-        preloadNeeded = interactiveLoading;
+        bool csgChanged = false;
+        for (const GameObject& obj : scene.objects) {
+            if (obj.csgGroup.has_value()) {
+                const auto it = prevCsgVersions.find(obj.id);
+                if (it == prevCsgVersions.end() || it->second != obj.csgGroup->version) {
+                    ScheduleCsgRebuild(obj.id);
+                    csgChanged = true;
+                }
+            }
+        }
+        for (auto it = csgBuilds.begin(); it != csgBuilds.end();) {
+            const GameObject* cur = scene.Find(it->first);
+            if (!cur || !cur->csgGroup.has_value()) {
+                it = csgBuilds.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (!playing && !csgChanged) {
+            preloadNeeded = interactiveLoading;
+        }
         selection.PruneInvalid(scene);
+        RefreshCollabAssetWarnings();
+    }
+
+    auto applyIncomingMaterialDelta = [&](const std::string& materialKey, const std::string& materialJson) {
+        if (materialKey.empty() || materialJson.empty())
+            return;
+        std::string lowerKey = materialKey;
+        std::transform(lowerKey.begin(), lowerKey.end(), lowerKey.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lowerKey.size() < 8 || lowerKey.compare(lowerKey.size() - 8, 8, ".zealmat") != 0)
+            return;
+        std::error_code ec;
+        const std::filesystem::path canonRoot = std::filesystem::weakly_canonical(assets.Root(), ec);
+        if (ec)
+            return;
+        const std::filesystem::path canonTarget = std::filesystem::weakly_canonical(assets.Path(materialKey), ec);
+        if (ec)
+            return;
+        const std::filesystem::path rel = canonTarget.lexically_relative(canonRoot);
+        if (rel.empty() || rel.is_absolute() || *rel.begin() == "..")
+            return;
+        try {
+            Zeal::Platform::WriteFileAtomic(canonTarget, materialJson);
+            assets.ReloadMaterial(materialKey);
+            RefreshCollabAssetWarnings();
+        } catch (const std::exception& e) {
+            Log(std::string("Collab: failed to apply MaterialDelta for ") + materialKey + ": " + e.what());
+        }
+    };
+
+    if (collabServer.IsRunning()) {
+        for (const CollabServer::MaterialDeltaEvent& ev : collabServer.DrainMaterialDeltas()) {
+            applyIncomingMaterialDelta(ev.materialKey, ev.materialJson);
+        }
     }
 
     std::vector<CollabMessage> incoming;
@@ -1206,11 +1445,20 @@ void Editor::PollCollab() {
         Log(msg);
     }
 
-    // Clear stale local history and force lock re-acquisition after initial join or reconnect
+    // Force lock re-acquisition after initial join or reconnect (history is cleared ONLY on full SceneSnapshot)
     if (collab.ConsumeJustSynced()) {
-        pendingSnapshot.reset();
-        history.Clear();
         lastSentLockId = 0;
+        csgState.activeLeaseGroupId = 0;
+        csgState.leasePending = false;
+    }
+
+    if (collab.ConsumeRecoveredIncrementally()) {
+        RebuildAllCsgBuilds();
+        RefreshCollabAssetWarnings();
+        Notify(ZealUI::TR("Collab: reconnected with deltas (Undo history preserved)",
+                          "Collab: reconectado con deltas (historial Undo conservado)"),
+               ToastKind::Success, 4.0f);
+        Log("Collab: reconnected incrementally with deltas (Undo history preserved).");
     }
 
     for (const CollabMessage& msg : incoming) {
@@ -1218,26 +1466,116 @@ void Editor::PollCollab() {
             pendingSnapshot.reset();
             history.Clear();
             lastSentLockId = 0;
+            csgState.activeLeaseGroupId = 0;
+            csgState.leasePending = false;
             scene = msg.scene;
+            RebuildAllCsgBuilds();
+            RefreshCollabAssetWarnings();
             selection.PruneInvalid(scene);
             if (selection.Empty() && !scene.objects.empty()) {
                 selection.SelectSingle(scene.objects.front().id);
             }
             dirty = true;
-            preloadNeeded = interactiveLoading;
+            if (!playing) {
+                preloadNeeded = interactiveLoading;
+            }
             Log("Collab: synced scene snapshot rev #" + std::to_string(msg.revision) + " (" +
                 std::to_string(scene.objects.size()) + " objects).");
         } else if (ApplyCollabMessage(scene, msg)) {
             dirty = true;
             if (msg.kind == CollabMessageKind::UpsertObject) {
-                preloadNeeded = interactiveLoading;
+                if (msg.object.csgGroup.has_value()) {
+                    ScheduleCsgRebuild(msg.object.id);
+                } else if (!playing) {
+                    preloadNeeded = interactiveLoading;
+                }
+                RefreshCollabAssetWarnings();
             }
             if (msg.kind == CollabMessageKind::DeleteObject) {
+                csgBuilds.erase(msg.objectId);
+                pendingCsgRebuilds.erase(msg.objectId);
+                if (csgState.activeGroupId == msg.objectId) {
+                    csgState.activeGroupId = 0;
+                }
+                if (csgState.activeLeaseGroupId == msg.objectId) {
+                    csgState.activeLeaseGroupId = 0;
+                    csgState.leasePending = false;
+                }
                 selection.PruneInvalid(scene);
+                RefreshCollabAssetWarnings();
             }
         } else {
             collab.RequestSnapshot();
         }
+    }
+
+    for (const CollabClient::CsgLockResultEvent& ev : collab.DrainCsgLockResults()) {
+        if (ev.groupId == csgState.activeLeaseGroupId) {
+            csgState.leasePending = false;
+            if (!ev.granted) {
+                csgState.activeLeaseGroupId = 0;
+                const std::string owner = !ev.ownerName.empty() ? ev.ownerName : CsgGroupLockOwnerName(ev.groupId);
+                csgState.leaseDeniedNotice = !ev.reason.empty()
+                    ? ev.reason
+                    : ("Grupo CSG bloqueado por " + (owner.empty() ? std::string("otro usuario") : owner));
+                Notify(csgState.leaseDeniedNotice, ToastKind::Warning, 4.0f);
+                Log("CSG lease denied: " + csgState.leaseDeniedNotice);
+            } else {
+                csgState.leaseDeniedNotice.clear();
+            }
+        }
+    }
+
+    for (const CollabClient::CsgCommitEvent& ev : collab.DrainCsgCommits()) {
+        scene.Upsert(ev.object);
+        dirty = true;
+        ScheduleCsgRebuild(ev.groupId);
+        RefreshCollabAssetWarnings();
+        if (ev.authorPeerId == CollabLocalPeerId()) {
+            if (ev.commitMode == "undo") {
+                if (auto* topRedo = dynamic_cast<ModifyCsgGroupCommand*>(history.PeekRedo());
+                    topRedo != nullptr && topRedo->GroupId() == ev.groupId) {
+                    const uint64_t prevBefore = topRedo->BeforeGroup().version;
+                    topRedo->SetBeforeVersion(ev.newVersion);
+                    history.RebaseCsgUndoVersion(ev.groupId, prevBefore, ev.newVersion);
+                }
+            } else {
+                if (auto* topUndo = dynamic_cast<ModifyCsgGroupCommand*>(history.PeekUndo());
+                    topUndo != nullptr && topUndo->GroupId() == ev.groupId) {
+                    const uint64_t prevAfter = topUndo->AfterGroup().version;
+                    topUndo->SetAfterVersion(ev.newVersion);
+                    if (ev.commitMode == "redo") {
+                        history.RebaseCsgRedoVersion(ev.groupId, prevAfter, ev.newVersion);
+                    }
+                }
+            }
+        }
+    }
+
+    for (const CollabClient::CsgRejectEvent& ev : collab.DrainCsgRejects()) {
+        if (ev.authoritativeObject.has_value()) {
+            scene.Upsert(*ev.authoritativeObject);
+            RebuildCsgGroup(ev.groupId);
+            RefreshCollabAssetWarnings();
+        }
+        if (csgState.activeLeaseGroupId == ev.groupId) {
+            csgState.activeLeaseGroupId = 0;
+            csgState.leasePending = false;
+        }
+        const std::string reason = !ev.reason.empty() ? ev.reason : "Edicion CSG rechazada por el servidor.";
+        csgState.leaseDeniedNotice = reason;
+        Notify(reason, ToastKind::Warning, 4.5f);
+        Log("CSG commit rejected: " + reason);
+    }
+
+    for (const CollabClient::SceneSettingsDeltaEvent& ev : collab.DrainSceneSettingsDeltas()) {
+        scene.lighting = ev.lighting;
+        scene.dayNight = ev.dayNight;
+        dirty = true;
+    }
+
+    for (const CollabClient::MaterialDeltaEvent& ev : collab.DrainMaterialDeltas()) {
+        applyIncomingMaterialDelta(ev.materialKey, ev.materialJson);
     }
 
     scene.SetIdNamespace(IsInCollabSession() ? CollabLocalPeerId() : 0u);
@@ -1290,6 +1628,101 @@ void Editor::SendSceneSnapshotToCollab() {
     } else if (collab.IsConnected()) {
         collab.SendSceneSnapshot(scene);
     }
+}
+
+void Editor::SendSceneSettingsToCollab() {
+    if (playing || !IsInCollabSession())
+        return;
+    if (collabServer.IsRunning()) {
+        collabServer.BroadcastSceneSettings(scene.lighting, scene.dayNight);
+    } else if (collab.IsConnected()) {
+        collab.SendSceneSettingsDelta(scene.lighting, scene.dayNight);
+    }
+}
+
+void Editor::SendMaterialDeltaToCollab(const std::string& materialKey, const MaterialAsset& material) {
+    if (playing || !IsInCollabSession() || materialKey.empty())
+        return;
+    try {
+        const std::filesystem::path matPath = assets.Path(materialKey);
+        if (!std::filesystem::is_regular_file(matPath)) {
+            material.Save(matPath);
+        }
+        std::ifstream in(matPath, std::ios::binary);
+        if (!in)
+            return;
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        const std::string materialJson = ss.str();
+        if (materialJson.empty())
+            return;
+        if (collabServer.IsRunning()) {
+            collabServer.BroadcastMaterialDelta(materialKey, materialJson);
+        } else if (collab.IsConnected()) {
+            collab.SendMaterialDelta(materialKey, materialJson);
+        }
+    } catch (const std::exception& e) {
+        Log(std::string("Collab: failed to send MaterialDelta for ") + materialKey + ": " + e.what());
+    }
+}
+
+void Editor::RefreshCollabAssetWarnings() {
+    collabAssetWarnings.clear();
+
+    auto checkAsset = [&](const GameObject& obj, const std::string& rawKey, const char* kind) {
+        if (rawKey.empty())
+            return;
+        const std::string key = assets.ResolveKey(rawKey);
+        if (key.empty())
+            return;
+        if (key.rfind("builtin:", 0) == 0 || key.rfind("runtime:", 0) == 0)
+            return;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(assets.Path(key), ec)) {
+            collabAssetWarnings.push_back(CollabAssetWarning{obj.id, obj.name, key, kind});
+        }
+    };
+
+    for (const GameObject& obj : scene.objects) {
+        checkAsset(obj, obj.mesh, "Mesh");
+        checkAsset(obj, obj.texture, "Texture");
+        for (const std::string& matKey : obj.materials) {
+            checkAsset(obj, matKey, "Material");
+        }
+        if (obj.skinnedMesh.has_value()) {
+            checkAsset(obj, obj.skinnedMesh->modelAsset, "SkinnedMesh");
+        }
+        if (obj.audioSource.has_value()) {
+            checkAsset(obj, obj.audioSource->clip, "Audio");
+        }
+        if (obj.csgGroup.has_value()) {
+            for (const CsgBrush& brush : obj.csgGroup->operations) {
+                checkAsset(obj, brush.defaultMaterial, "CSG Material");
+                for (const auto& [faceIdx, faceMat] : brush.faceMaterials) {
+                    (void)faceIdx;
+                    checkAsset(obj, faceMat.material, "CSG Face Material");
+                }
+            }
+        }
+    }
+}
+
+void Editor::SaveCollabPreferences() {
+    auto& prefs = ZealUI::Preferences();
+    prefs.collabUserName = collabUserName;
+    prefs.collabHostIp = collabHost;
+    prefs.collabPort = std::clamp(collabPort, 1, ZealConstants::Collaboration::MaxPort);
+    prefs.collabMode = std::clamp(collabMode, 0, 1);
+    prefs.collabSignalingHost = peerSignalHost;
+    prefs.collabSignalingPort = std::clamp(peerSettings.signalingPort, 1, ZealConstants::Collaboration::MaxPort);
+    prefs.collabSignalingPath = peerSignalPath;
+    prefs.collabSignalingSecure = peerSettings.secure;
+    prefs.collabStunUrl = peerStunUrl;
+    prefs.collabTurnUrls = peerTurnUrl;
+    prefs.collabTurnUser = peerTurnUser;
+    prefs.collabRelayOnly = peerSettings.relayOnly;
+    // Security rule: NEVER persist peerTurnCred / TURN password to disk!
+    prefs.Save();
 }
 
 void Editor::PreserveLockedObjectsAndSyncDiff(const Scene& previous) {
@@ -1501,15 +1934,113 @@ void Editor::CollabPopUp() {
                 ImGui::PopID();
             }
 
-            // Presence view toggles (Feature #3)
+            // Presence view toggles (synced with persistent EditorPreferences)
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
-            ImGui::Checkbox(TR("Cameras", "Cámaras"), &showCollabCameras);
-            ImGui::SameLine(0.0f, 10.0f);
-            ImGui::Checkbox(TR("Pointers", "Punteros"), &showCollabPointers);
-            ImGui::SameLine(0.0f, 10.0f);
-            ImGui::Checkbox(TR("Names", "Nombres"), &showCollabNames);
+            {
+                auto& prefs = ZealUI::Preferences();
+                bool prefsDirty = false;
+                if (ImGui::Checkbox(TR("Cameras", "Cámaras"), &prefs.collabShowCameras)) {
+                    showCollabCameras = prefs.collabShowCameras;
+                    prefsDirty = true;
+                }
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ImGui::Checkbox(TR("Pointers", "Punteros"), &prefs.collabShowPointers)) {
+                    showCollabPointers = prefs.collabShowPointers;
+                    prefsDirty = true;
+                }
+                if (ImGui::Checkbox(TR("Names", "Nombres"), &prefs.collabShowNames)) {
+                    showCollabNames = prefs.collabShowNames;
+                    prefsDirty = true;
+                }
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ImGui::Checkbox(TR("Colors", "Colores"), &prefs.collabUsePeerColors)) {
+                    prefsDirty = true;
+                }
+                if (prefsDirty) {
+                    prefs.Save();
+                }
+            }
+            ImGui::Spacing();
+
+            // Active Locks (Object locks + CSG group locks)
+            const auto& objLocks = CollabLocks();
+            const std::unordered_map<uint32_t, uint32_t> csgLocks =
+                hosting ? collabServer.CsgGroupLocks() : collab.CsgGroupLocks();
+            const std::size_t totalLocks = objLocks.size() + csgLocks.size();
+            const std::string locksHeader =
+                std::string(TR("Active Locks", "Bloqueos activos")) + " (" + std::to_string(totalLocks) + ")###CollabActiveLocks";
+            if (ImGui::CollapsingHeader(locksHeader.c_str())) {
+                if (totalLocks == 0) {
+                    ImGui::TextDisabled("%s", TR("No active locks.", "Sin bloqueos activos."));
+                } else {
+                    const bool usePeerColors = ZealUI::Preferences().collabUsePeerColors;
+                    auto findPeerInfo = [&](uint32_t ownerId) -> CollabPeerInfo {
+                        for (const CollabPeerInfo& p : peers) {
+                            if (p.id == ownerId)
+                                return p;
+                        }
+                        return CollabPeerInfo{ownerId, "Peer #" + std::to_string(ownerId), CollabPeerColorForId(ownerId), ownerId == 1};
+                    };
+                    auto drawLockRow = [&](const std::string& targetName, uint32_t ownerId) {
+                        const CollabPeerInfo owner = findPeerInfo(ownerId);
+                        const glm::vec3 rgb = usePeerColors
+                                                  ? owner.color
+                                                  : glm::vec3(205.0f / 255.0f, 212.0f / 255.0f, 224.0f / 255.0f);
+                        const ImVec2 rowPos = ImGui::GetCursorScreenPos();
+                        const ImU32 dotCol = IM_COL32(static_cast<int>(rgb.x * 255.0f),
+                                                      static_cast<int>(rgb.y * 255.0f),
+                                                      static_cast<int>(rgb.z * 255.0f), 255);
+                        ImGui::GetWindowDrawList()->AddCircleFilled({rowPos.x + 6.0f, rowPos.y + 9.0f}, 4.0f, dotCol, 12);
+                        ImGui::Dummy({14.0f, 18.0f});
+                        ImGui::SameLine(0.0f, 4.0f);
+                        ImGui::Text("%s — %s", targetName.c_str(), owner.name.c_str());
+                    };
+                    for (const auto& [objId, ownerId] : objLocks) {
+                        const GameObject* obj = scene.Find(objId);
+                        const std::string name = obj ? obj->name : ("#" + std::to_string(objId));
+                        drawLockRow(name, ownerId);
+                    }
+                    for (const auto& [groupId, ownerId] : csgLocks) {
+                        const GameObject* obj = scene.Find(groupId);
+                        const std::string name = std::string("[CSG] ") + (obj ? obj->name : ("#" + std::to_string(groupId)));
+                        drawLockRow(name, ownerId);
+                    }
+                }
+            }
+
+            // Asset Validator Warnings
+            const bool hasWarnings = !collabAssetWarnings.empty();
+            const std::string warnHeader =
+                std::string(TR("Asset Warnings", "Avisos de Assets")) + " (" +
+                std::to_string(collabAssetWarnings.size()) + ")###CollabAssetWarnings";
+            if (hasWarnings) {
+                ImGui::PushStyleColor(ImGuiCol_Text, palette.warnAmber);
+            }
+            const bool warnOpen = ImGui::CollapsingHeader(warnHeader.c_str());
+            if (hasWarnings) {
+                ImGui::PopStyleColor();
+            }
+            if (warnOpen) {
+                if (RebelUI::Button(TR("Re-check", "Re-verificar"), {panelW, 24.0f}, RebelUI::Kind::Utility)) {
+                    RefreshCollabAssetWarnings();
+                }
+                ImGui::Spacing();
+                if (collabAssetWarnings.empty()) {
+                    ImGui::TextDisabled("%s", TR("All scene assets found on disk.",
+                                                 "Todos los assets de la escena existen en disco."));
+                } else {
+                    const float listH = std::min(140.0f, static_cast<float>(collabAssetWarnings.size()) * 36.0f + 8.0f);
+                    if (ImGui::BeginChild("##CollabAssetWarnList", {panelW, listH}, ImGuiChildFlags_Borders)) {
+                        for (const CollabAssetWarning& w : collabAssetWarnings) {
+                            ImGui::TextColored(palette.warnAmber, "%s (%s)", w.objectName.c_str(), w.kind.c_str());
+                            ImGui::TextDisabled("  %s", w.assetKey.c_str());
+                        }
+                    }
+                    ImGui::EndChild();
+                }
+            }
             ImGui::Spacing();
         }
 
@@ -1543,6 +2074,9 @@ void Editor::CollabPopUp() {
         // Your Name input (Feature #1)
         ImGui::SetNextItemWidth(175.0f);
         ImGui::InputText(TR("Your Name", "Tu nombre"), collabUserName, sizeof(collabUserName));
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            SaveCollabPreferences();
+        }
         ImGui::Spacing();
 
         // Mode switcher: IP / VPN  |  Session Code (PeerJS)
@@ -1550,12 +2084,14 @@ void Editor::CollabPopUp() {
         if (RebelUI::Button("IP / VPN", {halfW, 26.0f}, RebelUI::Kind::Toggle, collabMode == 0)) {
             collabMode = 0;
             collabError.clear();
+            SaveCollabPreferences();
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (RebelUI::Button(TR("Session Code", "Código sesión"), {halfW, 26.0f}, RebelUI::Kind::Toggle,
                             collabMode == 1)) {
             collabMode = 1;
             collabError.clear();
+            SaveCollabPreferences();
         }
 
         ImGui::Spacing();
@@ -1565,8 +2101,10 @@ void Editor::CollabPopUp() {
         if (collabMode == 0) {
             // IP / VPN Direct TCP Mode
             ImGui::SetNextItemWidth(170.0f);
-            ImGui::InputInt(TR("Port", "Puerto"), &collabPort, 1, 100);
-            collabPort = std::clamp(collabPort, 1, ZealConstants::Collaboration::MaxPort);
+            if (ImGui::InputInt(TR("Port", "Puerto"), &collabPort, 1, 100)) {
+                collabPort = std::clamp(collabPort, 1, ZealConstants::Collaboration::MaxPort);
+                SaveCollabPreferences();
+            }
 
             ImGui::Spacing();
             ImGui::PushFont(BoldFont());
@@ -1575,7 +2113,9 @@ void Editor::CollabPopUp() {
             ImGui::TextDisabled("%s",
                                 TR("Others connect to your open scene.", "Los demás se conectan a tu escena abierta."));
             if (RebelUI::Button(TR("Start Host", "Iniciar Host"), {panelW, 28.0f}, RebelUI::Kind::Primary)) {
+                SaveCollabPreferences();
                 HostCollab(static_cast<std::uint16_t>(collabPort));
+                RefreshCollabAssetWarnings();
             }
 
             ImGui::Spacing();
@@ -1587,7 +2127,11 @@ void Editor::CollabPopUp() {
             ImGui::PopFont();
             ImGui::SetNextItemWidth(170.0f);
             ImGui::InputText(TR("Host Address", "IP del Host"), collabHost, sizeof(collabHost));
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                SaveCollabPreferences();
+            }
             if (RebelUI::Button(TR("Join", "Entrar"), {panelW, 28.0f}, RebelUI::Kind::Secondary)) {
+                SaveCollabPreferences();
                 ConnectCollab(collabHost, static_cast<std::uint16_t>(collabPort));
             }
         } else {
@@ -1605,7 +2149,9 @@ void Editor::CollabPopUp() {
             ImGui::PopFont();
             if (RebelUI::Button(TR("Create Session Code", "Crear código de sesión"), {panelW, 28.0f},
                                 RebelUI::Kind::Primary)) {
+                SaveCollabPreferences();
                 HostCollabByCode();
+                RefreshCollabAssetWarnings();
             }
 
             ImGui::Spacing();
@@ -1618,6 +2164,7 @@ void Editor::CollabPopUp() {
             ImGui::SetNextItemWidth(panelW);
             ImGui::InputTextWithHint("##JoinCodeInput", "XXXX-XXXX-XXXX-XXXX", collabJoinCode, sizeof(collabJoinCode));
             if (RebelUI::Button(TR("Join with Code", "Entrar con código"), {panelW, 28.0f}, RebelUI::Kind::Secondary)) {
+                SaveCollabPreferences();
                 JoinCollabByCode(collabJoinCode);
             }
 
@@ -1625,22 +2172,43 @@ void Editor::CollabPopUp() {
             if (ImGui::TreeNode(TR("Advanced (Signaling / TURN)", "Avanzado (Signaling / TURN)"))) {
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText(TR("Signaling", "Servidor"), peerSignalHost, sizeof(peerSignalHost));
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    SaveCollabPreferences();
+                }
                 ImGui::SetNextItemWidth(160.0f);
-                ImGui::InputInt(TR("Sig. Port", "Puerto"), &peerSettings.signalingPort);
-                peerSettings.signalingPort = std::clamp(peerSettings.signalingPort, 1, ZealConstants::Collaboration::MaxPort);
+                if (ImGui::InputInt(TR("Sig. Port", "Puerto"), &peerSettings.signalingPort)) {
+                    peerSettings.signalingPort = std::clamp(peerSettings.signalingPort, 1, ZealConstants::Collaboration::MaxPort);
+                    SaveCollabPreferences();
+                }
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText(TR("Path", "Ruta"), peerSignalPath, sizeof(peerSignalPath));
-                ImGui::Checkbox("TLS", &peerSettings.secure);
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    SaveCollabPreferences();
+                }
+                if (ImGui::Checkbox("TLS", &peerSettings.secure)) {
+                    SaveCollabPreferences();
+                }
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText("STUN", peerStunUrl, sizeof(peerStunUrl));
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    SaveCollabPreferences();
+                }
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText("TURN URL", peerTurnUrl, sizeof(peerTurnUrl));
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    SaveCollabPreferences();
+                }
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText(TR("TURN User", "Usuario"), peerTurnUser, sizeof(peerTurnUser));
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    SaveCollabPreferences();
+                }
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputText(TR("TURN Pass", "Clave"), peerTurnCred, sizeof(peerTurnCred),
                                  ImGuiInputTextFlags_Password);
-                ImGui::Checkbox(TR("Relay only", "Solo relay"), &peerSettings.relayOnly);
+                if (ImGui::Checkbox(TR("Relay only", "Solo relay"), &peerSettings.relayOnly)) {
+                    SaveCollabPreferences();
+                }
                 ImGui::TreePop();
             }
         }
@@ -2094,6 +2662,9 @@ void Editor::Undo() {
     if (!history.CanUndo()) {
         return;
     }
+
+    if (TryUndoCsgCommand()) return;
+
     const Scene previous = scene;
     std::vector<uint32_t> restoredSelection;
     bool hasSelection = false;
@@ -2104,6 +2675,23 @@ void Editor::Undo() {
         selection.SetSelection(restoredSelection);
     } else {
         selection.PruneInvalid(scene);
+    }
+    for (const GameObject& obj : scene.objects) {
+        if (!obj.csgGroup.has_value())
+            continue;
+        const GameObject* prevObj = previous.Find(obj.id);
+        if (!prevObj || !prevObj->csgGroup.has_value() || *prevObj->csgGroup != *obj.csgGroup ||
+            csgBuilds.find(obj.id) == csgBuilds.end()) {
+            RebuildCsgGroup(obj.id);
+        }
+    }
+    for (auto it = csgBuilds.begin(); it != csgBuilds.end();) {
+        const GameObject* cur = scene.Find(it->first);
+        if (!cur || !cur->csgGroup.has_value()) {
+            it = csgBuilds.erase(it);
+        } else {
+            ++it;
+        }
     }
     dirty = true;
     preloadNeeded = interactiveLoading;
@@ -2117,6 +2705,9 @@ void Editor::Redo() {
     if (!history.CanRedo()) {
         return;
     }
+
+    if (TryRedoCsgCommand()) return;
+
     const Scene previous = scene;
     std::vector<uint32_t> restoredSelection;
     bool hasSelection = false;
@@ -2127,6 +2718,23 @@ void Editor::Redo() {
         selection.SetSelection(restoredSelection);
     } else {
         selection.PruneInvalid(scene);
+    }
+    for (const GameObject& obj : scene.objects) {
+        if (!obj.csgGroup.has_value())
+            continue;
+        const GameObject* prevObj = previous.Find(obj.id);
+        if (!prevObj || !prevObj->csgGroup.has_value() || *prevObj->csgGroup != *obj.csgGroup ||
+            csgBuilds.find(obj.id) == csgBuilds.end()) {
+            RebuildCsgGroup(obj.id);
+        }
+    }
+    for (auto it = csgBuilds.begin(); it != csgBuilds.end();) {
+        const GameObject* cur = scene.Find(it->first);
+        if (!cur || !cur->csgGroup.has_value()) {
+            it = csgBuilds.erase(it);
+        } else {
+            ++it;
+        }
     }
     dirty = true;
     preloadNeeded = interactiveLoading;
@@ -2927,6 +3535,8 @@ void Editor::SetupPlaySceneObjects() {
     PlatformServices::Bind(&playPlatformServices);
     SaveSystem::Bind(saveStore.get(), &audioEngine, &scriptInput);
 
+    RebuildSceneCsgMeshes(playScene, assets, true);
+
     navMeshWorld.Clear();
     for (const GameObject& obj : playScene.objects) {
         if (!obj.navMeshSurface || !obj.navMeshSurface->enabled || !playScene.IsVisible(obj.id)) continue;
@@ -3017,7 +3627,8 @@ void Editor::OnPlaySceneLoaded(void* userData) {
         chosen && chosen->player && chosen->player->enabled) {
         try {
             editor->playerController =
-                std::make_unique<PlayerController>(editor->playScene, editor->assets.Root(), chosen->id);
+                std::make_unique<PlayerController>(editor->playScene, editor->assets.Root(), chosen->id,
+                                                   std::shared_ptr<PhysicsBuildProgress>{}, &editor->assets);
             editor->FinishPlayer();
         } catch (const std::exception& e) {
             editor->Log(e.what());
@@ -3027,6 +3638,7 @@ void Editor::OnPlaySceneLoaded(void* userData) {
 }
 
 void Editor::EnterPlay() {
+    EndCsgGroupEditLease();
     playScene = scene;
     editCamera = camera;
     playing = true;
@@ -3044,13 +3656,14 @@ void Editor::EnterPlay() {
         if (interactiveLoading) {
             physicsProgress = std::make_shared<PhysicsBuildProgress>();
             pendingPlayer = std::async(std::launch::async, [snapshot = playScene, root = assets.Root(), id = chosen->id,
-                                                            progress = physicsProgress] {
-                return std::make_unique<PlayerController>(snapshot, root, id, progress);
+                                                            progress = physicsProgress, assetsPtr = &assets] {
+                return std::make_unique<PlayerController>(snapshot, root, id, progress, assetsPtr);
             });
             return;
         }
         try {
-            playerController = std::make_unique<PlayerController>(playScene, assets.Root(), chosen->id);
+            playerController = std::make_unique<PlayerController>(playScene, assets.Root(), chosen->id,
+                                                                  std::shared_ptr<PhysicsBuildProgress>{}, &assets);
             FinishPlayer();
         } catch (const std::exception& e) {
             Log(e.what());
@@ -3068,6 +3681,7 @@ void Editor::FinishPlayer() {
 }
 
 void Editor::StopPlay() {
+    EndCsgGroupEditLease();
     scriptInput.Reset();
     Debug::ClearDraw();
     SceneManager::Unbind();
@@ -3112,6 +3726,7 @@ void Editor::StopPlay() {
     stepOneFrame = false;
     SyncCursorLock();
     camera = editCamera;
+    UnregisterPlayCsgMeshes(playScene, assets);
     playScene = Scene{};
     renderer.InvalidateHiZ();
 }
@@ -3321,11 +3936,16 @@ void Editor::ReplaceScene(const std::filesystem::path& path, bool empty, bool st
         auto loaded = empty ? (starterTemplate ? AssetOperations::CreateStarterScene() : Scene{}) : Scene::Load(path);
         pendingSnapshot.reset();
         history.Clear();
+        EndCsgGroupEditLease();
+        csgState.activeGroupId = 0;
+        csgState.selectedBrushId = 0;
+        csgState.selectedFaceIndex = -1;
         navMeshWorld.Clear();
         particleRuntimes.clear();
         particleBatches.clear();
         renderer.InvalidateHiZ();
         scene = std::move(loaded);
+        RebuildAllCsgBuilds();
         animators.clear();
         if (EditorPanel* studio = FindPanel("Animation"))
             studio->open = false;
@@ -4122,7 +4742,12 @@ void Editor::Frame(float dt) {
         cameraSpeedHudTimer = std::max(0.0f, cameraSpeedHudTimer - dt);
     }
     TickAutosave(dt);
+    if (nativeWindow != nullptr && csgState.activeLeaseGroupId != 0 &&
+        glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED) == GLFW_FALSE) {
+        EndCsgGroupEditLease();
+    }
     PollCollab();
+    PumpScheduledCsgRebuilds(glfwGetTime());
     PollScriptBuild();
     PollScriptWatch(dt);
     PrepareResources();

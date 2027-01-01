@@ -7,7 +7,8 @@
         { "slug": "overview", "title": { "en": "Architecture Overview", "es": "Arquitectura del Motor" } },
         { "slug": "getting-started", "title": { "en": "Building & Getting Started", "es": "Compilación y Primeros Pasos" } },
         { "slug": "editor-interface", "title": { "en": "ZealEditor Workspace", "es": "Interfaz de ZealEditor" } },
-        { "slug": "scenes-and-prefabs", "title": { "en": "Scenes, GameObjects & Prefabs", "es": "Escenas, GameObjects y Prefabs" } }
+        { "slug": "scenes-and-prefabs", "title": { "en": "Scenes, GameObjects & Prefabs", "es": "Escenas, GameObjects y Prefabs" } },
+        { "slug": "csg-geometry", "title": { "en": "CSG Geometry Construction", "es": "Construcción de Geometría CSG" } }
       ]
     },
     {
@@ -32,8 +33,11 @@
       "title": { "en": "Physics, Animation & AI", "es": "Física, Animación e IA" },
       "items": [
         { "slug": "physics-jolt", "title": { "en": "Physics (Jolt) & Joints", "es": "Física (Jolt) y Articulaciones" } },
+        { "slug": "character-controller", "title": { "en": "Character Controller (Jolt Virtual)", "es": "Controlador de Personaje (Jolt Virtual)" } },
+        { "slug": "camera-rig", "title": { "en": "Virtual Cameras & Camera Rig", "es": "Cámaras Virtuales y Camera Rig" } },
         { "slug": "destruction-and-cloth", "title": { "en": "Destruction (Blast) & PBD Cloth", "es": "Destrucción (Blast) y Telas PBD" } },
         { "slug": "animation", "title": { "en": "Skeletal Animation & Events", "es": "Animación Esquelética y Eventos" } },
+        { "slug": "animation-studio", "title": { "en": "Animation Studio, AnimGraph & Lip-Sync", "es": "Animation Studio, AnimGraph y Lip-Sync" } },
         { "slug": "navigation-navmesh", "title": { "en": "Navigation & NavMesh", "es": "Navegación y NavMesh" } }
       ]
     },
@@ -50,7 +54,8 @@
       "id": "production",
       "title": { "en": "Collaboration & Shipping", "es": "Colaboración y Publicación" },
       "items": [
-        { "slug": "collab-and-building", "title": { "en": "Collaborative Editing & Builds", "es": "Edición Colaborativa y Exportación" } }
+        { "slug": "collab-and-building", "title": { "en": "Collaborative Editing & Builds", "es": "Edición Colaborativa y Exportación" } },
+        { "slug": "splash-and-loading", "title": { "en": "Splash Screen, Async Loading & Load Profiler", "es": "Pantalla de Carga, Carga Asíncrona y Load Profiler" } }
       ]
     }
   ],
@@ -82,8 +87,11 @@
       "items": [
         { "slug": "scene-and-prefabs", "title": { "en": "Scene, SceneManager & PrefabSystem", "es": "Scene, SceneManager y PrefabSystem" } },
         { "slug": "physics", "title": { "en": "Physics & PhysicsWorld", "es": "Physics y PhysicsWorld" } },
+        { "slug": "character-controller", "title": { "en": "CharacterController", "es": "CharacterController" } },
+        { "slug": "camera-rig", "title": { "en": "CameraRig & CameraRigWorld", "es": "CameraRig y CameraRigWorld" } },
         { "slug": "destruction-and-cloth", "title": { "en": "Destruction & Cloth", "es": "Destruction y Cloth" } },
         { "slug": "animation", "title": { "en": "Animator & AnimatorInstance", "es": "Animator y AnimatorInstance" } },
+        { "slug": "animation-studio", "title": { "en": "AnimationStudio & AnimGraph", "es": "AnimationStudio y AnimGraph" } },
         { "slug": "navmesh", "title": { "en": "NavMesh & NavMeshWorld", "es": "NavMesh y NavMeshWorld" } }
       ]
     },
@@ -103,7 +111,8 @@
       "items": [
         { "slug": "component-registry", "title": { "en": "ComponentRegistry & ScriptRunner", "es": "ComponentRegistry y ScriptRunner" } },
         { "slug": "assets-and-materials", "title": { "en": "AssetManager, Materials, Probes & Impostors", "es": "AssetManager, Materiales, Probes e Impostors" } },
-        { "slug": "platform-and-boot", "title": { "en": "Zeal::Platform, CrashHandler & ZealBoot", "es": "Zeal::Platform, CrashHandler y ZealBoot" } }
+        { "slug": "platform-and-boot", "title": { "en": "Zeal::Platform, CrashHandler & ZealBoot", "es": "Zeal::Platform, CrashHandler y ZealBoot" } },
+        { "slug": "csg-and-loading", "title": { "en": "Csg, AsyncSceneLoadOperation & LoadProfiler", "es": "Csg, AsyncSceneLoadOperation y LoadProfiler" } }
       ]
     }
   ]

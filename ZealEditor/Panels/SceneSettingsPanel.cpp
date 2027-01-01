@@ -586,7 +586,7 @@ void Editor::SceneSettings() {
                                      beforeDayNight.angle != settings.dayNight.angle ||
                                      beforeDayNight.duration != settings.dayNight.duration;
         if (lightingChanged) {
-            SendSceneSnapshotToCollab();
+            SendSceneSettingsToCollab();
         }
     }
 }

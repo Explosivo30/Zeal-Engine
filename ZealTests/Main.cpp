@@ -64,6 +64,7 @@ void RunGpuCullingTests();
 void RunRenderV2Tests(const std::filesystem::path& tempRoot);
 void RunPlayerBuildTests(const std::filesystem::path& tempRoot);
 void RunSurvivalTests(const std::filesystem::path& tempRoot);
+void RunCsgTests(const std::filesystem::path& tempRoot);
 
 namespace {
 
@@ -2330,17 +2331,19 @@ int main() {
         {"v1.2 Voronoi Destruction (Support Graph, Atomic Swap, DEC03) & Selective Time Physics (DEC02/PR07)", [&] { RunDestructionTests(tempRoot / "destruction"); }},
         {"v1.3 Multithreaded Cloth (Graph Coloring PBD, Collisions, Tearing, Selective Time & PR06)", [&] { RunClothTests(tempRoot / "cloth"); }},
         {"Zeal Virtual Camera System (Cinemachine: Blends, Orbital, SphereCast, Lock-On, TargetGroup, Impulses & Dolly)", [&] { RunCameraRigTests(tempRoot / "camerarig"); }},
-        {"Editor UX & Authoring (Primitives, SceneLighting, Material UV, .zealcue & Safe Import)", [&] { TestEditorUxAndAuthoringImprovements(tempRoot / "editor_ux"); }}
+        {"Editor UX & Authoring (Primitives, SceneLighting, Material UV, .zealcue & Safe Import)", [&] { TestEditorUxAndAuthoringImprovements(tempRoot / "editor_ux"); }},
+        {"Collaborative CSG Level Blocking (Geometry, Through/Manual, Order, FPS Physics & Collab v2)", [&] { RunCsgTests(tempRoot / "csg"); }}
     };
 
     int passed = 0;
     for (const TestCase& test : suite) {
         try {
             test.fn();
-            std::cout << "[PASS] " << test.name << '\n';
+            std::cout << "[PASS] " << test.name << std::endl;
             ++passed;
         } catch (const std::exception& error) {
-            std::cerr << "[FAIL] " << test.name << ": " << error.what() << '\n';
+            std::cout << "[FAIL] " << test.name << ": " << error.what() << std::endl;
+            std::cerr << "[FAIL] " << test.name << ": " << error.what() << std::endl;
             return 1;
         }
     }
