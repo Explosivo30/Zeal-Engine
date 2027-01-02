@@ -65,7 +65,13 @@ std::wstring BuildWin32Filter(const FileDialogFilter& filter) {
     return result;
 }
 #else
-bool SpawnDetached(const std::vector<std::string>& args) {
+bool HasLinuxDisplay() {
+    const char* disp = std::getenv("DISPLAY");
+    const char* wayland = std::getenv("WAYLAND_DISPLAY");
+    return (disp && *disp) || (wayland && *wayland);
+}
+
+bool SpawnDetached(const std::vector<std::string>& args, const std::filesystem::path& workingDirectory = {}) {
     if (args.empty()) return false;
     std::vector<char*> argv;
     argv.reserve(args.size() + 1);
@@ -73,8 +79,215 @@ bool SpawnDetached(const std::vector<std::string>& args) {
         argv.push_back(const_cast<char*>(arg.c_str()));
     }
     argv.push_back(nullptr);
-    pid_t pid = 0;
-    return posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ) == 0;
+
+    // Double-fork so the grandchild is reparented to init/systemd and never leaves a zombie process.
+    const pid_t firstPid = ::fork();
+    if (firstPid < 0) return false;
+    if (firstPid == 0) {
+        (void)::setsid();
+        const pid_t secondPid = ::fork();
+        if (secondPid < 0) {
+            ::_exit(127);
+        }
+        if (secondPid > 0) {
+            ::_exit(0);
+        }
+        if (!workingDirectory.empty()) {
+            (void)::chdir(workingDirectory.c_str());
+        }
+        const int devNull = ::open("/dev/null", O_RDWR);
+        if (devNull >= 0) {
+            (void)::dup2(devNull, STDIN_FILENO);
+            (void)::dup2(devNull, STDOUT_FILENO);
+            (void)::dup2(devNull, STDERR_FILENO);
+            if (devNull > STDERR_FILENO) ::close(devNull);
+        }
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+
+    int status = 0;
+    while (::waitpid(firstPid, &status, 0) < 0) {
+        if (errno != EINTR) break;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool CommandExistsInPath(const char* name) {
+    if (!name || !*name) return false;
+    const char* pathEnv = std::getenv("PATH");
+    if (!pathEnv) return false;
+    const std::string pathStr(pathEnv);
+    std::size_t start = 0;
+    while (start <= pathStr.size()) {
+        const std::size_t sep = pathStr.find(':', start);
+        const std::string dir = (sep == std::string::npos) ? pathStr.substr(start) : pathStr.substr(start, sep - start);
+        const std::filesystem::path candidate = (dir.empty() ? std::filesystem::path(".") : std::filesystem::path(dir)) / name;
+        if (::access(candidate.c_str(), X_OK) == 0) {
+            return true;
+        }
+        if (sep == std::string::npos) break;
+        start = sep + 1;
+    }
+    return false;
+}
+
+// Runs a helper CLI tool without invoking a shell and captures stdout.
+// Returns exit code (0 = ok, 1 = user cancel/dismiss) or -1 if spawn failed.
+int RunCaptureStdout(const std::vector<std::string>& args, std::string& outStdout) {
+    outStdout.clear();
+    if (args.empty()) return -1;
+
+    int pipefd[2] = {-1, -1};
+    if (::pipe(pipefd) != 0) return -1;
+    (void)::fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+    if (pipefd[1] != STDOUT_FILENO) {
+        posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+        posix_spawn_file_actions_addclose(&actions, pipefd[1]);
+    }
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const std::string& arg : args) {
+        argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+
+    pid_t pid = -1;
+    const int spawnRc = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    ::close(pipefd[1]);
+
+    if (spawnRc != 0 || pid <= 0) {
+        ::close(pipefd[0]);
+        return -1;
+    }
+
+    char buf[512];
+    for (;;) {
+        const ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
+        if (n > 0) {
+            outStdout.append(buf, static_cast<std::size_t>(n));
+        } else if (n == 0) {
+            break;
+        } else if (errno != EINTR) {
+            break;
+        }
+    }
+    ::close(pipefd[0]);
+
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    return -1;
+}
+
+std::string NormalizeLinuxPattern(const std::string& winPattern) {
+    if (winPattern.empty()) return "*";
+    std::string out;
+    out.reserve(winPattern.size() + 4);
+    std::size_t start = 0;
+    while (start <= winPattern.size()) {
+        const std::size_t sep = winPattern.find(';', start);
+        const std::string part = (sep == std::string::npos)
+            ? winPattern.substr(start)
+            : winPattern.substr(start, sep - start);
+        if (!part.empty()) {
+            if (!out.empty()) out.push_back(' ');
+            out.append(part);
+        }
+        if (sep == std::string::npos) break;
+        start = sep + 1;
+    }
+    return out.empty() ? std::string("*") : out;
+}
+
+std::string TrimTrailingNewlines(std::string s) {
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+std::optional<std::filesystem::path> RunLinuxFileDialog(
+    bool saveDialog,
+    const std::string& title,
+    const FileDialogFilter& filter,
+    const std::string& defaultExtension,
+    std::string* outError) {
+    if (!HasLinuxDisplay()) {
+        if (outError) {
+            *outError = "No graphical display (DISPLAY/WAYLAND_DISPLAY) available for file dialog.";
+        }
+        return std::nullopt;
+    }
+
+    const std::string desc = (filter.description && *filter.description) ? filter.description : "All Files";
+    const std::string pat = NormalizeLinuxPattern((filter.pattern && *filter.pattern) ? filter.pattern : "*");
+    std::string normalizedExt = defaultExtension;
+    if (!normalizedExt.empty() && normalizedExt[0] != '.') {
+        normalizedExt.insert(normalizedExt.begin(), '.');
+    }
+
+    std::string output;
+    int rc = -1;
+
+    if (CommandExistsInPath("zenity")) {
+        std::vector<std::string> args = {"zenity", "--file-selection", "--title=" + title};
+        if (saveDialog) {
+            args.push_back("--save");
+            if (!normalizedExt.empty()) {
+                args.push_back("--filename=project" + normalizedExt);
+            }
+        }
+        if (pat != "*") {
+            args.push_back("--file-filter=" + desc + " | " + pat);
+            args.push_back("--file-filter=All Files | *");
+        }
+        rc = RunCaptureStdout(args, output);
+    } else if (CommandExistsInPath("kdialog")) {
+        const std::string startPath = (saveDialog && !normalizedExt.empty())
+            ? ("./project" + normalizedExt)
+            : std::string(".");
+        std::vector<std::string> args = {
+            "kdialog", "--title", title,
+            saveDialog ? "--getsavefilename" : "--getopenfilename",
+            startPath
+        };
+        if (pat != "*") {
+            args.push_back(desc + " (" + pat + ");;All Files (*)");
+        }
+        rc = RunCaptureStdout(args, output);
+    } else {
+        if (outError) {
+            *outError = "No native file dialog tool found on Linux. Install 'zenity' or 'kdialog'.";
+        }
+        return std::nullopt;
+    }
+
+    if (rc == 0) {
+        const std::string clean = TrimTrailingNewlines(output);
+        if (!clean.empty()) {
+            std::filesystem::path chosen = std::filesystem::u8path(clean);
+            if (saveDialog && !normalizedExt.empty() && !chosen.has_extension()) {
+                chosen += normalizedExt;
+            }
+            return chosen;
+        }
+    } else if (rc != 1 && outError) {
+        *outError = "Linux file dialog helper failed (exit code " + std::to_string(rc) + ").";
+    }
+    return std::nullopt;
 }
 #endif
 
@@ -207,7 +420,7 @@ void WriteFileAtomic(const std::filesystem::path& path, const std::string& conte
         std::filesystem::remove(temp, ignored);
         throw std::runtime_error("Could not flush: " + path.u8string());
     }
-    if (::rename(temp.c_str(), path.c_str()) != 0) {
+    if (std::rename(temp.c_str(), path.c_str()) != 0) {
         std::error_code ignored;
         std::filesystem::remove(temp, ignored);
         throw std::runtime_error("Could not finish saving: " + path.u8string());
@@ -434,6 +647,15 @@ void ShowErrorDialog(const std::string& title, const std::string& message) {
     MessageBoxW(nullptr, wMsg.c_str(), wTitle.c_str(), MB_OK | MB_ICONERROR);
 #else
     std::cerr << "[" << title << "] " << message << '\n';
+    if (!HasLinuxDisplay()) return;
+    std::string ignored;
+    if (CommandExistsInPath("zenity")) {
+        (void)RunCaptureStdout({"zenity", "--error", "--no-markup", "--title=" + title, "--text=" + message}, ignored);
+    } else if (CommandExistsInPath("kdialog")) {
+        (void)RunCaptureStdout({"kdialog", "--title", title, "--error", message}, ignored);
+    } else if (CommandExistsInPath("xmessage")) {
+        (void)RunCaptureStdout({"xmessage", "-center", title + "\n\n" + message}, ignored);
+    }
 #endif
 }
 
@@ -528,7 +750,11 @@ bool RevealInFileManager(const std::filesystem::path& path) {
     return reinterpret_cast<INT_PTR>(
         ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL)) > 32;
 #else
-    const std::filesystem::path target = std::filesystem::is_directory(path) ? path : path.parent_path();
+    std::error_code ec;
+    std::filesystem::path target = std::filesystem::is_directory(path, ec) ? path : path.parent_path();
+    if (target.empty()) {
+        target = ".";
+    }
     return SpawnDetached({"xdg-open", target.string()});
 #endif
 }
@@ -551,16 +777,7 @@ bool LaunchDetachedProcess(const std::filesystem::path& executable,
     return reinterpret_cast<INT_PTR>(
         ShellExecuteW(nullptr, L"open", executable.c_str(), nullptr, cwd.c_str(), SW_SHOWNORMAL)) > 32;
 #else
-    const pid_t pid = ::fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-        if (!cwd.empty()) {
-            (void)::chdir(cwd.c_str());
-        }
-        ::execl(executable.c_str(), executable.c_str(), static_cast<char*>(nullptr));
-        ::_exit(127);
-    }
-    return true;
+    return SpawnDetached({executable.string()}, cwd);
 #endif
 }
 
@@ -588,10 +805,7 @@ std::optional<std::filesystem::path> ShowOpenFileDialog(
     }
     return std::nullopt;
 #else
-    (void)title;
-    (void)filter;
-    if (outError) *outError = "Native file dialog is not yet implemented on this platform.";
-    return std::nullopt;
+    return RunLinuxFileDialog(false, title, filter, "", outError);
 #endif
 }
 
@@ -622,11 +836,7 @@ std::optional<std::filesystem::path> ShowSaveFileDialog(
     }
     return std::nullopt;
 #else
-    (void)title;
-    (void)filter;
-    (void)defaultExtension;
-    if (outError) *outError = "Native file dialog is not yet implemented on this platform.";
-    return std::nullopt;
+    return RunLinuxFileDialog(true, title, filter, defaultExtension, outError);
 #endif
 }
 
@@ -742,6 +952,7 @@ std::uint32_t ReadLE32(const std::uint8_t* p) noexcept {
            (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
+#if defined(_WIN32)
 void AppendLE16(std::vector<std::uint8_t>& out, std::uint16_t v) {
     out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
     out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
@@ -753,6 +964,7 @@ void AppendLE32(std::vector<std::uint8_t>& out, std::uint32_t v) {
     out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFFu));
     out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFFu));
 }
+#endif
 
 bool ReadBinaryFileBytes(const std::filesystem::path& path,
                          std::vector<std::uint8_t>& outBytes,
@@ -900,6 +1112,7 @@ bool DecodeIconFrameToRgba(const ParsedIconFrame& frame, RgbaImage& outImage) {
     return true;
 }
 
+#if defined(_WIN32)
 RgbaImage ResizeRgbaForIcon(const RgbaImage& src, int dstW, int dstH) {
     RgbaImage dst;
     dst.width = dstW;
@@ -1030,6 +1243,7 @@ std::vector<std::uint8_t> EncodeIconDib32(const RgbaImage& img) {
 
     return dib;
 }
+#endif
 
 } // namespace
 

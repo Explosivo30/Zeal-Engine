@@ -173,7 +173,7 @@ void Editor::DrawViewportPanel(float dt) {
     auto& io = ImGui::GetIO();
     if (playing && playerController) {
         if (playerCaptured && (ImGui::IsKeyPressed(ImGuiKey_Escape) || paused ||
-                               nativeWindow && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED)))
+                               (nativeWindow && !glfwGetWindowAttrib(nativeWindow, GLFW_FOCUSED))))
             ReleasePlayerInput();
         if (!paused && !playerCaptured && windowHovered && ImGui::IsMouseClicked(0) && !uiSystem.WantsMouseCapture())
             CapturePlayerInput();

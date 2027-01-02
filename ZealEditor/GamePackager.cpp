@@ -225,7 +225,7 @@ PlatformTemplateStatus GamePackager::InspectPlatformAvailability(
         }
     }
     status.statusMessage =
-        "Template missing: run Scripts/build_linux_wsl.sh or place GitHub Actions linux-x64 artifact in Templates/linux-x64/.";
+        "Template missing: run scripts/build_linux_wsl.sh or place GitHub Actions linux-x64 artifact in Templates/linux-x64/.";
     return status;
 }
 

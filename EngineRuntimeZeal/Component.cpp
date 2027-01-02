@@ -8,6 +8,8 @@
 #include "ScriptRunner.h"
 #include "ZealTime.h"
 
+Component::~Component() = default;
+
 std::map<std::string, ScriptFactory>& ScriptTypes() {
     static std::map<std::string, ScriptFactory> types;
     return types;

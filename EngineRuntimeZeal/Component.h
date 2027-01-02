@@ -120,10 +120,14 @@ private:
 
 
 
+#if defined(__GNUC__) || defined(__clang__)
+class __attribute__((visibility("default"))) Component {
+#else
 class Component {
+#endif
 public:
     explicit Component(ScriptGameObject owner) : gameObject(owner), transform(owner.GetTransform()) {}
-    virtual ~Component() = default;
+    ENGINE_API virtual ~Component();
     const ScriptGameObject& GetGameObject() const { return gameObject; }
     virtual void SerializeFields(FieldVisual&) {}
     virtual void Awake () {}

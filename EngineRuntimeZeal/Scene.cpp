@@ -2333,10 +2333,10 @@ void Scene::UpdateDayNight(float dt)
         glm::smoothstep(0.025f, 0.5f, height)
     );
     const float sunIntensity = glm::smoothstep(0.0f, 0.14f, height)
-        * glm::mix(0.35f, 1.0f, glm::smoothstep(0.0f, 0.85f, height));
+        * glm::mix(0.45f, 1.8f, glm::smoothstep(0.0f, 0.85f, height));
 
     const float moonHeight = -height;
-    const float moonIntensity = 0.14f
+    const float moonIntensity = 0.24f
         * glm::smoothstep(0.0f, 0.2f, moonHeight)
         * glm::mix(0.35f, 1.0f, glm::smoothstep(0.0f, 0.8f, moonHeight));
 

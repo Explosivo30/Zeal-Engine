@@ -1029,6 +1029,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     int spotIndex = -1;
     glm::vec3 spotPos(0.0f), spotDir(0.0f, 0.0f, -1.0f);
     float spotRange = 15.0f, spotOuter = 25.0f;
+    float activeSunIntensity = 1.0f;
     int lightIdx = 0;
     bool foundDir = false;
     for (const GameObject& object : scene.objects) {
@@ -1042,6 +1043,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         if (l.type == LightType::Directional && !foundDir) {
             activeSunDir = -dir;
             activeSunColor = SrgbToLinearCpu(l.color);
+            activeSunIntensity = l.intensity;
             dirIndex = lightIdx;
             foundDir = true;
         }
@@ -1060,7 +1062,10 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
             ? glm::normalize(-scene.lighting.position)
             : glm::normalize(glm::vec3(0.5f, -1.0f, -0.35f));
         activeSunDir = -fallbackDir;
+        activeSunIntensity = 1.0f;
         dirIndex = 0;
+    } else if (!foundDir) {
+        activeSunIntensity = 0.0f;
     }
 
     const bool hasShadowCasters = !opaqueQueue.empty() || !cutoutQueue.empty() || !impostorQueue.empty()
@@ -1428,21 +1433,39 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     glDepthFunc(GL_LEQUAL);
 
     // Upload LightProbeGroup SH L2 (or sky-baked fallback) to UBO binding = 3
-    const glm::vec3 skyZenith = glm::max(scene.lighting.background * 1.4f + glm::vec3(0.06f, 0.12f, 0.24f), glm::vec3(0.04f, 0.08f, 0.18f));
-    const glm::vec3 skyHorizon = glm::max(scene.lighting.background * 1.8f + glm::vec3(0.22f, 0.26f, 0.34f), glm::vec3(0.18f, 0.22f, 0.28f));
-    const glm::vec3 skyGround(0.07f, 0.06f, 0.055f);
+    const glm::vec3 bg = glm::max(scene.lighting.background, glm::vec3(0.0f));
+    const float bgLum = std::clamp(glm::dot(bg, glm::vec3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+    const float skyLift = glm::smoothstep(0.015f, 0.25f, bgLum);
+    const glm::vec3 skyZenith = bg * 1.15f + glm::vec3(0.015f, 0.03f, 0.07f) * skyLift + glm::vec3(0.004f, 0.007f, 0.018f);
+    const glm::vec3 skyHorizon = bg * 1.55f + glm::vec3(0.14f, 0.17f, 0.22f) * skyLift + glm::vec3(0.012f, 0.016f, 0.028f);
+    const glm::vec3 skyGround = glm::mix(glm::vec3(0.012f, 0.012f, 0.016f), glm::vec3(0.07f, 0.06f, 0.055f), skyLift);
+    const float sunAboveHorizon = glm::smoothstep(-0.08f, 0.12f, activeSunDir.y);
+    const glm::vec3 skySunColor = activeSunColor * std::clamp(activeSunIntensity, 0.0f, 2.0f) * sunAboveHorizon;
+
+    const glm::vec3 ambientTint = SrgbToLinearCpu(glm::clamp(scene.lighting.ambientColor, glm::vec3(0.0f), glm::vec3(1.0f)));
+    const float ambientGain = std::max(0.0f, scene.lighting.ambientIntensity);
+    const float skyMax = std::max({ skyHorizon.r, skyHorizon.g, skyHorizon.b, 0.25f });
+    const glm::vec3 probeSkyZenith = glm::mix(glm::vec3(0.95f), skyZenith / skyMax, 0.35f) * ambientTint * (ambientGain * 1.35f);
+    const glm::vec3 probeSkyHorizon = glm::mix(glm::vec3(1.0f), skyHorizon / skyMax, 0.35f) * ambientTint * (ambientGain * 1.65f);
+    const glm::vec3 probeSkyGround = glm::vec3(0.45f, 0.42f, 0.40f) * ambientTint * (ambientGain * 0.85f);
 
     SphericalHarmonicsL2 activeProbe;
     bool hasBakedProbe = false;
     for (const GameObject& object : scene.objects) {
         if (object.lightProbeGroup && object.lightProbeGroup->enabled && object.lightProbeGroup->baked && scene.IsVisible(object.id)) {
             activeProbe = object.lightProbeGroup->bakedIrradiance;
+            const float defaultAmbient = std::max(ZealConstants::SceneLighting::DefaultAmbientIntensity, 0.001f);
+            const glm::vec3 probeScale = ambientTint * (ambientGain / defaultAmbient);
+            for (glm::vec3& c : activeProbe.coeff) {
+                c *= probeScale;
+            }
             hasBakedProbe = true;
             break;
         }
     }
     if (!hasBakedProbe) {
-        activeProbe = SphericalHarmonicsL2::BakeSkyAndSun(skyZenith, skyHorizon, skyGround, activeSunDir, activeSunColor);
+        const glm::vec3 probeSunBounce = skySunColor * std::min(ambientGain / std::max(ZealConstants::SceneLighting::DefaultAmbientIntensity, 0.001f), 1.5f) * 0.25f;
+        activeProbe = SphericalHarmonicsL2::BakeSkyAndSun(probeSkyZenith, probeSkyHorizon, probeSkyGround, activeSunDir, probeSunBounce);
     }
     const ProbeUniformData probeData = ProbeUniformData::FromSH(activeProbe, activeSunDir, true);
     probeUbo.Update(0, sizeof(probeData), &probeData);
@@ -1473,7 +1496,7 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
         skyboxShader.SetVec3("uSkyHorizon", skyHorizon);
         skyboxShader.SetVec3("uGroundColor", skyGround);
         skyboxShader.SetVec3("uSunDir", activeSunDir);
-        skyboxShader.SetVec3("uSunColor", activeSunColor);
+        skyboxShader.SetVec3("uSunColor", skySunColor);
         glBindVertexArray(fullscreenVao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glBindVertexArray(0);
@@ -1481,8 +1504,8 @@ void Renderer::Draw(const Scene& scene, AssetManager& assets, const CameraView& 
     }
 
 
-    const glm::vec3 ambientSky = glm::max(scene.lighting.background * 0.65f + glm::vec3(0.18f), glm::vec3(0.12f));
-    const glm::vec3 ambientGround = glm::vec3(0.08f, 0.07f, 0.07f);
+    const glm::vec3 ambientSky = probeSkyHorizon;
+    const glm::vec3 ambientGround = probeSkyGround;
 
     // State-caching PBR binder: avoids redundant shader binds, uniform lookups, and texture binds across batches/items.
     const GLuint whiteSrgbTex = assets.GetTexture("", true);

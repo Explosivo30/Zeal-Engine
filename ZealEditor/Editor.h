@@ -361,6 +361,7 @@ private:
     bool showCollabCameras = true;
     bool showCollabPointers = true;
     bool showCollabNames = true;
+    bool previewDayNightInEditor = false;
     uint32_t lastSentLockId = 0;
     double lastPresenceSentAt = 0.0;
     glm::vec3 lastPresenceCamPos{0.0f};
@@ -464,6 +465,7 @@ private:
     glm::vec3 PlacementPoint(const ImVec2& mouse) const;
     void AddPrefab(const std::string& key,const glm::vec3& point);
 };
+void SetEditorUiScale(float scale);
 void ApplyEditorTheme();
 void ConfigureEditorFonts();
 void DrawEditorButtonShowcase();

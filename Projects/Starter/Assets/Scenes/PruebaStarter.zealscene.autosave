@@ -1,0 +1,622 @@
+{
+  "dayNight": {
+    "angle": 0.0,
+    "duration": 60.0,
+    "enabled": false,
+    "moon": 12,
+    "moonVisual": 0,
+    "radius": 40.0,
+    "sun": 11,
+    "sunVisual": 0
+  },
+  "destruction": {
+    "maxActiveDebris": 2205
+  },
+  "editorView": {
+    "camera": {
+      "far": 1000.0,
+      "fov": 55.0,
+      "near": 0.05000000074505806,
+      "pitch": -12.339728355407715,
+      "position": [
+        3.817669153213501,
+        1.5609019994735718,
+        6.144367694854736
+      ],
+      "yaw": -151.13758850097656
+    },
+    "highlightSelection": true,
+    "showGrid": true,
+    "showHelpers": true
+  },
+  "format": "zeal-scene",
+  "lighting": {
+    "ambientColor": [
+      0.8602150678634644,
+      0.6900418996810913,
+      0.59197598695755
+    ],
+    "ambientIntensity": 1.0099999904632568,
+    "background": [
+      0.8315412402153015,
+      0.4501737952232361,
+      0.41428038477897644
+    ],
+    "bloomEnabled": true,
+    "bloomIntensity": 0.7900000214576721,
+    "bloomThreshold": 1.0,
+    "exposure": 1.0,
+    "fog": {
+      "baseHeight": 0.0,
+      "color": [
+        0.6600000262260437,
+        0.7599999904632568,
+        0.8799999952316284
+      ],
+      "density": 0.012000000104308128,
+      "enabled": true,
+      "heightFalloff": 0.11999999731779099,
+      "maxOpacity": 0.8799999952316284,
+      "skyFogBlend": 0.6499999761581421,
+      "startDistance": 14.0,
+      "sunScatterColor": [
+        1.0,
+        0.9200000166893005,
+        0.7599999904632568
+      ],
+      "sunScatterIntensity": 0.44999998807907104
+    },
+    "fxaaEnabled": true,
+    "mode": "editor",
+    "position": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "shadowsEnabled": true,
+    "skyboxEnabled": true,
+    "ssaoEnabled": true
+  },
+  "objects": [
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 2.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.25999999046325684,
+        0.3100000023841858,
+        0.36000001430511475,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 1,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Suelo",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          -0.11999999731779099,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          18.0,
+          0.20000000298023224,
+          18.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.3799999952316284,
+        0.47999998927116394,
+        0.5299999713897705,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 2,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Muro norte",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          1.5,
+          -6.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          12.0,
+          3.0,
+          0.3499999940395355
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.3799999952316284,
+        0.47999998927116394,
+        0.5299999713897705,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 3,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Muro oeste",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -6.0,
+          1.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.3499999940395355,
+          3.0,
+          12.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.3400000035762787,
+        0.4000000059604645,
+        0.46000000834465027,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 4,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Plataforma",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          2.0,
+          0.25,
+          -3.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          4.0,
+          0.5,
+          3.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.9200000166893005,
+        0.41999998688697815,
+        0.12999999523162842,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 5,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Caja naranja",
+      "parent": 0,
+      "rigidbody": {
+        "angularDamping": 0.05000000074505806,
+        "bodyType": "dynamic",
+        "continuousCollision": false,
+        "enabled": true,
+        "freezePosX": false,
+        "freezePosY": false,
+        "freezePosZ": false,
+        "freezeRotX": false,
+        "freezeRotY": false,
+        "freezeRotZ": false,
+        "friction": 0.5,
+        "gravityScale": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "mass": 1.0,
+        "restitution": 0.10000000149011612,
+        "useGravity": true
+      },
+      "scriptFields": {
+        "GiroStarter": {
+          "degreesPerSecond": {
+            "type": "float",
+            "value": 88.19999694824219
+          }
+        }
+      },
+      "scripts": [
+        "GiroStarter"
+      ],
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          2.4000000953674316,
+          0.75,
+          1.7999999523162842
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.5,
+          1.5,
+          1.5
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 2.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "box",
+        "useMeshBounds": true
+      },
+      "color": [
+        0.14000000059604645,
+        0.5,
+        0.6700000166893005,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 6,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Caja azul",
+      "parent": 0,
+      "scripts": [
+        "MoveWithInput"
+      ],
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -2.0,
+          0.6000001430511475,
+          2.0
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          1.2000000476837158,
+          1.2000000476837158,
+          1.2000000476837158
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        0.25999999046325684,
+        0.6899999976158142,
+        0.7200000286102295,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 7,
+      "includeInNavMesh": true,
+      "materials": [],
+      "mesh": "builtin:cube",
+      "meshVisible": true,
+      "name": "Caja apilada",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -2.0,
+          1.649999976158142,
+          2.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.8999999761581421,
+          0.8999999761581421,
+          0.8999999761581421
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "cloth": {
+        "allowTearing": true,
+        "collideWithScene": true,
+        "collisionLayerMask": 4294967295,
+        "collisionOffset": 0.014999999664723873,
+        "customFixedVertexIndices": [],
+        "damping": 0.9800000190734863,
+        "enabled": true,
+        "gravity": [
+          0.0,
+          -9.8100004196167,
+          0.0
+        ],
+        "gridCols": 20,
+        "gridRows": 20,
+        "mass": 0.10000000149011612,
+        "maxStretchPercent": 12.0,
+        "maxTears": -1,
+        "minTearExtension": 0.10000000149011612,
+        "pinningType": "topY",
+        "planeSize": [
+          2.0,
+          2.0
+        ],
+        "solverIterations": 10,
+        "stiffnessFactor": 0.8500000238418579,
+        "stretchDamping": 0.4000000059604645,
+        "substeps": 1,
+        "tearStretchRatio": 1.649999976158142,
+        "topVerticesPinPercentage": 0.05000000074505806,
+        "wind": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "windTurbulence": 0.3499999940395355
+      },
+      "collider": {
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "enabled": true,
+        "height": 2.0,
+        "isTrigger": false,
+        "layer": 0,
+        "layerMask": 4294967295,
+        "radius": 0.5,
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "type": "mesh",
+        "useMeshBounds": true
+      },
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 10,
+      "includeInNavMesh": true,
+      "materials": [
+        ""
+      ],
+      "mesh": "Assets/Models/Women's Pleats Skirt OBJ.obj",
+      "meshVisible": true,
+      "name": "Women's Pleats Skirt OBJ",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -1.6570897102355957,
+          -2.4988369941711426,
+          4.42656946182251
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          0.04057606682181358,
+          0.04057606682181358,
+          0.04057606682181358
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 11,
+      "includeInNavMesh": true,
+      "light": {
+        "color": [
+          1.0,
+          0.9800000190734863,
+          0.9399999976158142
+        ],
+        "enabled": true,
+        "followCamera": false,
+        "innerAngle": 10.0,
+        "intensity": 1.7999999523162842,
+        "outerAngle": 15.0,
+        "range": 15.0,
+        "type": "directional"
+      },
+      "materials": [],
+      "mesh": "",
+      "meshVisible": true,
+      "name": "Sun",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          0.0,
+          40.0,
+          0.0
+        ],
+        "rotation": [
+          -90.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          0.9999999403953552,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "alphaCutoff": 0.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "doubleSided": true,
+      "emission": 0.0,
+      "id": 12,
+      "includeInNavMesh": true,
+      "light": {
+        "color": [
+          0.7799999713897705,
+          0.8500000238418579,
+          1.0
+        ],
+        "enabled": false,
+        "followCamera": false,
+        "innerAngle": 10.0,
+        "intensity": 0.0,
+        "outerAngle": 15.0,
+        "range": 15.0,
+        "type": "directional"
+      },
+      "materials": [],
+      "mesh": "",
+      "meshVisible": true,
+      "name": "Moon",
+      "parent": 0,
+      "tag": "",
+      "texture": "",
+      "transform": {
+        "position": [
+          -3.496911176625872e-06,
+          -40.0,
+          0.0
+        ],
+        "rotation": [
+          90.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          0.9999999403953552,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true
+    }
+  ],
+  "version": 1
+}

@@ -284,6 +284,7 @@ set(ZEAL_RUNTIME_HEADERS
     EngineRuntimeZeal/Component.h
     EngineRuntimeZeal/ComponentReflection.h
     EngineRuntimeZeal/CrashHandler.h
+    EngineRuntimeZeal/Csg.h
     EngineRuntimeZeal/Debug.h
     EngineRuntimeZeal/Cloth.h
     EngineRuntimeZeal/Destruction.h
@@ -632,6 +633,7 @@ set(ZEAL_EDITOR_SHADERS
     ZealEditor/Shaders/ZealFog.glsl
     ZealEditor/Shaders/ZealLighting.glsl
     ZealEditor/Shaders/ZealProbes.glsl
+    ZealEditor/Shaders/ZealSkinning.glsl
 )
 
 add_executable(ZealEditor
@@ -832,12 +834,6 @@ if(WIN32)
             "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/glew32.dll"
             "$<TARGET_FILE_DIR:ZealTests>/glew32.dll"
     )
-    add_custom_command(TARGET ZealTests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Shaders"
-            "$<TARGET_FILE_DIR:ZealTests>/Shaders"
-        COMMENT "Copying shaders for ZealTests..."
-    )
 else()
     target_link_libraries(ZealTests PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(ZealTests PROPERTIES
@@ -845,6 +841,13 @@ else()
         INSTALL_RPATH "$ORIGIN"
     )
 endif()
+
+add_custom_command(TARGET ZealTests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/ZealEditor/Shaders"
+        "$<TARGET_FILE_DIR:ZealTests>/Shaders"
+    COMMENT "Copying shaders for ZealTests..."
+)
 
 if(MSVC)
     target_compile_options(ZealTests PRIVATE /W4 /utf-8 /permissive-)

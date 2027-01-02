@@ -52,12 +52,13 @@ jobs:
       - name: Configure CMake (Linux x64 Release)
         run: cmake -S . -B build/linux64 -G Ninja -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build EngineRuntimeZeal, ZealPlayer, ZealTests
-        run: cmake --build build/linux64 --target EngineRuntimeZeal ZealPlayer ZealTests --parallel
+      - name: Build EngineRuntimeZeal, ZealEditor, ZealPlayer, ZealTests
+        run: cmake --build build/linux64 --target EngineRuntimeZeal ZealEditor ZealPlayer ZealTests --parallel
 
-      - name: Verify Steam Runtime RPATH ($ORIGIN) and Zero-ImGui Linkage
+      - name: Verify Steam Runtime RPATH ($ORIGIN), Editor RPATH, and Zero-ImGui Player Linkage
         run: |
           readelf -d build/linux64/bin/ZealPlayer | grep -E "RUNPATH|RPATH" | grep '\$ORIGIN'
+          readelf -d build/linux64/bin/ZealEditor | grep -E "RUNPATH|RPATH" | grep '\$ORIGIN'
           ! nm -C build/linux64/bin/ZealPlayer 2>/dev/null | grep -i "ImGui::"
 
       - name: Run ZealTests

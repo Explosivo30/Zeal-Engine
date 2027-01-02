@@ -350,8 +350,7 @@ void TestCsgCollabTwoRoomsLocksAndSafeUndo() {
     const uint32_t g2Id = hostScene.Add(g2);
 
     CollabServer server;
-    std::string err;
-    CsgRequire(server.Start(0, "Host", err), "CollabServer start: " + err);
+    CsgRequire(server.Start(0, true, "Host"), "CollabServer start");
     const uint16_t port = server.Port();
 
     CollabClient clientA, clientB;
@@ -491,8 +490,7 @@ void TestCsgRegressionsEmptyPlayAndConsecutiveUndo(const std::filesystem::path& 
     const uint32_t ugId = hostScene.Add(g);
 
     CollabServer server;
-    std::string err;
-    CsgRequire(server.Start(0, "Host", err), "CollabServer start for Undo chain: " + err);
+    CsgRequire(server.Start(0, true, "Host"), "CollabServer start for Undo chain");
 
     CommandHistory hist;
     // Edit 1: 4m -> 6m (v1 -> v2)

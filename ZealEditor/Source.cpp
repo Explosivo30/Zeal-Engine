@@ -14,6 +14,8 @@
 #include "../EngineRuntimeZeal/ZealTime.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -575,6 +577,15 @@ int main(int argc, char** argv) {
         io.IniFilename = uiPreview ? nullptr : layout.c_str();
         if (io.IniFilename) LoadEditorLayout(root / "editor-layout.ini");
         ConfigureEditorFonts();
+#if defined(__linux__)
+        float contentScaleX = 1.0f, contentScaleY = 1.0f;
+        glfwGetWindowContentScale(runtime.window, &contentScaleX, &contentScaleY);
+        const float contentScale = std::max(contentScaleX, contentScaleY);
+        if (contentScale > 1.05f && std::isfinite(contentScale)) {
+            io.FontGlobalScale = std::clamp(contentScale, 1.0f, 2.5f);
+            SetEditorUiScale(std::clamp(contentScale, 1.0f, 2.0f));
+        }
+#endif
         ApplyEditorTheme();
         if (!ImGui_ImplGlfw_InitForOpenGL(runtime.window, true)) throw std::runtime_error("Could not initialize the GLFW interface.");
         runtime.platform = true;

@@ -16,8 +16,10 @@
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <chrono>
 #include <sstream>
 #include <unordered_map>
@@ -41,24 +43,69 @@ using namespace ZealEditorUtil;
 void ConfigureEditorFonts() {
     auto& io = ImGui::GetIO();
     const ImWchar* latin = io.Fonts->GetGlyphRangesDefault();
-    if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf"))
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 15.5f, nullptr, latin);
+    auto findFirstExisting = [](std::initializer_list<const char*> candidates) -> const char* {
+        for (const char* path : candidates) {
+            std::error_code ec;
+            if (std::filesystem::exists(path, ec)) {
+                return path;
+            }
+        }
+        return nullptr;
+    };
+
+    const char* regularPath = findFirstExisting({
+        "C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf"
+    });
+    if (regularPath)
+        io.Fonts->AddFontFromFileTTF(regularPath, 15.5f, nullptr, latin);
     else
         io.Fonts->AddFontDefault();
-    if (std::filesystem::exists("C:/Windows/Fonts/segoeuib.ttf")) {
+
+    const char* boldPath = findFirstExisting({
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf"
+    });
+    if (boldPath) {
         ImFontConfig bold;
         Zeal::Platform::CopyString(bold.Name, "EditorBold");
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 15.5f, &bold, latin);
+        io.Fonts->AddFontFromFileTTF(boldPath, 15.5f, &bold, latin);
     }
-    if (std::filesystem::exists("C:/Windows/Fonts/bahnschrift.ttf")) {
+
+    const char* displayPath = findFirstExisting({
+        "C:/Windows/Fonts/bahnschrift.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-M.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"
+    });
+    if (displayPath) {
         ImFontConfig display;
         Zeal::Platform::CopyString(display.Name, "EditorDisplay");
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/bahnschrift.ttf", 19.f, &display, latin);
+        io.Fonts->AddFontFromFileTTF(displayPath, 19.f, &display, latin);
     }
-    if (std::filesystem::exists("C:/Windows/Fonts/tahoma.ttf")) {
+
+    const char* classicPath = findFirstExisting({
+        "C:/Windows/Fonts/tahoma.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf"
+    });
+    if (classicPath) {
         ImFontConfig classic;
         Zeal::Platform::CopyString(classic.Name, "BuyClassic");
-        io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/tahoma.ttf", 15.f, &classic, latin);
+        io.Fonts->AddFontFromFileTTF(classicPath, 15.f, &classic, latin);
     }
 }
 
@@ -112,6 +159,16 @@ void DrawEditorButtonShowcase() {
     RebelUI::Button("Unavailable");
     ImGui::EndDisabled();
     ImGui::End();
+}
+
+namespace {
+float gEditorUiScale = 1.0f;
+}
+
+void SetEditorUiScale(float scale) {
+    if (std::isfinite(scale) && scale >= 1.0f) {
+        gEditorUiScale = std::clamp(scale, 1.0f, 2.5f);
+    }
 }
 
 void ApplyEditorTheme() {
@@ -195,6 +252,10 @@ void ApplyEditorTheme() {
     c[ImGuiCol_TextLink] = pal.accentHover;
     c[ImGuiCol_InputTextCursor] = pal.accentHover;
     c[ImGuiCol_UnsavedMarker] = pal.warnAmber;
+
+    if (gEditorUiScale > 1.01f) {
+        s.ScaleAllSizes(gEditorUiScale);
+    }
 }
 
 static void EditorDebugLogHandler(LogSeverity severity, const char* message, void* userData) {
@@ -4558,13 +4619,11 @@ void Editor::Shell() {
     }
     ImGui::EndDisabled();
 
-    // Right group Buttons Collab, Flashlight, Preferences Gear
+    // Right group Buttons: Collab, Preferences Gear
     const char* collabLabel = "Collab";
-    const char* flashLabel = TR("Flashlight", "Linterna");
     // Calculamos el ancho exacto de cada botón para alinear todo el grupo a la derecha de la ventana.
     const float collabW = ImGui::CalcTextSize(collabLabel).x + 34.0f;
-    const float flashW = ImGui::CalcTextSize(flashLabel).x + 36.0f;
-    const float rightTotalW = collabW + 6.0f + flashW + 6.0f + 28.0f;
+    const float rightTotalW = collabW + 6.0f + 28.0f;
     const float rightStartX = std::max(centerX + capsuleW + 16.0f, ImGui::GetWindowWidth() - rightTotalW - 12.0f);
     ImGui::SetCursorPos({rightStartX, 7.0f});
     // Guardamos la posición en pantalla antes de dibujar el botón para pintar encima el puntito de estado.
@@ -4583,11 +4642,6 @@ void Editor::Shell() {
                                                 ImGui::GetColorU32(dotCol), 12);
     // Dibuja el contenido del popup si está abierto.
     CollabPopUp();
-    ImGui::SameLine(0.0f, 6.0f);
-    ImGui::BeginDisabled(playing);
-    if (RebelUI::Button(flashLabel, {flashW, 28.0f}, RebelUI::Kind::Secondary, false, RebelUI::Icon::Flashlight))
-        ToggleFlashlight();
-    ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 6.0f);
     if (RebelUI::IconButton("##PrefsBtn", RebelUI::Icon::Settings,
                             TR("Preferences (Colors & Language)", "Preferencias (Colores e Idioma)"), {28.0f, 28.0f},
@@ -4756,6 +4810,9 @@ void Editor::Frame(float dt) {
     if (LoadingFrame())
         return;
 
+    if (!playing && previewDayNightInEditor && scene.dayNight.enabled) {
+        scene.UpdateDayNight(dt);
+    }
     renderer.ApplySceneLighting(RenderScene().lighting);
 
     for (const std::unique_ptr<EditorPanel>& panel : panels) {

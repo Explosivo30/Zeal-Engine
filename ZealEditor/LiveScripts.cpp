@@ -91,7 +91,7 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
     static std::atomic<unsigned> revision{ 0 };
     const fs::path cleanScripts = scripts.lexically_normal();
     const std::size_t projectHash = std::hash<std::string>{}(cleanScripts.u8string());
-#ifdef _DEBUG
+#if !defined(NDEBUG)
     const std::string configTag = "Debug";
 #else
     const std::string configTag = "Release";
@@ -172,8 +172,17 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
         fs::create_directories(loadFolder);
         const fs::path output = loadFolder / (std::string("libGameModule") + Zeal::Platform::DynamicLibrary::SharedLibraryExtension());
         std::ostringstream cmd;
-        cmd << ShellQuote(compiler)
-            << " -shared -fPIC -fvisibility=hidden -std=c++17 -DZEAL_SCRIPT_MODULE"
+#ifdef NDEBUG
+        const char* optFlags = "-O2 -DNDEBUG";
+#else
+        const char* optFlags = "-g -O0";
+#endif
+        if (compiler.find(' ') == std::string::npos) {
+            cmd << ShellQuote(compiler);
+        } else {
+            cmd << compiler;
+        }
+        cmd << " -shared -fPIC -fvisibility=hidden -std=c++17 -pthread " << optFlags << " -DZEAL_SCRIPT_MODULE"
             << " -I" << ShellQuote(runtimeIncludeDir.string())
             << " -I" << ShellQuote((repoRoot / "Dependencies/GLM/include").string())
             << " " << ShellQuote((project / "GameModule.cpp").string());
@@ -186,12 +195,12 @@ fs::path LiveScripts::Build(const fs::path& project, const fs::path& scripts) {
         }
         cmd << " -L" << ShellQuote(exeDir.string())
             << " -lEngineRuntimeZeal"
-            << " -Wl,-rpath,'$ORIGIN' -Wl,-rpath," << ShellQuote(exeDir.string())
+            << " -Wl,-rpath,'$ORIGIN'"
             << " -Wl,--no-undefined"
             << " -o " << ShellQuote(output.string())
             << " > " << ShellQuote(log.string()) << " 2>&1";
         const int rc = std::system(cmd.str().c_str());
-        if (rc != 0) {
+        if (rc == -1 || !WIFEXITED(rc) || WEXITSTATUS(rc) != 0) {
             std::ifstream input(log);
             std::ostringstream details;
             details << input.rdbuf();

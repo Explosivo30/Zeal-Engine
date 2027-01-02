@@ -60,8 +60,9 @@ void Editor::SceneSettings() {
                     }
                 }
 
-                RebelUI::PropertyLabel(TR("Intensity", "Intensidad"));
+                RebelUI::PropertyLabel(TR("Ambient Intensity", "Intensidad amb."));
                 float intensity = settings.lighting.ambientIntensity;
+                ImGui::SetNextItemWidth(-1.0f);
                 const bool valueChanged = ImGui::SliderFloat("##IntensidadAmbiente", &intensity, ZealConstants::Editor::SceneSettingsPanel::MinAmbientIntensity, ZealConstants::Editor::SceneSettingsPanel::MaxAmbientIntensity, "%.2f");
                 if (valueChanged && std::isfinite(intensity)) {
                     const SceneLighting prev = settings.lighting;
@@ -214,11 +215,65 @@ void Editor::SceneSettings() {
         if (card.toggledEnabled) {
             Scene candidate = settings;
             candidate.dayNight.enabled = cycle;
+            bool createdLights = false;
+            if (cycle) {
+                auto isValidDirLight = [](const Scene& s, uint32_t id) {
+                    const GameObject* obj = s.Find(id);
+                    return obj && obj->light && obj->light->type == LightType::Directional;
+                };
+                if (!isValidDirLight(candidate, candidate.dayNight.sun)) {
+                    uint32_t foundSun = 0;
+                    for (const GameObject& obj : candidate.objects) {
+                        if (obj.light && obj.light->type == LightType::Directional && obj.id != candidate.dayNight.moon) {
+                            foundSun = obj.id;
+                            break;
+                        }
+                    }
+                    if (foundSun != 0) {
+                        candidate.dayNight.sun = foundSun;
+                    } else if (candidate.objects.size() < ZealConstants::Scene::MaxObjects) {
+                        GameObject sunObj;
+                        sunObj.name = "Sun";
+                        sunObj.mesh.clear();
+                        sunObj.light = LightComponent{};
+                        sunObj.light->type = LightType::Directional;
+                        candidate.dayNight.sun = candidate.Add(std::move(sunObj));
+                        createdLights = true;
+                    }
+                }
+                if (!isValidDirLight(candidate, candidate.dayNight.moon) || candidate.dayNight.moon == candidate.dayNight.sun) {
+                    uint32_t foundMoon = 0;
+                    for (const GameObject& obj : candidate.objects) {
+                        if (obj.light && obj.light->type == LightType::Directional && obj.id != candidate.dayNight.sun) {
+                            foundMoon = obj.id;
+                            break;
+                        }
+                    }
+                    if (foundMoon != 0) {
+                        candidate.dayNight.moon = foundMoon;
+                    } else if (candidate.objects.size() < ZealConstants::Scene::MaxObjects) {
+                        GameObject moonObj;
+                        moonObj.name = "Moon";
+                        moonObj.mesh.clear();
+                        moonObj.light = LightComponent{};
+                        moonObj.light->type = LightType::Directional;
+                        moonObj.light->color = {0.78f, 0.85f, 1.0f};
+                        moonObj.light->intensity = 0.24f;
+                        candidate.dayNight.moon = candidate.Add(std::move(moonObj));
+                        createdLights = true;
+                    }
+                }
+            } else {
+                previewDayNightInEditor = false;
+            }
             try {
                 candidate.ValidateHierarchy();
                 candidate.UpdateDayNight(0);
                 Remember();
                 settings = std::move(candidate);
+                if (createdLights && trackSceneDiff) {
+                    SendSceneSnapshotToCollab();
+                }
             } catch (const std::exception& e) {
                 Log(e.what());
             }
@@ -231,6 +286,7 @@ void Editor::SceneSettings() {
 
                     RebelUI::PropertyLabel(TR("Sun Angle", "Ángulo solar"));
                     float angle = settings.dayNight.angle;
+                    ImGui::SetNextItemWidth(-1.0f);
                     const bool moved = ImGui::SliderFloat("##Hora", &angle, ZealConstants::Editor::SceneSettingsPanel::MinDayAngleDegrees, ZealConstants::Editor::SceneSettingsPanel::MaxDayAngleDegrees, "%.0f deg");
                     if (ImGui::IsItemActivated())
                         Remember();
@@ -239,14 +295,28 @@ void Editor::SceneSettings() {
                         settings.UpdateDayNight(0);
                     }
 
-                    RebelUI::PropertyLabel(TR("Duration", "Duración"));
-                    float duration = settings.dayNight.duration;
-                    const bool durationChanged =
-                        ImGui::DragFloat("##CycleDur", &duration, ZealConstants::Editor::SceneSettingsPanel::StepCycleDuration, ZealConstants::Editor::SceneSettingsPanel::MinCycleDuration, ZealConstants::Editor::SceneSettingsPanel::MaxCycleDuration, "%.1f s");
+                    RebelUI::PropertyLabel(TR("Speed", "Velocidad"));
+                    const float safeDur = std::clamp(settings.dayNight.duration,
+                                                     ZealConstants::Editor::SceneSettingsPanel::MinCycleDuration,
+                                                     ZealConstants::Editor::SceneSettingsPanel::MaxCycleDuration);
+                    float speedDegPerSec = 360.0f / safeDur;
+                    ImGui::SetNextItemWidth(-1.0f);
+                    const bool speedChanged = ImGui::SliderFloat("##CycleSpeed", &speedDegPerSec, 0.5f, 120.0f, "%.1f deg/s");
                     if (ImGui::IsItemActivated())
                         Remember();
-                    if (durationChanged && std::isfinite(duration))
-                        settings.dayNight.duration = std::clamp(duration, 0.1f, 10000.0f);
+                    if (speedChanged && std::isfinite(speedDegPerSec)) {
+                        settings.dayNight.duration = std::clamp(360.0f / std::max(speedDegPerSec, 0.036f),
+                                                                ZealConstants::Editor::SceneSettingsPanel::MinCycleDuration,
+                                                                ZealConstants::Editor::SceneSettingsPanel::MaxCycleDuration);
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip(TR("Full day cycle: %.1f s", "Ciclo completo: %.1f s"), settings.dayNight.duration);
+                    }
+
+                    if (!playing) {
+                        RebelUI::PropertyLabel(TR("Preview", "Previsualizar"));
+                        RebelUI::ToggleSwitch("##CyclePreview", &previewDayNightInEditor);
+                    }
 
                     ImGui::EndTable();
                 }
@@ -270,11 +340,12 @@ void Editor::SceneSettings() {
                     settings.UpdateDayNight(0);
                 }
                 ImGui::Spacing();
-                ImGui::TextDisabled("%s", TR("Play animates the cycle. Stop restores the scene.",
-                                             "Play anima el ciclo. Stop restaura la escena."));
+                ImGui::TextDisabled(TR("Full cycle: %.0f s. Play animates automatically.",
+                                       "Ciclo completo: %.0f s. Play lo anima automáticamente."),
+                                    settings.dayNight.duration);
             } else {
-                ImGui::TextDisabled("%s", TR("Enable the checkbox above to animate sun & moon.",
-                                             "Activa la casilla superior para animar sol y luna."));
+                ImGui::TextDisabled("%s", TR("Enable the checkbox above to auto-setup and animate sun & moon.",
+                                             "Activa la casilla superior para crear y animar sol y luna."));
             }
             RebelUI::EndComponentCard();
         }
